@@ -28,6 +28,7 @@ name: Desktop
 on:
   push:
     tags: ["v*"]
+    branches: ["cursor/desktop-client-macos-4b9f"]  # TEMPORARY: proves the build before merge
   workflow_dispatch:
 
 concurrency:
