@@ -26,10 +26,26 @@ Python WSGI server (`fathom/server.py`) plus a no-build ES-module frontend in
   write under `FATHOM_DATA` and the temp dir. The chart is
   `deploy/helm/fathom` (one replica, `Recreate`, data on a PVC; its
   `README.md` is the operator guide). `Chart.yaml` `version` and `appVersion`
-  equal `fathom.__version__`: bump all three together
-  (`tests/test_helm_chart.py` and the publish workflow check it). A new
+  equal `fathom.__version__`, and so does `desktop/package.json` `version`:
+  bump all four together (`tests/test_helm_chart.py`,
+  `tests/test_desktop_client.py` and the publish and desktop workflows check
+  it). A new
   `FATHOM_*` variable that carries a credential also goes into
   `fathom.secretVariables` in the chart's `templates/_helpers.tpl`.
+- **Desktop client (macOS).** `desktop/` is an Electron shell around a
+  running server (client only; no server, no data): `src/main.js` (main
+  process), `src/core.js` (pure, tested by `tests/js/desktop-core.test.mjs`),
+  the local connect / "can't reach" screens `src/connect.*` with
+  `src/preload.js`, `electron-builder.config.js`, `build/` (icon,
+  entitlements); `desktop/README.md` is the user and build guide. Electron
+  and electron-builder are its only dependencies, pinned exactly. Server
+  pages get no preload and no Node (`contextIsolation`, `sandbox`), stay
+  fenced to the saved server's origin, and may only write to the clipboard;
+  certificate errors are never bypassed. It is main-process CommonJS and
+  `.mjs` scripts on current Node, outside the ES2018 check, the Python
+  package, the image and the chart. `desktop/package.json` `version` equals
+  `fathom.__version__` (then `npm install --package-lock-only` in
+  `desktop/`); `tests/test_desktop_client.py` checks it.
 
 ## Frontend conventions
 
@@ -117,6 +133,16 @@ an artifact when a step fails. The `Tests` job installs `.[serve,discovery]` whe
   and publishes `main` when the image for its head commit is missing; it
   adds no check to pull requests. The `Tests` job covers the chart through
   `tests/test_helm_chart.py` with the runner's preinstalled `helm`.
+- **Desktop** (`.github/workflows/desktop.yml`) builds the macOS app on a
+  macOS runner for `vX.Y.Z` tags and manual runs (`workflow_dispatch`) only;
+  it adds no check to pull requests. It builds the universal `.dmg` and
+  `.zip`, checks the bundle, starts the packaged app with `--smoke` against a
+  server on the runner, runs `desktop/scripts/e2e-smoke.mjs`, and uploads the
+  `fathom-desktop-mac-<version>` artifact; a tag run also attaches the files
+  to the GitHub Release. The app is signed and notarized only when the
+  secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
+  `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` exist; without them it
+  is ad-hoc signed (first launch needs "Open Anyway").
 
 ## Application server
 
@@ -146,7 +172,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
  changes need only a reload. The editor UI is at `/` (there is no `/ui`).
 - **Backend tests:**
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -q`
-  (1493 tests, about 24 min, most of it the `test_ui_*.py` Chrome suites; all
+  (1504 tests, about 24 min, most of it the `test_ui_*.py` Chrome suites; all
   pass with 9 skips when the `discovery` extra is installed, as in CI: the
   six `fits` cases of `test_rack_contract` (fit checks are JS only), the
   catalog regeneration check in `test_rack_catalog` (needs a
@@ -168,9 +194,16 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -p test_backup.py -v`
   (not `python -m unittest tests.test_backup`: the `discovery` extra installs
   `x690`, whose stray top-level `tests` package shadows ours).
-- **Frontend tests:** `node --test tests/js/*.test.mjs` (769 tests; pass the
+- **Frontend tests:** `node --test tests/js/*.test.mjs` (802 tests; pass the
   files, the bare directory form fails on recent Node).
 - **End-to-end check:** `.venv/bin/fathom selftest`.
+- **Desktop client:** not installed by the environment; `cd desktop && npm ci`
+  (Node 22+, downloads Electron). Run it under a virtual display:
+  `xvfb-run -a npx electron . --smoke --smoke-server=http://localhost:8080`
+  prints one `SMOKE OK` line, and
+  `xvfb-run -a -s "-screen 0 1600x1000x24" node desktop/scripts/e2e-smoke.mjs --shots <dir>`
+  (from the repo root) drives the real app against a throwaway server. The
+  `.dmg` only builds on macOS (the Desktop workflow).
 - **Calling the API with curl:** mutating requests need `X-Fathom: 1`
   (CSRF guard), e.g.
   `curl -X POST -H 'Content-Type: application/json' -H 'X-Fathom: 1' -d '{}' localhost:8080/api/v2/backups`.

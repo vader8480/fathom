@@ -1,0 +1,26 @@
+{
+  "name": "fathom-desktop",
+  "productName": "Fathom",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Fathom desktop client for macOS: a window onto a Fathom server you already run.",
+  "homepage": "https://github.com/vader8480/fathom",
+  "license": "MIT",
+  "author": "Fathom contributors",
+  "main": "src/main.js",
+  "fathomDesktop": {
+    "repository": "vader8480/fathom",
+    "autoUpdate": false
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test ../tests/js/desktop-core.test.mjs",
+    "e2e": "node scripts/e2e-smoke.mjs",
+    "icon": "node scripts/make-icon.mjs",
+    "dist": "electron-builder --config electron-builder.config.js --mac --universal --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  }
+}

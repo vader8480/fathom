@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect to Fathom</title>
+<link rel="stylesheet" href="connect.css">
+</head>
+<body>
+<main class="card">
+  <svg class="logo" viewBox="0 0 512 512" width="56" height="56" aria-hidden="true">
+    <rect width="512" height="512" rx="115"></rect>
+    <path d="M155 109h212v59H219v65h102v55H219v115h-64z"></path>
+  </svg>
+
+  <section id="view-connect" hidden>
+    <h1>Connect to Fathom</h1>
+    <p class="lead">Enter the address of the Fathom server you use. The app remembers it and opens there next time.</p>
+    <form id="connect-form" novalidate>
+      <label for="address">Server address</label>
+      <input id="address" name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off"
+             spellcheck="false" placeholder="http://10.6.9.239:8080" aria-describedby="connect-status" required>
+      <button id="connect-button" class="primary" type="submit">Connect</button>
+    </form>
+    <p id="connect-status" class="status" role="status" aria-live="polite"></p>
+    <div id="saved" hidden>
+      <h2>Saved servers</h2>
+      <ul id="saved-list"></ul>
+    </div>
+  </section>
+
+  <section id="view-unreachable" hidden>
+    <h1>Can&rsquo;t reach Fathom</h1>
+    <p class="lead">The server at <strong id="unreachable-server"></strong> is not answering.</p>
+    <p id="unreachable-message" class="status err" role="alert"></p>
+    <div class="row">
+      <button id="retry-button" class="primary" type="button">Retry</button>
+      <button id="change-button" type="button">Change Server</button>
+    </div>
+    <p id="retry-status" class="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <footer id="about"></footer>
+</main>
+<script src="connect.js"></script>
+</body>
+</html>
