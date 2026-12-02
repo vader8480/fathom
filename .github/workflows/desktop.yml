@@ -1,0 +1,275 @@
+# Fathom desktop: the macOS app (desktop/), built as a universal .dmg and .zip.
+#
+#   tag vX.Y.Z          build, then attach the .dmg, the .zip and the update file
+#                       (fathom-desktop-mac.json) to the GitHub Release for the tag,
+#                       creating the release if it is not there yet
+#   workflow_dispatch   build only (Actions → Desktop → Run workflow); the app is the
+#                       "fathom-desktop-mac-<version>" artifact of the run
+#
+# It adds no check to pull requests and does not touch ci.yml or publish.yml. The tag must
+# equal "v" + fathom.__version__, and desktop/package.json must carry the same version
+# (tests/test_desktop_client.py pins that on every pull request).
+#
+# Signing is switched on by repository secrets (Settings → Secrets and variables → Actions):
+#
+#   CSC_LINK                      Developer ID Application certificate, .p12, base64
+#   CSC_KEY_PASSWORD              the .p12 password
+#   APPLE_ID                      Apple ID of the developer account
+#   APPLE_APP_SPECIFIC_PASSWORD   app-specific password for that Apple ID
+#   APPLE_TEAM_ID                 the team id
+#
+# With all five the app is signed, notarized and updates itself from GitHub Releases. With
+# none it gets an ad-hoc signature: it runs after a one-time "Open Anyway" in System
+# Settings → Privacy & Security and tells the user when a newer release exists. See
+# desktop/README.md.
+
+name: Desktop
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS app (universal)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.version.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check versions
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' fathom/__init__.py)"
+          desktop="$(node -p "require('./desktop/package.json').version")"
+          if [ -z "${version}" ] || [ "${desktop}" != "${version}" ]; then
+            echo "::error::desktop/package.json is ${desktop} but fathom.__version__ is ${version}; bump them together"
+            exit 1
+          fi
+          case "${GITHUB_REF}" in
+            refs/tags/v*)
+              if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+                echo "::error::tag ${GITHUB_REF_NAME} does not match fathom.__version__ (${version})"
+                exit 1
+              fi
+              ;;
+          esac
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "artifact=fathom-desktop-mac-${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: node --test tests/js/desktop-core.test.mjs
+
+      - name: Signing plan
+        id: plan
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const plan = require("./desktop/src/core.js").signingPlan(process.env);
+            const fs = require("node:fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "signed=" + plan.signed + "\nnotarize=" + plan.notarize + "\n");
+            const kind = plan.notarize ? "signed and notarized, updates itself" : plan.signed ? "signed, NOT notarized" : "unsigned (ad-hoc signature)";
+            const lines = ["### Desktop build: " + kind, ""];
+            if (plan.missing.length) lines.push("Secrets not set: `" + plan.missing.join("`, `") + "`.");
+            if (plan.signed && !plan.notarize) lines.push("", "A signed build that is not notarized is still stopped by Gatekeeper; add the Apple ID secrets.");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            console.log(lines.join("\n"));
+          '
+
+      - name: Build Fathom.app, .dmg and .zip
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          npm run dist
+          ls -l dist
+
+      - name: Verify the bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.plan.outputs.signed }}
+          NOTARIZED: ${{ steps.plan.outputs.notarize }}
+        run: |
+          set -euo pipefail
+          app="desktop/dist/mac-universal/Fathom.app"
+          test -f "desktop/dist/Fathom-${VERSION}-mac-universal.dmg"
+          test -f "desktop/dist/Fathom-${VERSION}-mac-universal.zip"
+          archs="$(lipo -archs "${app}/Contents/MacOS/Fathom")"
+          echo "architectures: ${archs}"
+          case "${archs}" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::not a universal binary: ${archs}"; exit 1 ;; esac
+          plist="${app}/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${plist}")" = "${VERSION}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${plist}")" = "io.github.vader8480.fathom"
+          test -f "${app}/Contents/Resources/icon.icns"
+          test -s "${app}/Contents/Resources/LICENSE.electron.txt"
+          test -s "${app}/Contents/Resources/LICENSES.chromium.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "${plist}")" = "Fathom does not use the camera."
+          echo "minimum macOS: $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${plist}")"
+          du -sh "${app}"
+          iconutil --convert iconset --output "${RUNNER_TEMP}/Fathom.iconset" desktop/build/icon.icns
+          ls "${RUNNER_TEMP}/Fathom.iconset"
+          codesign --verify --deep --strict --verbose=2 "${app}"
+          details="$(codesign --display --verbose=2 "${app}" 2>&1)"
+          echo "${details}"
+          if [ "${SIGNED}" = "true" ]; then
+            echo "${details}" | grep -q "Authority=Developer ID Application"
+            echo "${details}" | grep -q "flags=.*runtime"
+          else
+            echo "${details}" | grep -q "Signature=adhoc"
+          fi
+          if [ "${NOTARIZED}" = "true" ]; then
+            xcrun stapler validate "${app}"
+            spctl --assess --type execute --verbose=2 "${app}"
+          fi
+          (cd desktop/dist && shasum -a 256 Fathom-*.dmg Fathom-*.zip)
+
+      - name: Start a Fathom server for the smoke runs
+        run: |
+          set -euo pipefail
+          export FATHOM_DATA="${RUNNER_TEMP}/fathom-data"
+          mkdir -p "${FATHOM_DATA}"
+          python -m fathom new campus --template campus-demo
+          nohup python -m fathom serve --host 127.0.0.1 --port 8765 > "${RUNNER_TEMP}/fathom-server.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8765/healthz; then echo; exit 0; fi
+            sleep 1
+          done
+          cat "${RUNNER_TEMP}/fathom-server.log"
+          exit 1
+
+      - name: Smoke the packaged app
+        run: |
+          set -euo pipefail
+          bin="desktop/dist/mac-universal/Fathom.app/Contents/MacOS/Fathom"
+          echo "--- native"
+          "${bin}" --smoke --smoke-server=http://127.0.0.1:8765 | tee "${RUNNER_TEMP}/smoke.txt"
+          grep -q '^SMOKE OK .*"packaged":true.*"server":{"url":"http://127.0.0.1:8765/' "${RUNNER_TEMP}/smoke.txt"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "--- Intel slice under Rosetta"
+            arch -x86_64 "${bin}" --smoke --smoke-server=http://127.0.0.1:8765 | tee "${RUNNER_TEMP}/smoke-x64.txt"
+            grep -q '^SMOKE OK .*"arch":"x64"' "${RUNNER_TEMP}/smoke-x64.txt"
+          else
+            echo "::notice::Rosetta is not installed on this runner; the Intel slice was built but not started."
+          fi
+
+      - name: Smoke the app inside the .dmg and the .zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mount="${RUNNER_TEMP}/fathom-dmg"
+          hdiutil attach "desktop/dist/Fathom-${VERSION}-mac-universal.dmg" -nobrowse -readonly -mountpoint "${mount}"
+          ls -la "${mount}"
+          test -L "${mount}/Applications"
+          "${mount}/Fathom.app/Contents/MacOS/Fathom" --smoke | grep '^SMOKE OK '
+          hdiutil detach "${mount}"
+          ditto -x -k "desktop/dist/Fathom-${VERSION}-mac-universal.zip" "${RUNNER_TEMP}/fathom-zip"
+          codesign --verify --deep --strict "${RUNNER_TEMP}/fathom-zip/Fathom.app"
+          "${RUNNER_TEMP}/fathom-zip/Fathom.app/Contents/MacOS/Fathom" --smoke | grep '^SMOKE OK '
+
+      - name: End-to-end run (connect, sign in, fence, download, outage, restart)
+        env:
+          FATHOM_PYTHON: python
+        run: node desktop/scripts/e2e-smoke.mjs --shots "${RUNNER_TEMP}/e2e-shots"
+
+      - name: Write the update file
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          node desktop/scripts/make-update-feed.mjs "desktop/dist/Fathom-${VERSION}-mac-universal.zip"
+          cat desktop/dist/fathom-desktop-mac.json
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: |
+            desktop/dist/Fathom-*.dmg
+            desktop/dist/Fathom-*.zip
+            desktop/dist/fathom-desktop-mac.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+      - name: Upload logs and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fathom-desktop-mac-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/smoke*.txt
+            ${{ runner.temp }}/fathom-server.log
+            ${{ runner.temp }}/e2e-shots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    name: Attach to the release
+    needs: mac
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.mac.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mac.outputs.artifact }}
+          path: dist
+
+      - name: Create the release if needed and upload
+        run: |
+          set -euo pipefail
+          ls -l dist
+          if ! gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --verify-tag \
+              --title "Fathom ${VERSION}" --generate-notes
+          fi
+          gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber \
+            "dist/Fathom-${VERSION}-mac-universal.dmg" \
+            "dist/Fathom-${VERSION}-mac-universal.zip" \
+            dist/fathom-desktop-mac.json
+          echo "Attached the macOS app to ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" >> "${GITHUB_STEP_SUMMARY}"
