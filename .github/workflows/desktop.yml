@@ -207,11 +207,6 @@ jobs:
           codesign --verify --deep --strict "${RUNNER_TEMP}/fathom-zip/Fathom.app"
           "${RUNNER_TEMP}/fathom-zip/Fathom.app/Contents/MacOS/Fathom" --smoke | grep '^SMOKE OK '
 
-      - name: End-to-end run (connect, sign in, fence, download, outage, restart)
-        env:
-          FATHOM_PYTHON: python
-        run: node desktop/scripts/e2e-smoke.mjs --shots "${RUNNER_TEMP}/e2e-shots"
-
       - name: Write the update file
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -231,6 +226,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+
+      - name: End-to-end run (connect, sign in, fence, download, outage, restart)
+        env:
+          FATHOM_PYTHON: python
+        run: node desktop/scripts/e2e-smoke.mjs --shots "${RUNNER_TEMP}/e2e-shots"
 
       - name: Upload logs and screenshots
         if: ${{ !cancelled() }}

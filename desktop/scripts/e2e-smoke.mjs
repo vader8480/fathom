@@ -110,7 +110,11 @@ async function startServer(host, port) {
   serverProc = spawn(python(), ['-m', 'fathom', 'serve', '--host', host, '--port', String(port)], {
     cwd: REPO, env: serverEnv(), stdio: ['ignore', serverLog, serverLog],
   });
-  await waitFor(async () => (await fetch('http://' + host + ':' + port + '/healthz')).ok, 'the Fathom server on ' + host + ':' + port);
+  // Binding to a LAN address can take a while on macOS (the reverse lookup of the host name).
+  await waitFor(async () => {
+    expect(serverProc.exitCode === null, 'the Fathom server exited with code ' + serverProc.exitCode);
+    return (await fetch('http://' + host + ':' + port + '/healthz')).ok;
+  }, 'the Fathom server on ' + host + ':' + port, 120000);
 }
 
 async function stopServer() {
@@ -355,11 +359,13 @@ try {
 }
 await quitApp().catch(() => {});
 await stopServer().catch(() => {});
+const serverOutput = failed ? readFileSync(path.join(work, 'server.log'), 'utf8').trim().split('\n').slice(-40).join('\n') : '';
 if (!keep) rmSync(work, { recursive: true, force: true });
 if (failed) {
   console.error('FAIL ' + failed.message);
   if (openAtFailure) console.error('--- open windows ---\n' + openAtFailure);
   if (appLog.trim()) console.error('--- app output ---\n' + appLog.trim());
+  if (serverOutput) console.error('--- server output ---\n' + serverOutput);
   process.exit(1);
 }
 console.log('E2E OK ' + results.length + ' steps');
