@@ -1,7 +1,8 @@
 # Third-party notices
 
 Fathom itself has no runtime dependencies. It ships data and images from the
-projects below. Their licences and notices follow.
+projects below. Their licences and notices follow. The optional macOS desktop
+client is built on Electron; see the last section.
 
 ## Rackula
 
@@ -88,3 +89,41 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Electron (desktop client)
+
+The macOS desktop client (`desktop/`, distributed as `Fathom.app`) is built
+with Electron (<https://www.electronjs.org/>,
+<https://github.com/electron/electron>) and packaged with electron-builder
+(<https://www.electron.build/>, MIT License, a build tool that is not part of
+the app). Neither is used by the Fathom server, the Python package or the
+container image. Electron is released under the MIT License:
+
+```
+Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Electron bundles Chromium, Node.js and their dependencies, each under its own
+licence (BSD-style, MIT and others). The complete notices ship inside every
+copy of the app as `Fathom.app/Contents/Resources/LICENSES.chromium.html` and
+`Fathom.app/Contents/Resources/LICENSE.electron.txt`.

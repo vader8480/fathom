@@ -124,6 +124,33 @@ fathom new sanctuary --template church-sanctuary   # church room starters: churc
 
 Without installing: `python -m fathom serve` from this folder.
 
+### Desktop app (macOS)
+
+`Fathom.app` is an optional client for a server you already run: a Mac app
+that opens straight into your Fathom, in its own window and Dock icon, and
+stays signed in. It bundles no server and keeps no data; a browser works
+just as well.
+
+1. Download `Fathom-<version>-mac-universal.dmg` (Apple silicon and Intel,
+   macOS 13 or later) from the
+   [latest release](https://github.com/vader8480/fathom/releases/latest),
+   open it and drag **Fathom** onto **Applications**.
+2. The app is not signed with an Apple Developer ID yet, so the first launch
+   needs one extra step: open it, click **Done** on the warning, then
+   **System Settings → Privacy & Security → Open Anyway**.
+3. Enter the address of your server (for example `http://10.6.9.239:8080`).
+   The app checks it, remembers it and opens there from then on.
+
+Only your server loads inside the app; other links open in your browser.
+Exports are saved through the normal Save dialog, **Fathom → Change
+Server…** switches between saved servers, and when the server cannot be
+reached the app says so with Retry and Change Server. Install, first run,
+menus, updates, building and signing are in
+[desktop/README.md](desktop/README.md). The source is `desktop/` (Electron);
+`.github/workflows/desktop.yml` builds the `.dmg` on `vX.Y.Z` tags and on
+manual runs, signed and notarized once the Apple Developer ID secrets are
+set.
+
 ### Settings (environment variables)
 
 | Variable | Purpose |
@@ -391,7 +418,7 @@ lists importers and load errors.
 ```bash
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests     # backend tests (also: /usr/bin/python3 for 3.9)
-node --test tests/js/*.test.mjs          # frontend cores
+node --test tests/js/*.test.mjs          # frontend cores (and the desktop client's core)
 python -m fathom selftest                # parse the samples, migrate, build, QR / DXF / Draw.io checks
 python -m fathom serve --open
 ```
@@ -419,7 +446,10 @@ page), `parsers/rackula.py` (Rackula layouts and share links),
 `samples/campus-demo` (three rooms, audio/video/lighting, every importer),
 `samples/floorplans` (one file per supported format). `tools/rackula_catalog.py
 --src <Rackula checkout>` regenerates the catalog and `static/rack-images/`
-from the pinned Rackula commit (not shipped in the package).
+from the pinned Rackula commit (not shipped in the package). `desktop/` is
+the macOS desktop client (Electron, its own `package.json`; see
+[desktop/README.md](desktop/README.md)); it is not part of the Python
+package, the container image or the chart.
 
 Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 `*-core.js` is pure and runs in Node):
@@ -455,7 +485,9 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 
 Tests: `tests/test_*.py` (backend, `unittest`), `tests/js/*.test.mjs`
 (`<name>-core.test.mjs` for the pure cores, `<name>-contract.test.mjs` for
-the DOM contracts, `dom.test.mjs`, `syntax.test.mjs` for ES2018),
+the DOM contracts, `dom.test.mjs`, `syntax.test.mjs` for ES2018,
+`desktop-core.test.mjs` for the desktop client), `tests/test_desktop_client.py`
+(the desktop client's version, dependencies and workflow),
 `tests/test_frontend_smoke.py` (every view and harness loads in headless
 Chrome), `tests/test_search_kinds.py` (network hits, `status`), and the UI
 suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
