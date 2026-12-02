@@ -12,3 +12,5 @@ dist
 .pytest_cache
 .DS_Store
 docker-compose.yml
+desktop
+**/node_modules

@@ -238,3 +238,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# desktop client (Electron): dependencies and build output stay out, the
+# build resources (icon, entitlements) are kept despite build/ above
+node_modules/
+/desktop/dist/
+!/desktop/build/
