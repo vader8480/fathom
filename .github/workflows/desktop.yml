@@ -141,6 +141,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${plist}")" = "${VERSION}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${plist}")" = "io.github.vader8480.fathom"
           test -f "${app}/Contents/Resources/icon.icns"
+          ls -l "${app}/Contents/Resources"
           test -s "${app}/Contents/Resources/LICENSE.electron.txt"
           test -s "${app}/Contents/Resources/LICENSES.chromium.html"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "${plist}")" = "Fathom does not use the camera."

@@ -53,10 +53,6 @@ module.exports = {
     entitlementsInherit: 'build/entitlements.mac.plist',
     gatekeeperAssess: false,
     notarize: plan.notarize,
-    extraResources: [
-      { from: 'node_modules/electron/dist/LICENSE', to: 'LICENSE.electron.txt' },
-      { from: 'node_modules/electron/dist/LICENSES.chromium.html', to: 'LICENSES.chromium.html' },
-    ],
     // Electron's stock texts say the app "needs" these; it asks for none of them.
     extendInfo: {
       NSCameraUsageDescription: 'Fathom does not use the camera.',
