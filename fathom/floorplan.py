@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .schema import ANNOTATION_MARK_COLOR, ANNOTATION_NOTE_COLOR, ANNOTATION_STROKES, ANNOTATION_TEXT_SIZES, ANNOTATION_TYPES
+
 Doc = Dict[str, Any]
 
 MAX_BYTES = 50 * 1024 * 1024
@@ -1224,10 +1226,115 @@ def _runs_layer(doc: Doc, fp: Dict[str, Any], w: float, h: float, r: float, fs: 
     return out, legend
 
 
-def plan_svg(doc: Doc, floorplan_id: str, project_dir: Path, *, runs: bool = False, scene: Optional[str] = None) -> str:
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_ANNOTATION_IMAGE_MIME = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"}
+_ANNOTATION_GROUPS = {"image": 0, "box": 1, "circle": 1, "draw": 1, "text": 2, "note": 2}
+
+
+def _ink_on(color: str) -> str:
+    """Readable text colour on a note of ``color`` (same rule as ``floorplan-core.inkOn``)."""
+    c = color if _HEX_RE.match(color or "") else ANNOTATION_NOTE_COLOR
+    r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+    return "#1b1f2a" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#ffffff"
+
+
+def _wrap(text: str, max_chars: int) -> List[str]:
+    """Greedy word wrap at ``max_chars`` (hard line breaks kept, long words split)."""
+    out: List[str] = []
+    for para in str(text).split("\n"):
+        line = ""
+        for word in para.split(" "):
+            while len(word) > max_chars:
+                if line:
+                    out.append(line)
+                    line = ""
+                out.append(word[:max_chars])
+                word = word[max_chars:]
+            cand = f"{line} {word}" if line else word
+            if len(cand) > max_chars and line:
+                out.append(line)
+                line = word
+            else:
+                line = cand
+        out.append(line)
+    return out
+
+
+def _num(v: Any, default: float = 0.0) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+
+
+def _annotations_layer(doc: Doc, fp: Dict[str, Any], w: float, h: float, project_dir: Path) -> List[str]:
+    """``<g class="annotations">`` for a plan (FR-PLAN-18): images, then boxes / circles /
+    drawings, then text and sticky notes; one ``<g data-annotation>`` each, in list order per group."""
+    anns = [a for a in fp.get("annotations") or [] if isinstance(a, dict) and a.get("type") in ANNOTATION_TYPES]
+    if not anns:
+        return []
+    base = min(w, h)
+    atts = {a.get("id"): a for a in doc.get("attachments") or [] if isinstance(a, dict)}
+    out = ['<g class="annotations" stroke-linecap="round" stroke-linejoin="round">']
+    for a in sorted(anns, key=lambda x: _ANNOTATION_GROUPS[x["type"]]):
+        typ = a["type"]
+        color = str(a.get("color") or "")
+        if not _HEX_RE.match(color):
+            color = ANNOTATION_NOTE_COLOR if typ == "note" else ANNOTATION_MARK_COLOR
+        sw = ANNOTATION_STROKES.get(str(a.get("stroke")), ANNOTATION_STROKES["medium"]) * base
+        fs = ANNOTATION_TEXT_SIZES.get(str(a.get("size")), ANNOTATION_TEXT_SIZES["m"]) * base
+        x, y = _num(a.get("x")) * w, _num(a.get("y")) * h
+        bw, bh = max(1.0, _num(a.get("w"), 0.2) * w), max(1.0, _num(a.get("h"), 0.1) * h)
+        body = ""
+        if typ == "draw":
+            pts = [(float(q[0]) * w, float(q[1]) * h) for q in a.get("points") or [] if isinstance(q, (list, tuple)) and len(q) >= 2
+                   and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in q[:2])]
+            if len(pts) < 2:
+                continue
+            body = f'<polyline points="{" ".join(f"{_f(px)},{_f(py)}" for px, py in pts)}" fill="none" stroke="{color}" stroke-width="{_f(sw)}"/>'
+        elif typ in ("box", "circle"):
+            fill = f'fill="{color}" fill-opacity="0.2"' if a.get("fill") is True else 'fill="none"'
+            if typ == "box":
+                body = f'<rect x="{_f(x)}" y="{_f(y)}" width="{_f(bw)}" height="{_f(bh)}" {fill} stroke="{color}" stroke-width="{_f(sw)}"/>'
+            else:
+                body = (f'<ellipse cx="{_f(x + bw / 2)}" cy="{_f(y + bh / 2)}" rx="{_f(bw / 2)}" ry="{_f(bh / 2)}" {fill} '
+                        f'stroke="{color}" stroke-width="{_f(sw)}"/>')
+        elif typ == "image":
+            att = atts.get(a.get("attachment"))
+            path = _attachment_path(doc, str(a.get("attachment") or ""), project_dir)
+            mime = str((att or {}).get("mime") or "")
+            if path is not None and mime in _ANNOTATION_IMAGE_MIME:
+                data = path.read_bytes()
+                if mime == "image/svg+xml":
+                    data = sanitize_svg(data.decode("utf-8", errors="replace")).encode("utf-8")
+                href = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+                body = f'<image x="{_f(x)}" y="{_f(y)}" width="{_f(bw)}" height="{_f(bh)}" href="{href}" preserveAspectRatio="xMidYMid meet"/>'
+            else:
+                body = (f'<rect x="{_f(x)}" y="{_f(y)}" width="{_f(bw)}" height="{_f(bh)}" fill="none" stroke="#8a93a6" '
+                        f'stroke-width="{_f(base * 0.002)}" stroke-dasharray="{_f(base * 0.01)} {_f(base * 0.006)}"/>')
+        else:
+            lh = fs * 1.25
+            pad = fs * 0.4 if typ == "note" else 0.0
+            lines = _wrap(str(a.get("text") or ""), max(1, int((bw - 2 * pad) / (fs * 0.56))))
+            parts = []
+            if typ == "note":
+                nh = max(bh, 2 * pad + lh * len(lines))
+                parts.append(f'<rect x="{_f(x)}" y="{_f(y)}" width="{_f(bw)}" height="{_f(nh)}" rx="{_f(fs * 0.2)}" fill="{color}" '
+                             f'stroke="#000000" stroke-opacity="0.18" stroke-width="{_f(fs * 0.06)}"/>')
+                ink, halo = _ink_on(color), ""
+            else:
+                ink, halo = color, f' stroke="{_ink_on(color)}" stroke-width="{_f(fs / 5)}" paint-order="stroke"'
+            tspans = "".join(f'<tspan x="{_f(x + pad)}" y="{_f(y + pad + fs * 0.95 + i * lh)}">{_esc(line)}</tspan>' for i, line in enumerate(lines))
+            parts.append(f'<text font-size="{_f(fs)}" fill="{ink}"{halo}>{tspans}</text>')
+            body = "".join(parts)
+        out.append(f'<g data-annotation="{_esc(a.get("id", ""))}" data-type="{typ}">{body}</g>')
+    out.append("</g>")
+    return out
+
+
+def plan_svg(doc: Doc, floorplan_id: str, project_dir: Path, *, runs: bool = False, scene: Optional[str] = None,
+             annotations: bool = True) -> str:
     """Standalone SVG of a plan: the image, one ``<g data-device>`` per marker, and a legend.
     ``runs=True`` adds the shared paths and the cable runs with their lengths (FR-PLAN-16);
-    ``scene`` renders that scene's markers and patch (``None`` = the live doc)."""
+    ``scene`` renders that scene's markers and patch (``None`` = the live doc);
+    ``annotations=False`` leaves out the plan's annotations (FR-PLAN-18)."""
     from .vocab import DISCIPLINES, kind_discipline
 
     if scene:
@@ -1290,6 +1397,8 @@ def plan_svg(doc: Doc, floorplan_id: str, project_dir: Path, *, runs: bool = Fal
     out.append(f'<rect width="{_f(w)}" height="{_f(total_h)}" fill="#ffffff"/>')
     if href:
         out.append(f'<image x="0" y="0" width="{_f(w)}" height="{_f(h)}" href="{href}" preserveAspectRatio="none"/>')
+    if annotations:
+        out.extend(_annotations_layer(doc, fp, w, h, project_dir))
     out.append('<g class="markers">')
     out.extend(marks)
     out.append("</g>")

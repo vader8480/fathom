@@ -1,0 +1,8 @@
+{
+  "types": ["text", "note", "image", "box", "circle", "draw"],
+  "colors": ["#e5484d", "#f5a524", "#f7d154", "#30a46c", "#3e8ef7", "#8e4ec6", "#1b1f2a", "#ffffff"],
+  "text_sizes": {"s": 0.012, "m": 0.02, "l": 0.032, "xl": 0.05},
+  "strokes": {"thin": 0.002, "medium": 0.004, "thick": 0.008},
+  "note_color": "#f7d154",
+  "mark_color": "#e5484d"
+}

@@ -1763,6 +1763,7 @@ def validate_doc(doc: Doc) -> List[Problem]:
                 if isinstance(v, (int, float)) and not isinstance(v, bool) and not 0 <= v <= 1:
                     P.append(_prob("warning", "marker_out_of_bounds", ref, f"{ref}/markers/{j}/{k}", "marker outside the plan"))
         P.extend(_path_problems(f, ref))
+        P.extend(_annotation_problems(f, ref, ids["attachments"]))
     P.extend(_route_problems(colls))
     for a in colls["attachments"]:
         ref = f"attachments/{a['id']}"
@@ -1876,6 +1877,16 @@ PATH_KINDS: Tuple[str, ...] = ("tray", "catwalk", "trench", "conduit", "floor", 
 ROUTE_MODES: Tuple[str, ...] = ("auto", "manual")
 
 
+#: §4.3.11 floor-plan annotations; sizes and strokes are fractions of the plan's shorter side
+#: (pinned for JS and Python by tests/fixtures/annotation_contract.json)
+ANNOTATION_TYPES: Tuple[str, ...] = ("text", "note", "image", "box", "circle", "draw")
+ANNOTATION_TEXT_SIZES: Dict[str, float] = {"s": 0.012, "m": 0.02, "l": 0.032, "xl": 0.05}
+ANNOTATION_STROKES: Dict[str, float] = {"thin": 0.002, "medium": 0.004, "thick": 0.008}
+ANNOTATION_NOTE_COLOR = "#f7d154"
+ANNOTATION_MARK_COLOR = "#e5484d"
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
 def _is_point(v: Any) -> bool:
     return (isinstance(v, (list, tuple)) and len(v) == 2
             and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in v))
@@ -1915,6 +1926,70 @@ def _path_problems(fp: Dict[str, Any], ref: str) -> List[Problem]:
             v = p.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
                 P.append(_prob("error", "bad_type", ref, f"{path}/{k}", f"{k} must be a number"))
+    return P
+
+
+def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) -> List[Problem]:
+    """``floorplan.annotations[]`` (§4.3.11). Errors: not a list / not an object (``bad_type``),
+    missing, bad or duplicate id, unknown ``type``/``size``/``stroke`` (``bad_enum``), a non-number
+    coordinate (``bad_type``), a drawing without ≥ 2 points (``annotation_bad_points``), a colour that
+    is not ``#rrggbb`` (``bad_type``), an image without ``attachment`` (``missing_field``).
+    Warnings: a position outside [0, 1] (``annotation_out_of_bounds``), an image whose attachment
+    does not exist (``dangling_ref``)."""
+    P: List[Problem] = []
+    anns = fp.get("annotations")
+    if anns is None:
+        return P
+    if not isinstance(anns, list):
+        return [_prob("error", "bad_type", ref, ref + "/annotations", "annotations must be a list")]
+    seen: Set[str] = set()
+    for j, a in enumerate(anns):
+        path = f"{ref}/annotations/{j}"
+        if not isinstance(a, dict):
+            P.append(_prob("error", "bad_type", ref, path, "annotation must be an object"))
+            continue
+        aid = a.get("id")
+        if not isinstance(aid, str) or not aid:
+            P.append(_prob("error", "missing_field", ref, path + "/id", "annotation needs an id"))
+        elif not ID_RE.match(aid):
+            P.append(_prob("error", "bad_id", ref, path + "/id", f"bad annotation id {aid!r}"))
+        elif aid in seen:
+            P.append(_prob("error", "duplicate_id", ref, path + "/id", f"duplicate annotation id {aid!r}"))
+        else:
+            seen.add(aid)
+        typ = a.get("type")
+        if typ not in ANNOTATION_TYPES:
+            P.append(_prob("error", "bad_enum", ref, path + "/type", f"annotation type must be one of {', '.join(ANNOTATION_TYPES)}"))
+            continue
+        if typ == "draw":
+            pts = a.get("points")
+            if not isinstance(pts, list) or len(pts) < 2 or not all(_is_point(q) for q in pts):
+                P.append(_prob("error", "annotation_bad_points", ref, path + "/points", "a drawing needs at least two [x, y] number pairs"))
+            elif any(not (0 <= q[0] <= 1 and 0 <= q[1] <= 1) for q in pts):
+                P.append(_prob("warning", "annotation_out_of_bounds", ref, path + "/points", "drawing outside the plan"))
+        else:
+            for k in ("x", "y", "w", "h"):
+                v = a.get(k)
+                if v is None:
+                    continue
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    P.append(_prob("error", "bad_type", ref, f"{path}/{k}", f"{k} must be a number"))
+                elif k in ("x", "y") and not 0 <= v <= 1:
+                    P.append(_prob("warning", "annotation_out_of_bounds", ref, f"{path}/{k}", "annotation outside the plan"))
+        P += _typed_problems(a, ref, path, strs=("text", "attachment"))
+        P += _enum_problem(a, "size", tuple(ANNOTATION_TEXT_SIZES), ref, path, "annotation size")
+        P += _enum_problem(a, "stroke", tuple(ANNOTATION_STROKES), ref, path, "annotation stroke")
+        color = a.get("color")
+        if color is not None and not (isinstance(color, str) and _HEX_COLOR_RE.match(color)):
+            P.append(_prob("error", "bad_type", ref, path + "/color", "color must be #rrggbb"))
+        if a.get("fill") is not None and not isinstance(a.get("fill"), bool):
+            P.append(_prob("error", "bad_type", ref, path + "/fill", "fill must be true or false"))
+        if typ == "image":
+            att = a.get("attachment")
+            if not att:
+                P.append(_prob("error", "missing_field", ref, path + "/attachment", "an image annotation needs an attachment"))
+            elif isinstance(att, str) and att not in attachments:
+                P.append(_prob("warning", "dangling_ref", ref, path + "/attachment", f"{ref}: attachment '{att}' does not exist"))
     return P
 
 
@@ -2394,6 +2469,13 @@ _PATH = _obj({
     "id": _ID, "name": _STR, "kind": {"type": "string", "enum": list(PATH_KINDS)}, "points": {"type": "array", "items": _POINT, "minItems": 2},
     "color": _STR, "elevation_m": _NUM, "note": _STR,
 }, ("id", "points"))
+#: §4.3.11 annotation on a floor plan (FR-PLAN-18)
+_ANNOTATION = _obj({
+    "id": _ID, "type": {"type": "string", "enum": list(ANNOTATION_TYPES)}, "x": _NUM, "y": _NUM, "w": _NUM, "h": _NUM,
+    "points": {"type": "array", "items": _POINT, "minItems": 2}, "text": _STR,
+    "size": {"type": "string", "enum": list(ANNOTATION_TEXT_SIZES)}, "color": {"type": "string", "pattern": _HEX_COLOR_RE.pattern},
+    "stroke": {"type": "string", "enum": list(ANNOTATION_STROKES)}, "fill": _BOOL, "attachment": _STR,
+}, ("id", "type"))
 #: §4.3.10 advisory route of a cable / bundle on one plan (FR-PLAN-15)
 _ROUTE = _obj({
     "plan": _ID, "points": _arr(_POINT), "via": _arr(_ID), "slack_m": _NUM, "drop_m": _NUM,
@@ -2492,6 +2574,7 @@ JSON_SCHEMA: Dict[str, Any] = {
             "units": {"type": "object"},
             "markers": _arr(_obj({"device": _STR, "x": _NUM, "y": _NUM, "rotation": _NUM, "label": _STR}, ("device", "x", "y"))),
             "paths": _arr(_PATH),
+            "annotations": _arr(_ANNOTATION),
             "order": _INT, "notes": _STR,
         }, ("id", "name", "room", "source", "image"))),
         "attachments": _arr(_obj({

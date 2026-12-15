@@ -3074,7 +3074,8 @@ def r_files_delete(req: Request) -> Response:
     doc, _ = _load(pdir)
     att = _attachment(doc, req.params["att"])
     users = [f.get("id") for f in doc.get("floorplans") or [] if isinstance(f, dict)
-             and att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))]
+             and (att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))
+                  or any(isinstance(a, dict) and a.get("type") == "image" and a.get("attachment") == att["id"] for a in f.get("annotations") or []))]
     if users:
         raise ApiError(409, f"used by floor plan {', '.join(str(u) for u in users)}", "in_use", {"floorplans": users})
     res = _server_ops(req, pdir, [{"op": "del", "coll": "attachments", "id": att["id"]}], f"Deleted {att.get('name')}", "files")
@@ -3215,7 +3216,7 @@ def r_floorplan_image(req: Request) -> Response:
     return _serve_user_file(path, str(img.get("mime") or _PLAN_MIME.get(str((fp.get("image") or {}).get("kind")), "")), path.name)
 
 
-@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers (?runs=1 adds paths and cable runs, ?scene=)", tags=["floorplans"], page="file")
+@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers and annotations (?runs=1 adds paths and cable runs, ?annotations=0 leaves out annotations, ?scene=)", tags=["floorplans"], page="file")
 def r_floorplan_svg(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])
     doc, _ = _load(pdir)
@@ -3732,15 +3733,16 @@ def _plan_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], fid: str) -> s
     if sid:
         doc = _scene_view(doc, sid)  # applies the scene (404 when unknown), so plan_svg gets scene=None
     want_runs = str(req.query.get("runs") or "").strip().lower() in ("1", "true", "yes")
+    want_annotations = str(req.query.get("annotations") or "").strip().lower() not in ("0", "false", "no")
     hide = [x for x in (req.query.get("hide") or "").split(",") if x]
     if hide:
         doc = dict(doc)
         doc["floorplans"] = [dict(f, hidden_layers=hide) if isinstance(f, dict) and f.get("id") == fid else f for f in doc.get("floorplans") or []]
-    return plan_svg(doc, fid, pdir, runs=want_runs)
+    return plan_svg(doc, fid, pdir, runs=want_runs, annotations=want_annotations)
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.(?P<fmt>png|pdf)", role="viewer",
-       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, "
+       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, ?annotations=0 leaves out annotations, "
                "?scene=, ?hide= as the image route; 400 chrome_missing without Chrome; HEAD probes without rendering", tags=["floorplans"], page="file")
 def r_floorplan_raster(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])
