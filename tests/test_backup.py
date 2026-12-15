@@ -140,6 +140,44 @@ class BackupApi(unittest.TestCase):
             st, _, b = self.req("GET", "/api/v2/projects")
             self.assertEqual(sorted(p["name"] for p in jbody(b)["projects"]), ["keep", "newer"])
 
+    def test_round_trip_keeps_shelf_folders_access_and_revoked_links(self):
+        """Server-wide state outside project.json: the equipment shelf, gallery folders, members only,
+        revoked share links and the trash all come back from a whole-instance backup."""
+        access, gallery, shelf = requires("access"), requires("gallery"), requires("shelf")
+        with temp_data_dir() as data:
+            pdir = install_sunday(data, "proj")
+            install_sunday(data, "gone")
+            item = shelf.create_item({"name": "SM58", "quantity": 6})
+            dev = {"id": "mic-1", "name": "Mic", "kind": "mic", "room": "main", "ports": [], "count": 2, "status": "spare", "inventory": {"item": item["id"]}}
+            st, _, b = self.req("GET", "/api/v2/projects/proj")
+            st, _, b = self.req("POST", "/api/v2/projects/proj/changes", {"base_revision": jbody(b)["revision"], "summary": "t",
+                                                                          "ops": [{"op": "put", "coll": "devices", "id": "mic-1", "value": dev}]})
+            self.assertEqual(st, 200, b)
+            fid = gallery.create_folder("Clients")["id"]
+            gallery.set_folder("proj", fid)
+            access.set_members_only("proj", True, by="ada")
+            gallery.write_revoked(pdir, {"tok-1": {"label": "old link", "scope": "viewer"}}, by="ada")
+            st, _, b = self.req("DELETE", "/api/v2/projects/gone?confirm=gone")
+            self.assertEqual(st, 200, b)
+            files = ("inventory/shelf.json", "gallery.json", "projects/proj/folder.json", "projects/proj/access.json", "projects/proj/shares-revoked.json")
+            before = {f: (data / f).read_bytes() for f in files}
+            before_alloc = shelf.item_view(item["id"], lambda p: "admin")["allocation"]
+            self.assertEqual((before_alloc["allocated"], before_alloc["reserved"]), (2, 2))
+            info = self.create()
+
+            for f in files:
+                (data / f).unlink()
+            shelf.create_item({"name": "Later", "quantity": 1})
+            self.assertFalse(access.members_only("proj"))
+            st, _, b = self.req("POST", f"/api/v2/backups/{info['name']}/restore", {"confirm": info["name"]})
+            self.assertEqual(st, 200, b)
+            self.assertEqual({f: (data / f).read_bytes() for f in files}, before)
+            self.assertTrue(access.members_only("proj"))
+            self.assertEqual(gallery.folder_of("proj"), fid)
+            self.assertEqual([i["name"] for i in shelf.load()["items"]], ["SM58"], "the shelf is the backup's, not a merge")
+            self.assertEqual(shelf.item_view(item["id"], lambda p: "admin")["allocation"], before_alloc)
+            self.assertTrue([p for p in (data / "trash").iterdir() if p.name.startswith("gone")], "the trash comes back too")
+
     def test_restore_replaces_builds_when_included(self):
         with temp_data_dir() as data:
             install_sunday(data, "proj")

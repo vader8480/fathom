@@ -1299,6 +1299,192 @@ def r_projects_v2(req: Request) -> Response:
     return Response.json({"projects": rows})
 
 
+# ---- equipment shelf (FR-SHELF): org-wide inventory outside every project; allocations computed live
+
+
+_SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
+
+
+@route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
+def r_shelf(req: Request) -> Response:
+    from .shelf import LOCATION_KINDS, listing
+    from .vocab import CONDITIONS
+
+    out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
+    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
+    return Response.json(out)
+
+
+@route("POST", "/api/v2/shelf/items", role="editor", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_create(req: Request) -> Response:
+    from .shelf import create_item, item_view
+
+    item = create_item(req.json(), author=req.username)
+    return Response.json(item_view(item["id"], req.role_for), 201)
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="viewer", summary="One shelf item with its live allocation", tags=["shelf"])
+def r_shelf_item(req: Request) -> Response:
+    from .shelf import item_view
+
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="editor", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_update(req: Request) -> Response:
+    from .shelf import item_view, update_item
+
+    update_item(req.params["item"], req.json(), author=req.username)
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="admin", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
+def r_shelf_purge(req: Request) -> Response:
+    from .shelf import purge_item
+
+    purge_item(req.params["item"])
+    return Response.empty(204)
+
+
+@route("PUT", "/api/v2/shelf/locations", role="editor", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
+def r_shelf_locations(req: Request) -> Response:
+    from .shelf import set_locations
+
+    return Response.json({"locations": set_locations(req.json().get("locations"))})
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/place", role="editor", summary="Place a shelf item in the project as a device",
+       tags=["shelf"], body="ShelfPlace")
+def r_shelf_place(req: Request) -> Response:
+    """Adds one device linked by ``inventory.item`` (``count`` units). Needs editor on the project and shelf
+    access; refuses 409 ``over_allocated`` / ``double_booked`` when the units are not free unless ``force``.
+    A draft project (``settings.inventory_mode: "draft"``) never counts, so it is never refused."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    item_id = str(body.get("item") or "")
+    count = body.get("count", 1)
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ApiError(400, "count must be a whole number", "bad_value")
+    room = str(body.get("room") or "")
+    status = str(body.get("status") or "planned")
+    if status not in shelf.PLACE_STATUSES:
+        raise ApiError(400, "status must be planned, spare or installed", "bad_value")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        item = shelf.get_item(item_id)
+        if item is None:
+            raise ApiError(404, "no such shelf item", "not_found")
+        if room and room not in _room_ids(doc):
+            raise ApiError(400, f"unknown room '{room}'", "bad_ref")
+        draft = (doc.get("settings") or {}).get("inventory_mode") == "draft"
+        shelf.check_placement(item, count, force=body.get("force") is True, draft=draft)
+        dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""), status=status)
+        ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
+        res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
+    view = shelf.item_view(item_id, req.role_for)
+    return Response.json({"device": dev["id"], "value": value, "revision": res["revision"], "mode": "draft" if draft else "live",
+                          "allocation": view["allocation"]}, 201, headers={"ETag": f'"r{res["revision"]}"'})
+
+
+def _device_uses(doc: Dict[str, Any], dev_id: str) -> Dict[str, int]:
+    """What in the project still points at a device: cables, floor-plan markers, a rack slot, contents, flow cards, stored scenes."""
+    def ends(c: Dict[str, Any]) -> List[Any]:
+        return [c[k].get("device") for k in ("from", "to") if isinstance(c.get(k), dict)]
+
+    dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), {})
+    uses = {
+        "cables": sum(1 for c in doc.get("cables") or [] if isinstance(c, dict) and dev_id in ends(c)),
+        "markers": sum(1 for fp in doc.get("floorplans") or [] if isinstance(fp, dict)
+                       for m in fp.get("markers") or [] if isinstance(m, dict) and m.get("device") == dev_id),
+        "racked": 1 if isinstance(dev.get("rack"), dict) and dev["rack"].get("id") else 0,
+        "contents": sum(1 for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("container") == dev_id),
+        "cards": sum(1 for r in doc.get("rooms") or [] if isinstance(r, dict)
+                     for x in ((r.get("flow") or {}).get("extra_cards") or []) if isinstance(x, dict) and x.get("device") == dev_id),
+        "scenes": sum(1 for sc in doc.get("scenes") or [] if isinstance(sc, dict) and _scene_uses(sc.get("data"), dev_id, ends)),
+    }
+    return {k: v for k, v in uses.items() if v}
+
+
+def _scene_uses(data: Any, dev_id: str, ends: Callable[[Dict[str, Any]], List[Any]]) -> bool:
+    """A stored scene (FR-SCN) wires the device, puts it on a floor plan or racks it, so switching to that
+    scene would bring back references to a removed device. A bare room or canvas position is not a use."""
+    if not isinstance(data, dict):
+        return False
+    if any(isinstance(c, dict) and dev_id in ends(c) for c in data.get("cables") or []):
+        return True
+    markers = data.get("markers") if isinstance(data.get("markers"), dict) else {}
+    if any(isinstance(m, dict) and m.get("device") == dev_id for ms in markers.values() if isinstance(ms, list) for m in ms):
+        return True
+    place = (data.get("devices") or {}).get(dev_id) if isinstance(data.get("devices"), dict) else None
+    return isinstance(place, dict) and isinstance(place.get("rack"), dict) and bool(place["rack"].get("id"))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/unassign", role="editor", summary="Undo a shelf placement: unlink or remove the device",
+       tags=["shelf"], body="ShelfUnassign")
+def r_shelf_unassign(req: Request) -> Response:
+    """``mode: "unlink"`` (default) drops ``inventory.item`` so the units go back on the shelf; the device,
+    its cables and placement stay. ``mode: "remove"`` deletes the device, only while nothing in the project
+    refers to it (409 ``device_in_use`` with ``details`` counts otherwise), for undoing a mistaken placement."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    dev_id = str(body.get("device") or "")
+    mode = str(body.get("mode") or "unlink")
+    if mode not in ("unlink", "remove"):
+        raise ApiError(400, "mode must be unlink or remove", "bad_value")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+        if dev is None:
+            raise ApiError(404, "no such device", "not_found")
+        item_id = (dev.get("inventory") or {}).get("item") if isinstance(dev.get("inventory"), dict) else None
+        if not isinstance(item_id, str) or not item_id:
+            raise ApiError(409, "the device is not linked to the shelf", "not_linked")
+        if mode == "remove":
+            uses = _device_uses(doc, dev_id)
+            if uses:
+                raise ApiError(409, "the device is wired or placed in the project or one of its scenes; unlink it instead", "device_in_use", details=uses)
+            ops = [{"op": "del", "coll": "devices", "id": dev_id}]
+            summary = f"Removed {dev.get('name') or dev_id} (placed from the shelf by mistake)"
+        else:
+            ops = [{"op": "merge", "coll": "devices", "id": dev_id, "value": {"inventory": {"item": None}}}]
+            summary = f"Unassigned {dev.get('name') or dev_id} from the shelf"
+        ops = _lock_guard_ops(req, doc, ops)
+        res = _server_ops(req, pdir, ops, summary, "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+    allocation = None
+    if shelf.get_item(item_id) is not None:
+        allocation = shelf.item_view(item_id, req.role_for)["allocation"]
+    return Response.json({"device": dev_id, "item": item_id, "mode": mode, "value": value, "revision": res["revision"],
+                          "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
+
+
+@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the app", tags=["shelf"], page="app")
+def r_shelf_link(req: Request) -> Response:
+    from . import shelf
+
+    if shelf.get_item(req.params["item"]) is None:
+        return _not_found_page(req, "No shelf item has that link", "It may have been deleted, or the link belongs to another Fathom server.")
+    root = req.script_root or ""
+    names = shelf.visible_projects(req.role_for)
+    if not names:
+        return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{root}/"})
+    target = f"{root}/#/{quote(names[0], safe='')}/*/shelf/{req.params['item']}"
+    return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
+
+
 # ---- room starters (phase3 P3C): bundled one-room church samples offered as project templates and as rooms to add
 
 
@@ -1657,8 +1843,10 @@ def r_project_duplicate(req: Request) -> Response:
 @route("GET", r"/api/v2/inventory", role="viewer", summary="Inventory across the projects you can read: per-project totals and units listed in more than one project",
        tags=["devices"], response="CrossInventory")
 def r_cross_inventory(req: Request) -> Response:
+    from . import shelf
     from .bom import cross_project_inventory
 
+    allocations = {it["id"]: it["allocation"] for it in shelf.listing(req.role_for, include_archived=True)["items"]}
     docs = []
     for n in list_projects():
         if not req.can_see(n):
@@ -1669,7 +1857,7 @@ def r_cross_inventory(req: Request) -> Response:
             continue
         if isinstance(doc, dict):
             docs.append((n, doc))
-    return Response.json(cross_project_inventory(docs))
+    return Response.json(cross_project_inventory(docs, allocations=allocations))
 
 
 # ---- trash and short codes (phase 1, FR-INV-07 / FR-INV-09)
@@ -5341,6 +5529,8 @@ def _handle_exception(exc: BaseException) -> Response:
     if isinstance(exc, SchemaError):
         status = 409 if exc.code == "newer_schema" else 400
         return _error_response(status, str(exc), exc.code if exc.code not in ("invalid",) else "bad_request", {"ref": exc.ref} if exc.ref else None)
+    if type(exc).__name__ == "ShelfError" and type(exc).__module__ == "fathom.shelf":
+        return _error_response(exc.status, exc.message, exc.code, exc.details)  # type: ignore[attr-defined]
     if isinstance(exc, UserError):
         e = _user_error(exc)
         return _error_response(e.status, e.message, e.code)

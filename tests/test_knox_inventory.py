@@ -51,10 +51,22 @@ class Pools(unittest.TestCase):
         c = next(x for x in bom.cross_project_inventory([("a", a), ("b", b)])["conflicts"] if x["match"] == "item")
         self.assertEqual((c["kind"], c["pool"]), ("pooled", None))
 
-    def test_one_record_over_its_pool_and_spares_do_not_count(self):
-        a = _doc([_dev("a1", "*", item="itm-y", count=3), _dev("a2", "", item="itm-y", count=5, status="spare")])
-        c = next(x for x in bom.cross_project_inventory([("a", a)], pools={"itm-y": 2})["conflicts"] if x["match"] == "item")
-        self.assertEqual((c["kind"], c["in_use"]), ("double_booked", 3), "spares on the shelf are not in use")
+    def test_planned_and_spare_reserve_retired_and_draft_do_not(self):
+        """One rule with the shelf (FR-SHELF-03): linked planned and spare devices are assigned (reserved)."""
+        a = _doc([_dev("a1", "*", item="itm-y", count=3), _dev("a2", "", item="itm-y", count=5, status="spare"),
+                  _dev("a3", "*", item="itm-y", count=2, status="planned"), _dev("a4", "*", item="itm-y", count=9, status="retired")])
+        d = _doc([_dev("d1", "*", item="itm-y", count=7)], mode="draft")
+        c = next(x for x in bom.cross_project_inventory([("a", a), ("d", d)], pools={"itm-y": 10})["conflicts"] if x["match"] == "item")
+        self.assertEqual((c["kind"], c["in_use"], c["installed"], c["reserved"]), ("pooled", 10, 3, 7))
+        c = next(x for x in bom.cross_project_inventory([("a", a)], pools={"itm-y": 9})["conflicts"] if x["match"] == "item")
+        self.assertEqual((c["kind"], c["in_use"]), ("double_booked", 10), "reserved units count against the pool")
+
+    def test_shelf_allocation_is_authoritative(self):
+        a = _doc([_dev("a1", "*", item="it-00000001", count=2)])
+        alloc = {"it-00000001": {"quantity": 4, "allocated": 5, "installed": 2, "reserved": 3, "hidden": 3, "conflict": "over_allocated"}}
+        c = bom.cross_project_inventory([("a", a)], allocations=alloc)["conflicts"][0]
+        self.assertEqual((c["kind"], c["pool"], c["in_use"], c["installed"], c["reserved"], c["hidden"]), ("double_booked", 4, 5, 2, 3, 3),
+                         "units in projects the caller cannot see still count, as a number only")
 
     def test_same_unit_by_asset_tag_is_still_a_unit_match(self):
         a = _doc([_dev("a1", "*", item="itm-z", asset_tag="AV-1")])
@@ -151,6 +163,40 @@ class HiddenProjects(Case):
             st, _, b = call(self.app, "POST", "/api/v2/projects/private-proj/duplicate", {"name": "leak"}, dict(H, **who))
             self.assertIn(st, (403, 404), "a non-member cannot copy it either")
             self.assertFalse((self.data / "projects" / "leak").exists())
+
+
+class ShelfAndInventoryAgree(Case):
+    """The shelf and GET /api/v2/inventory give the same assigned / installed / reserved numbers,
+    with a real members-only project the caller is not a member of."""
+
+    def test_same_numbers_and_hidden_project_counts_only(self):
+        from fathom import shelf
+
+        item = shelf.create_item({"name": "SM58", "manufacturer": "Shure", "model": "SM58", "quantity": 6})
+        install_project(self.data, "vault", _doc([_dev("v1", "*", item=item["id"], count=3, status="spare")]))
+        users.add_user("ada", "ada-password-1", role="admin")
+        users.add_user("eve", "eve-password-1", role="editor")
+        ada, eve = basic("ada", "ada-password-1"), basic("eve", "eve-password-1")
+        st, _, b = call(self.app, "PUT", "/api/v2/projects/vault/members-only", {"enabled": True, "confirm": "vault"}, dict(H, **ada))
+        self.assertEqual(st, 200, b[:300])
+        for status, count in (("installed", 2), ("planned", 2)):
+            st, _, b = call(self.app, "POST", "/api/v2/projects/campus/shelf/place", {"item": item["id"], "count": count, "status": status, "force": True}, dict(H, **eve))
+            self.assertEqual(st, 201, b[:300])
+        for who in (ada, eve):
+            st, _, b = call(self.app, "GET", "/api/v2/shelf", None, dict({"X-Fathom": "1"}, **who))
+            a = next(i for i in jbody(b)["items"] if i["id"] == item["id"])["allocation"]
+            st, _, b = call(self.app, "GET", "/api/v2/inventory", None, dict({"X-Fathom": "1"}, **who))
+            text = b.decode("utf-8")
+            c = next(x for x in jbody(b)["conflicts"] if x["match"] == "item" and x["value"] == item["id"])
+            self.assertEqual((c["in_use"], c["installed"], c["reserved"], c["pool"]), (a["allocated"], a["installed"], a["reserved"], a["quantity"]))
+            self.assertEqual((c["in_use"], c["installed"], c["reserved"]), (7, 2, 5), "spare + planned reserve, installed is apart")
+            self.assertEqual(c["kind"], "double_booked", "7 assigned of 6 owned")
+            if who is eve:
+                self.assertEqual((a["hidden"], c["hidden"]), (3, 3))
+                self.assertNotIn("vault", text)
+                self.assertNotIn("v1", [e["device"] for e in c["entries"]])
+            else:
+                self.assertEqual(c["hidden"], 0)
 
 
 class Locations(Case):

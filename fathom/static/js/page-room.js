@@ -297,7 +297,7 @@ export function mount(el, ctx) {
 
   function addDevice(roomId) {
     if (typeof ctx.pickTemplate !== 'function') return;
-    Promise.resolve(ctx.pickTemplate({})).then(function (t) {
+    Promise.resolve(ctx.pickTemplate({ shelf: true })).then(function (t) {
       if (!t || S.destroyed) return;
       const res = addDeviceFromTemplateOps(doc(), t, { room: roomId, vocab: vocab() });
       if (!commit(res.ops, 'Add ' + (t.name || t.model || t.id))) return;

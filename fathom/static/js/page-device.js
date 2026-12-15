@@ -254,7 +254,7 @@ export function mount(el, ctxIn) {
 
   function addDevice() {
     if (typeof ctx.pickTemplate !== 'function') return;
-    Promise.resolve(ctx.pickTemplate({})).then(function (t) {
+    Promise.resolve(ctx.pickTemplate({ shelf: true })).then(function (t) {
       if (!t || S.destroyed) return;
       const r = room();
       const target = r === '*' ? ((doc().settings && doc().settings.default_room) || '') : r;

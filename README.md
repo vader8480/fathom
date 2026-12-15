@@ -257,7 +257,7 @@ shows what changes.
   change its type. The patch canvas can draw right-angle wires (also in its
   SVG export, `?wires=angles`).
 - **Inventory**: quantities (`device.count`, the same number the BOM uses),
-  tiles for units, gear value, in use and free to use, location chips with
+  tiles for units, gear value, installed and spare here, location chips with
   counts and due dates for temporary locations, and a flag on units whose
   asset tag or serial also appears in another project (*Double-booked* when
   two projects have it installed; `GET /api/v2/inventory`).
@@ -284,6 +284,23 @@ shows what changes.
   overtook is refused, never forced. Admins also get *Move to trash…* on
   each card and a *Trash* group with *Restore* (30-day retention; delete
   permanently from Settings › Trash).
+- **Equipment shelf**: one organisation-wide list of the gear you own, kept
+  outside every project (Devices › Shelf, `<data>/inventory/shelf.json`).
+  An item is one serialized unit or a pool of identical units, with
+  condition, location (its own location tree), vendor, cost and purchase
+  date, plus your own custom fields (PO, bin …) edited in the item form. *Place in this project* (or the *Equipment shelf* tab of Add gear)
+  adds a device linked by `inventory.item` with a unit `count`; the shelf
+  counts units in live projects as assigned: *reserved* while the device
+  is planned or spare, *installed* once it is installed. It never counts units in draft projects
+  (`settings.inventory_mode: "draft"`) or retired devices, and warns before
+  over-allocating or double-booking a serialized unit. A mistaken placement
+  is undone from the toast (*Undo* removes the new device) or later with
+  *Unassign* in the item dialog, which unlinks the device from the shelf
+  and keeps it and its cables. Units in projects you
+  cannot see count but stay anonymous. Stable links: `/shelf/<item-id>`.
+  Reading needs viewer, editing the shelf a global editor, placing editor
+  on the project, deleting for good an admin. Existing projects are not
+  changed.
 
 ## Inputs
 
@@ -403,6 +420,7 @@ $FATHOM_DATA/
   gallery.json                               project gallery folders (Home › Projects)
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
+  inventory/shelf.json                       the equipment shelf (items and their locations), shared by every project
   projects/<name>/project.json               the model (schema 2, with "revision")
   projects/<name>/project.v1.json            the original 0.2 file, kept once after migration
   projects/<name>/exports/<kind>/...         copies of imported exports
@@ -487,7 +505,8 @@ suggestions and merge plans), `swap.py` (device swap / re-template plans), `libr
 is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
-settings), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+settings), `shelf.py` (equipment shelf: items, locations, live
+allocations across projects), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
@@ -538,6 +557,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/rack-palette.js`, `js/rack-palette-core.js`, `css/rack-palette.css` | rack library palette (search, categories, favourites, recents; prefix `rpal-`) |
 | `js/rack-export.js`, `js/rack-export-core.js`, `css/rack-export.css` | rack export dialog: SVG, PNG 2×, print (prefix `rx-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
+| `js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css` | equipment shelf view, item and location dialogs, place-from-shelf dialog (prefix `shf-`) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Discovery, SOPs |
 | `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |
@@ -553,7 +573,7 @@ Chrome), `tests/test_search_kinds.py` (network hits, `status`), and the UI
 suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
 `router` (the helper itself), `explorer`, `entity`, `datatable`, `drawer`,
 `search`, `home`, `home_gallery`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
-`sch`, `inv`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
+`sch`, `inv`, `shelf`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
 `rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`) and the
 loading / empty / error states (`states_shell`, `states_entity`,
 `states_lists`, `states_canvas`, `states_admin`). UI suites skip without

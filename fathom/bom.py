@@ -259,16 +259,22 @@ def _booking_keys(d: Dict[str, Any]) -> List[str]:
     return keys
 
 
-def cross_project_inventory(docs: List[Tuple[str, Doc]], pools: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+def cross_project_inventory(docs: List[Tuple[str, Doc]], pools: Optional[Dict[str, int]] = None,
+                            allocations: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Physical units listed in more than one project, from the projects the caller may read only.
 
     A unit is matched by asset tag or by manufacturer + serial: ``double_booked`` when two or more LIVE
     projects have it installed in a room, else ``listed_twice``. Records pointing at the same shelf item
-    (``inventory.item``) share a pool: ``pools`` maps item id → units owned (from the shelf catalog);
-    the item is ``double_booked`` only when the units installed across live projects (``device.count``)
-    exceed the pool, else ``pooled``; with no known pool size it is ``pooled`` with ``pool: null``.
-    Draft projects (``settings.inventory_mode``) are listed with ``mode: draft`` and never conflict."""
+    (``inventory.item``) share a pool and follow the shelf's one rule (FR-SHELF-03): every non-retired
+    device in a live project is *assigned* (``in_use``), split into ``installed`` and ``reserved``
+    (planned or spare) until it is unlinked. ``allocations`` (item id → ``shelf.allocation``) supplies the
+    authoritative numbers, including units in projects the caller cannot see (``hidden``, a count only);
+    otherwise ``pools`` (item id → units owned) and the visible records are used. The item is
+    ``double_booked`` when the shelf reports a conflict or more units are assigned than the pool owns,
+    else ``pooled``; with no known pool size it is ``pooled`` with ``pool: null``.
+    Draft projects (``settings.inventory_mode``) are listed with ``mode: draft`` and never count."""
     pools = pools or {}
+    allocations = allocations or {}
     seen: Dict[str, List[Dict[str, Any]]] = {}
     projects = []
     for name, doc in docs:
@@ -294,13 +300,23 @@ def cross_project_inventory(docs: List[Tuple[str, Doc]], pools: Optional[Dict[st
         entries = seen[key]
         kind, _, value = key.partition(":")
         if kind == "item":
-            in_use = sum(e["qty"] for e in entries if e["deployed"])
-            pool = pools.get(value)
-            over = isinstance(pool, int) and in_use > pool
+            a = allocations.get(value)
+            if a is not None:
+                pool: Optional[int] = int(a.get("quantity") or 0)
+                in_use, installed, hidden = int(a.get("allocated") or 0), int(a.get("installed") or 0), int(a.get("hidden") or 0)
+                over = bool(a.get("conflict"))
+            else:
+                p = pools.get(value)
+                pool = p if isinstance(p, int) else None
+                in_use = sum(e["qty"] for e in entries)
+                installed = sum(e["qty"] for e in entries if e["status"] == "installed")
+                hidden = 0
+                over = pool is not None and in_use > pool
             if len(entries) < 2 and not over:
                 continue
-            conflicts.append({"match": "item", "value": value, "kind": "double_booked" if over else "pooled",
-                              "pool": pool if isinstance(pool, int) else None, "in_use": in_use, "entries": entries})
+            conflicts.append({"match": "item", "value": value, "kind": "double_booked" if over else "pooled", "pool": pool,
+                              "in_use": in_use, "installed": installed, "reserved": in_use - installed, "hidden": hidden,
+                              "entries": entries})
             continue
         if len({e["project"] for e in entries}) < 2:
             continue

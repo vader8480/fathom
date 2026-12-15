@@ -318,7 +318,10 @@ class InventoryUi(_InventoryBase):
             pg.click("#app-undo")
             self._wait_server(pg, "campus-demo", "doc.devices.some(function (d) { return d.id === 'main-l' && !d.status; })")
 
-            # declining the confirm writes nothing
+            # declining the confirm writes nothing (retiring hid main-l, which dropped it from the selection)
+            pg.wait_for("!!document.querySelector('#inv-table tr[data-device=main-l]')")
+            if not pg.js("document.querySelector('#inv-table tr[data-device=main-l] .dt-row-check').checked"):
+                pg.click("#inv-table tr[data-device=main-l] .dt-check-hit")
             pg.click("#inv-table tr[data-device=main-r] .dt-check-hit")
             pg.wait_for("document.querySelectorAll('#inv-table tbody .dt-row-check:checked').length === 2")
             rev = pg.js("fetch('/api/v2/projects/campus-demo').then(function (r) { return r.json(); }).then(function (p) { return p.revision; })")

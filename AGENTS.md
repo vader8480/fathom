@@ -85,6 +85,16 @@ components) and §6.14 (storage keys).
  rules are pinned for both languages by `tests/fixtures/photo_import_contract.json`;
  tests mock `fathom.llm.http.post_json` (`test_photo_import`,
  `test_ui_photo_import`), never a live provider.
+- **Equipment shelf** (SPEC FR-SHELF, §4.14, §5.19, §6.17): `fathom/shelf.py`
+ stores the org-wide inventory in `<data>/inventory/shelf.json` (take
+ `shelf.lock()` before any project lock) and computes allocations live from
+ devices with `inventory.item` (`count`, absent = 1; draft projects and
+ retired devices never count). Never return a name, title, device or room
+ of a project the caller cannot see; fold it into `hidden`. Visibility comes
+ only from the `role_for` callable the server passes (`req.role_for`) at
+ the viewer threshold; the module does not call `effective_role`. Frontend:
+ `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);
+ UI suite `test_ui_shelf`, API suite `test_shelf`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,

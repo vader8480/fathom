@@ -203,6 +203,20 @@ export function createApi(opts) {
     deleteBuild: function (name, run) { return send('DELETE', proj(name) + '/builds/' + enc(run)); },
     library: function (params) { return get('api/v2/library', params); },
     presets: function () { return get('api/v2/presets'); },
+    // Equipment shelf (org-wide inventory, SPEC §5.17).
+    shelf: function (o) { o = o || {}; return get('api/v2/shelf', { archived: o.archived ? 1 : '' }); },
+    shelfItem: function (id) { return get('api/v2/shelf/items/' + enc(id)); },
+    createShelfItem: function (body) { return send('POST', 'api/v2/shelf/items', body); },
+    updateShelfItem: function (id, body) { return send('PATCH', 'api/v2/shelf/items/' + enc(id), body); },
+    purgeShelfItem: function (id) { return send('DELETE', 'api/v2/shelf/items/' + enc(id)); },
+    setShelfLocations: function (locations) { return send('PUT', 'api/v2/shelf/locations', { locations: locations }); },
+    placeFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/place', body); },
+    unassignFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/unassign', body); },
+    shelfLink: function (id) {
+      const path = base + 'shelf/' + enc(id);
+      if (typeof location === 'undefined' || !location.href) return path.charAt(0) === '/' ? path : '/' + path;
+      try { return new URL(path, location.href).href; } catch (e) { return path; }
+    },
     suggestModels: function (q) { return get('api/v2/library/suggest', q || {}); },
     template: function (id, project) { return get('api/v2/library/' + enc(id), { project: project }); },
     saveTemplate: function (t, override) { return send('POST', 'api/v2/library', t, { override: override ? 1 : '' }); },

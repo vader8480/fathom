@@ -1289,7 +1289,7 @@ export function mount(el, ctx) {
   // ------------------------------------------------------------ actions
   function addGear() {
     if (ro() || !ctx.pickTemplate) return;
-    Promise.resolve(ctx.pickTemplate({})).then(function (t) {
+    Promise.resolve(ctx.pickTemplate({shelf: true})).then(function (t) {
       if (!t || S.destroyed) return;
       const sz = viewSize();
       const c = core.screenToWorld(S.view, {x: sz.w / 2, y: sz.h / 2});

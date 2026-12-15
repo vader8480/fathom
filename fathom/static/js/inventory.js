@@ -111,9 +111,11 @@ export function elsewhereMap(cross, project) {
   list(cross && cross.conflicts).forEach(function (c) {
     const mine = list(c.entries).filter(function (e) { return e.project === project; });
     const others = list(c.entries).filter(function (e) { return e.project !== project; });
-    if (!others.length) return;
+    const pool = c.match === 'item' && c.kind === 'double_booked';
+    if (!others.length && !pool) return;
     mine.forEach(function (e) {
       const arr = out[e.device] || (out[e.device] = []);
+      if (pool && !arr.some(function (x) { return x.pool; })) arr.push({pool: true, kind: c.kind, text: poolText(c)});
       others.forEach(function (o) {
         if (!arr.some(function (x) { return x.project === o.project && x.device === o.device; })) {
           arr.push({project: o.project, device: o.device, name: o.name, room: o.room, deployed: !!o.deployed, kind: c.kind});
@@ -122,6 +124,13 @@ export function elsewhereMap(cross, project) {
     });
   });
   return out;
+}
+
+// One shelf rule (FR-SHELF-03): assigned = installed + reserved (planned or spare) in live projects.
+export function poolText(c) {
+  const parts = [(c.installed || 0) + ' installed', (c.reserved || 0) + ' reserved'];
+  if (c.hidden) parts.push(c.hidden + ' in projects you cannot open');
+  return 'Shelf item: ' + (c.in_use || 0) + ' assigned' + (typeof c.pool === 'number' ? ' of ' + c.pool + ' owned' : '') + ' (' + parts.join(', ') + ')';
 }
 
 export function formatMoney(value) {
@@ -243,9 +252,11 @@ export function invColumns(vocab, opts) {
         return h('span', {class: 'inv-name'}, [
           h('span', {class: 'inv-dot', style: {background: (d && d.color) || '#9aa3b5'}, 'aria-hidden': 'true'}), r.name || r.id,
           also && also.length ? h('span', {
-            class: 'inv-elsewhere' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? ' inv-double' : ''), 'data-elsewhere': also.map(function (x) { return x.project; }).join(' '),
-            title: also.map(function (x) { return 'Also in ' + x.project + ': ' + (x.name || x.device) + (x.deployed ? ' (deployed' + (x.room ? ' in ' + x.room : '') + ')' : ''); }).join('\n'),
-            text: '\u26A0 ' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? 'Double-booked' : 'Also in ' + also[0].project + (also.length > 1 ? ' +' + (also.length - 1) : '')),
+            class: 'inv-elsewhere' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? ' inv-double' : ''),
+            'data-elsewhere': also.filter(function (x) { return !x.pool; }).map(function (x) { return x.project; }).join(' '),
+            title: also.map(function (x) { return x.pool ? x.text : 'Also in ' + x.project + ': ' + (x.name || x.device) + (x.deployed ? ' (deployed' + (x.room ? ' in ' + x.room : '') + ')' : ''); }).join('\n'),
+            text: '\u26A0 ' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? (also.some(function (x) { return x.pool; }) ? 'Over-assigned' : 'Double-booked')
+              : 'Also in ' + also[0].project + (also.length > 1 ? ' +' + (also.length - 1) : '')),
           }) : null,
         ]);
       };
@@ -457,8 +468,8 @@ export function mount(el, ctx) {
     summaryHost.appendChild(h('div', {class: 'inv-tiles'}, [
       tile('units', 'Units tracked', sum.units, 'Every unit except retired gear (device quantities counted), as in the BOM'),
       tile('value', 'Gear value', formatMoney(sum.value), 'Unit cost \u00d7 quantity, as in the BOM'),
-      tile('in_use', 'In use', sum.in_use, 'Installed in a room'),
-      tile('free', 'Free to use', sum.free, 'Spare, or installed but not in a room'),
+      tile('in_use', 'Installed', sum.in_use, 'Installed in a room in this project'),
+      tile('free', 'Spare here', sum.free, 'Spare in this project, or installed but not in a room. Shelf-linked spares still count as reserved on the shelf'),
     ]));
     const chips = list(sum.locations).filter(function (l) { return l.id; }).map(function (l) {
       const overdue = l.temporary && l.due && l.due < today;

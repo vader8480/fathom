@@ -95,7 +95,7 @@ const SECTION_TABLE = [
   { key: 'home', label: 'Home', glyph: '\u2302', views: ['home'], nav: 'sm' },
   { key: 'patch', label: 'Patch', glyph: '\u2B95', views: ['patch', 'table', 'map'], nav: 'all' },
   { key: 'rooms', label: 'Rooms', glyph: '\u25A3', views: ['rooms', 'plan', 'racks'], nav: 'all' },
-  { key: 'devices', label: 'Devices', glyph: '\u25EB', views: ['devices', 'inventory', 'files'], nav: 'all' },
+  { key: 'devices', label: 'Devices', glyph: '\u25EB', views: ['devices', 'inventory', 'shelf', 'files'], nav: 'all' },
   { key: 'schedules', label: 'Schedules', glyph: '\u2630', views: ['schedules', 'builds'], nav: 'all' },
   { key: 'sop', label: 'SOPs', glyph: '\u2611', views: ['sop'], nav: 'all' },
   { key: 'data', label: 'Data', glyph: '\u21C5', views: ['imports', 'discovery', 'history', 'json'], nav: 'all' },
@@ -137,7 +137,7 @@ T('DEFAULT_VIEW is home and VIEW_SHAPES matches the D1 table', () => {
   const shapes = fn('VIEW_SHAPES', D1);
   const exp = {
     devices: ['id', 'tab', 'sub'], rooms: ['id', 'tab'], racks: ['id', 'tab', 'sub'], plan: ['id'], schedules: ['tab'],
-    imports: ['tab'], settings: ['tab'], discovery: ['tab', 'sub'], history: ['id'],
+    imports: ['tab'], settings: ['tab'], discovery: ['tab', 'sub'], history: ['id'], shelf: ['id'],
   };
   for (const v of Object.keys(exp)) assert.deepEqual(shapes[v], exp[v], m(U, D1, `VIEW_SHAPES.${v}`));
   for (const v of ['home', 'patch', 'table', 'map', 'inventory', 'builds', 'sop', 'json']) {

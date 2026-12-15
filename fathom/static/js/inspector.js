@@ -1722,7 +1722,7 @@ export function mountInspector(el, ctx) {
       h('p', null, 'Select a device, port or cable to see and edit its details.'),
       h('p', { class: 'muted' }, devs.length + ' devices in ' + (room === '*' ? 'all rooms' : 'this room') + '.'),
       ro() ? null : h('button', { type: 'button', onclick: function () {
-        ctx.pickTemplate({}).then(function (t) {
+        ctx.pickTemplate({ shelf: true }).then(function (t) {
           if (!t) return;
           import('./model-core.js').then(function (mc) {
             const r = mc.addDeviceFromTemplateOps(store.doc, t, { room: store.room === '*' ? ((store.doc.settings && store.doc.settings.default_room) || '') : store.room, vocab: vocab });
