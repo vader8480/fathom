@@ -101,6 +101,22 @@ class Matching(unittest.TestCase):
         self.assertFalse(plan["applicable"])
         self.assertEqual(plan["ops"], [], "no ops while a connection waits for a decision")
 
+    def test_swapping_an_led_wall_keeps_the_panel_count_and_drops_the_wall(self):
+        doc = _doc()
+        doc["templates"].append({"id": "tv", "manufacturer": "Acme", "model": "TV65", "kind": "display", "source": "project",
+                                 "ports": [{"group": "HDMI In", "dir": "in", "medium": "hdmi"}]})
+        doc["devices"].append({"id": "wall", "name": "Wall", "kind": "display", "room": "main", "count": 72, "manufacturer": "Acme",
+                               "model": "P2.6", "ports": [],
+                               "led_wall": {"columns": 12, "rows": 6, "panel": {"model": "P2.6", "px_w": 128, "px_h": 128}}})
+        doc = schema.normalize(doc)
+        plan = swap_plan(doc, "wall", "tv")
+        self.assertTrue(plan["applicable"])
+        self.assertIn("the LED wall settings are removed; the quantity (72) is kept", plan["warnings"])
+        after = dev(apply(doc, plan), "wall")
+        self.assertEqual((after["count"], after["model"]), (72, "TV65"))
+        self.assertNotIn("led_wall", after)
+        self.assertFalse([p for p in schema.validate_doc(apply(doc, plan)) if p.get("code") == "led_wall_count_mismatch"])
+
     def test_name_and_group_passes(self):
         doc = _doc()
         t = copy.deepcopy(TPL_B)

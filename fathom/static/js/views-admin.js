@@ -353,7 +353,7 @@ export function mountImports(el, ctx) {
           if (devOps.length) {
             out.appendChild(h('div', { class: 'imp-sugg' }, [h('div', { class: 'muted', style: { fontSize: '12px' } }, 'The library knows gear like these rows. Accept a model to create the device from its template (kind, model, ports), or keep the row as typed.')]
               .concat(devOps.map(function (op) {
-                controls[op.id] = suggestionControl(sugg[op.id], { label: op.value.name || op.id, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({}); } : null });
+                controls[op.id] = suggestionControl(sugg[op.id], { label: op.value.name || op.id, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({ ledWall: false }); } : null });
                 return h('div', { class: 'imp-sugg-row', 'data-device': op.id }, [h('div', { class: 'imp-sugg-dev' }, [op.value.name || op.id, h('div', { class: 'muted', style: { fontWeight: 400 } }, [op.value.manufacturer, op.value.model].filter(Boolean).join(' '))]), controls[op.id].el]);
               }))));
           }
@@ -470,7 +470,7 @@ export function mountImports(el, ctx) {
   function ovlEntry(d) {
     if (ovlCache[d.id]) return ovlCache[d.id];
     const sub = [d.manufacturer, d.model].filter(Boolean).join(' ') || d.sub || '';
-    const control = suggestionControl(ovlSugg[d.id] || [], { label: d.name || d.id, readOnly: !write, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({}); } : null });
+    const control = suggestionControl(ovlSugg[d.id] || [], { label: d.name || d.id, readOnly: !write, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({ ledWall: false }); } : null });
     const perr = errSlot('adm-row-err');
     function doPromote() {
       const dev = deepClone(d);

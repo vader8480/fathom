@@ -41,7 +41,8 @@ const PRECACHE = [
   'static/js/photo-import.js', 'static/js/photo-import-core.js', 'static/css/photo-import.css',
   'static/js/shelf.js', 'static/js/shelf-core.js', 'static/js/shelf-place.js', 'static/css/shelf.css',
   'static/js/doc-import.js', 'static/js/doc-import-core.js', 'static/css/doc-import.css',
-  'static/js/image-consent.js', 'static/js/image-consent-core.js'
+  'static/js/image-consent.js', 'static/js/image-consent-core.js',
+  'static/js/ledwall.js', 'static/js/ledwall-core.js', 'static/css/ledwall.css'
 ];
 
 const SCOPE = new URL(self.registration ? self.registration.scope : self.location.href);

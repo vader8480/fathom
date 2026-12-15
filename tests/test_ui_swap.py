@@ -43,6 +43,8 @@ class SwapUi(UiCase):
     def pick_template(self, pg, query, tid):
         pg.wait_for("!!document.querySelector('.pf-root')")
         pg.wait_for("document.querySelector('.app-dialog h2').textContent.indexOf('to\u2026') > 0")
+        tabs = pg.js("Array.prototype.map.call(document.querySelectorAll('.pf-tab'), function (b) { return b.textContent; })")
+        self.assertFalse({"Equipment shelf", "LED wall"} & set(tabs), "a swap only picks a template; it never adds a device")
         if pg.js("!!document.querySelector('.pf-tabs')"):
             pg.js("Array.prototype.filter.call(document.querySelectorAll('.pf-tab'), function (b) { return b.textContent === 'Library'; })[0].click()")
         pg.js("(function (i) { i.value = %s; i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('.pf-panel input.search-input'))" % q(query))

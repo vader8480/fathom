@@ -42,7 +42,7 @@ KEPT_FIELDS: Tuple[Tuple[str, str], ...] = (
 CHANGED_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("template", "Template"), ("kind", "Kind"), ("discipline", "Discipline"), ("manufacturer", "Manufacturer"),
     ("model", "Model"), ("brand", "Brand"), ("name", "Name"), ("dante", "Dante"), ("dmx", "DMX"),
-    ("routing", "Routing"), ("rack", "Rack"),
+    ("routing", "Routing"), ("rack", "Rack"), ("led_wall", "LED wall"),
 )
 
 
@@ -429,6 +429,8 @@ def swap_plan(doc: Doc, device_id: str, template: Any, ports: Optional[Dict[str,
         elif _derived(dev, old_t, k):
             new.pop(k, None)
     new["template"] = t["id"]
+    # The wall's panel spec describes the old model; the quantity (count) stays, the wall editor does not.
+    dropped_wall = bool(new.pop("led_wall", None))
     if rename:
         new["name"] = t.get("name") or t.get("model") or new.get("name")
     if t.get("dante"):
@@ -562,6 +564,8 @@ def swap_plan(doc: Doc, device_id: str, template: Any, ports: Optional[Dict[str,
             warnings.append(f"{dev.get('name') or device_id} now overlaps other gear in rack {rk['id']} ({new_ru}U); move it after the swap")
     if not applicable:
         ops = []  # never hand out ops that would delete the cables still waiting for a decision
+    if dropped_wall:
+        warnings.append(f"the LED wall settings are removed; the quantity ({dev.get('count', 1)}) is kept")
     for k in ("weight_kg", "power_w"):
         if dev.get(k) is not None:
             warnings.append(f"the device's own {k.replace('_', ' ')} override ({dev[k]}) is kept over the template value")
