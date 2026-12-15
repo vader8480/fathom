@@ -209,9 +209,10 @@ shows what changes.
   own globally (`<data>/library/*.json`), per project, or from a directory
   (`FATHOM_LIBRARY`). `fathom library list -q rio`.
 - **Device type presets**: *Add gear* opens on a searchable, grouped list of
-  27 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
+  30 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
   48-port switches, router/firewall, access point, server, NAS, KVM, media
-  converter, Dante/AES67 interface, stagebox, audio console, amplifier, DSP,
+  converter, Dante/AES67 interface, stage boxes (Dante, AES50, digital snake,
+  analog snake / multicore), audio console, amplifier, DSP,
   wireless mic receiver, IEM transmitter, video switcher, projector, display,
   camera, encoder/decoder, lighting console, dimmer/relay pack, DMX node —
   each with default ports and rack units. Picking one pre-fills a form (name,

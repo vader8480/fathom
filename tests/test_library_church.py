@@ -157,6 +157,75 @@ class Integration(unittest.TestCase):
             self.assertEqual(racks.placement(doc, dev)["height"], t["ru"], "%s takes its RU from the template" % tid)
 
 
+class StageBoxes(unittest.TestCase):
+    """Stage box generation: the transport presets, sizing from the description and the draft links (FR-AST-15, FR-PRE-01)."""
+
+    def setUp(self):
+        self.P = requires("presets")
+        self.D = requires("assistant_draft")
+        self.E = requires("assistant_edits")
+        self.L = requires("library")
+
+    def test_transport_presets(self):
+        aes = self.P.get_preset("generic-aes50-stagebox")
+        self.assertEqual((aes["kind"], aes["ru"]), ("stage_io", 2))
+        self.assertEqual([g for g in aes["ports"] if g["medium"] == "aes50"][0]["names"], ["A", "B"])
+        snake = self.P.as_template(self.P.get_preset("generic-analog-snake"))
+        self.assertEqual(snake["routing"], "passthrough")
+        self.assertIn("snake", {g["medium"] for g in self.P.as_template(self.P.get_preset("generic-digital-snake"))["ports"]})
+        trace = requires("trace")
+        dev = self.L.instantiate(snake, device_id="sn", room="main")
+        pairs = trace.internal_pairs(dev)
+        self.assertEqual(len(pairs), 20, "16 channels + 4 returns pass straight through")
+        self.assertIn(("channel-in-7", "channel-out-7"), pairs)
+        self.assertIn(("return-in-4", "return-out-4"), pairs)
+
+    def test_phrases_pick_the_transport(self):
+        for text, pid in (("AES50 stage box", "generic-aes50-stagebox"), ("analog snake", "generic-analog-snake"),
+                          ("a multicore", "generic-analog-snake"), ("digital snake", "generic-digital-snake"),
+                          ("stage box", "generic-stagebox"), ("Dante interface", "generic-dante-interface")):
+            self.assertEqual(self.D.resolve_item(None, {"text": text}).get("preset"), pid, text)
+
+    def test_size_from_the_description(self):
+        for text, counts in (("32x16 AES50 stage box", {"Analog In": 32, "Analog Out": 16}),
+                             ("a 16 in / 4 out stage box", {"Analog In": 16, "Analog Out": 4}),
+                             ("24-channel analog snake", {"Channel In": 24, "Channel Out": 24}),
+                             ("24x8 snake box", {"Channel In": 24, "Channel Out": 24, "Return In": 8, "Return Out": 8})):
+            self.assertEqual(self.D.resolve_item(None, {"text": text}).get("port_counts"), counts, text)
+        self.assertEqual(self.D.resolve_item(None, {"text": "stage box", "inputs": 8, "outputs": 0}).get("port_counts"),
+                         {"Analog In": 8, "Analog Out": 0}, "the LLM's inputs / outputs hints")
+        self.assertNotIn("port_counts", self.D.resolve_item(None, {"text": "S16"}), "a real model keeps its I/O")
+        self.assertEqual(self.D.resolve_item(None, {"text": "2 analog snakes"})["count"], 2)
+
+    def test_sized_box_applies_free_standing_with_its_rack_height(self):
+        doc = {"rooms": [{"id": "main", "name": "Main"}], "devices": [], "cables": []}
+        r = self.D.draft(doc, "X32 Rack, 48x16 AES50 stage box, 24-channel analog snake, a stage box", "main")
+        res = self.E.to_ops(doc, r["changes"])
+        self.assertEqual(res["problems"], [])
+        devs = {o["value"]["name"]: o["value"] for o in res["ops"] if o["coll"] == "devices"}
+        box = devs["AES50 stage box"]
+        self.assertNotIn("template", box, "resized: no longer the preset")
+        self.assertEqual(box["rack"], {"height": 2})
+        self.assertEqual(sum(1 for p in box["ports"] if p["medium"] == "analog" and p["dir"] == "in"), 48)
+        self.assertEqual(sum(1 for p in box["ports"] if p["medium"] == "analog" and p["dir"] == "out"), 16)
+        self.assertEqual(devs["Stage box"]["template"], "generic-stagebox", "unsized: keeps the preset")
+        racks = requires("racks")
+        box["rack"].update(id="r1", u=10)
+        self.assertEqual(racks.placement({"devices": [box], "racks": [{"id": "r1", "units": 42}]}, box)["height"], 2)
+        cables = {(o["value"]["from"]["device"], o["value"]["to"]["device"]) for o in res["ops"] if o["coll"] == "cables"}
+        self.assertIn(("aes50-stage-box", "x32-rack"), cables)
+        self.assertIn(("analog-snake", "x32-rack"), cables, "an analog snake patches straight into the console")
+        self.assertIn("Stage box \u2192 X32 Rack", r["note"], "a generic Dante box has no X32 port; its returns are not patched to mic inputs")
+
+    def test_with_port_counts(self):
+        t = self.P.as_template(self.P.get_preset("generic-stagebox"))
+        self.assertIs(self.L.with_port_counts(t, None), t)
+        out = self.L.with_port_counts(t, {"Analog Out": 0, "Analog In": 1, "Nope": 4, "Dante": True})
+        self.assertNotIn("Analog Out", [g["group"] for g in out["ports"]])
+        self.assertNotIn("count", [g for g in out["ports"] if g["group"] == "Analog In"][0])
+        self.assertEqual(len(t["ports"]), len(out["ports"]) + 1, "the original is not changed")
+
+
 class Routes(unittest.TestCase):
     def setUp(self):
         requires("library")
