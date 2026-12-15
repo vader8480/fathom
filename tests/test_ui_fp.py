@@ -316,7 +316,7 @@ class CableRunsUi(UiCase):
             pg.wait_for("document.querySelectorAll('.fp-run').length === 1")
             self.assertEqual(labels(pg), ["?"])
             self.assertIn("Calibrate", pg.js("document.querySelector('.fp-runlabel').title"))
-            pg.click("#fp-paths")
+            click_tool(pg, "#fp-paths")  # the harness's sample-plan picker can push the tools into ⋯ at 1280 px
             pg.wait_for("document.querySelector('#fp-paths').getAttribute('aria-pressed') === 'true'")
             r = pg.rect(".fp-viewport")
             pts = [(0.3, 0.3), (0.6, 0.3), (0.6, 0.6)]

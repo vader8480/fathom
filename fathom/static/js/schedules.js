@@ -550,6 +550,7 @@ export function mount(el, ctx) {
   const btnBulk = h('button', {id: 'sch-bulk-add', type: 'button', class: 'sch-btn', text: 'Bulk add cables\u2026'});
   const btnPrint = h('button', {id: 'sch-print', type: 'button', class: 'sch-btn', text: 'Print'});
   const csvAll = ctx.api && ctx.api.scheduleUrl ? h('a', {id: 'sch-csv-all', class: 'sch-btn', role: 'button', title: 'Server CSV of every row in this room and state', text: 'Full CSV'}) : null;
+  const pdfAll = csvAll ? h('a', {id: 'sch-pdf-all', class: 'sch-btn', role: 'button', title: 'Server PDF of every row in this room and state', text: 'PDF'}) : null;
   const labelsCsv = h('a', {id: 'sch-csv', class: 'sch-btn', role: 'button', 'aria-disabled': 'true', text: 'CSV'});
   const tagPanel = h('div', {class: 'sch-tagpanel', hidden: true, role: 'region', 'aria-label': 'Cable tag preview'});
   const errorEl = h('div', {class: 'sch-error', hidden: true});
@@ -705,7 +706,7 @@ export function mount(el, ctx) {
 
   function actionsFor(kind) {
     const write = kind === 'cables' && !readOnly();
-    return [stateSel, roomSel, write ? btnTags : null, write ? btnBulk : null, btnPrint, csvAll]
+    return [stateSel, roomSel, write ? btnTags : null, write ? btnBulk : null, btnPrint, csvAll, pdfAll]
       .filter(function (n) { return !!n; });
   }
 
@@ -932,6 +933,24 @@ export function mount(el, ctx) {
       csvAll.setAttribute('href', ctx.api.scheduleUrl(ctx.project, kind, Object.assign({format: 'csv'}, params())));
       csvAll.setAttribute('download', (ctx.project || 'project') + '-' + kind + '-all.csv');
     }
+    if (pdfAll) {
+      pdfAll.setAttribute('href', ctx.api.scheduleUrl(ctx.project, kind, Object.assign({format: 'pdf'}, params())));
+      pdfAll.setAttribute('download', (ctx.project || 'project') + '-' + kind + '.pdf');
+      probePdf(pdfAll.getAttribute('href'));
+    }
+  }
+
+  // The PDF needs Chrome on the server: one HEAD per mount (400 chrome_missing disables the link).
+  let pdfProbe = null;
+  function probePdf(href) {
+    if (pdfProbe !== null || typeof fetch !== 'function') return;
+    pdfProbe = 'probing';
+    fetch(href, {method: 'HEAD', credentials: 'same-origin', headers: {'X-Fathom': '1'}}).then(function (res) {
+      pdfProbe = res.ok;
+      if (pdfProbe) return;
+      pdfAll.setAttribute('aria-disabled', 'true');
+      pdfAll.title = 'PDF needs Google Chrome on the server (FATHOM_CHROME); use Print instead';
+    }, function () { pdfProbe = null; });
   }
 
   // ------------------------------------------------------------ loading
@@ -1609,6 +1628,13 @@ export function mount(el, ctx) {
   });
   listen(tagPanel, 'keydown', function (e) { if (e.key === 'Escape') { tagPanel.hidden = true; btnTags.focus(); } });
   listen(btnPrint, 'click', function () { if (typeof window.print === 'function') window.print(); });
+  if (pdfAll) {
+    listen(pdfAll, 'click', function (e) {
+      if (pdfAll.getAttribute('aria-disabled') !== 'true') return;
+      e.preventDefault();
+      if (ctx.toast) ctx.toast(pdfAll.title, 'warn');
+    });
+  }
   listen(labelsCsv, 'click', function (e) { e.preventDefault(); });
   listen(window, 'beforeprint', buildPrintSheet);
   listen(window, 'afterprint', dropPrintSheet);

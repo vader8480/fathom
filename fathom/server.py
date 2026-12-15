@@ -572,13 +572,18 @@ def _csv(columns: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
-def _html_table(title: str, columns: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> str:
+def _html_table(title: str, columns: List[Dict[str, Any]], rows: List[Dict[str, Any]], printable: bool = False) -> str:
     e = html_mod.escape
+    # Wide schedules (inventory has 26+ columns) must wrap inside the page instead of running off its edge.
+    size = 9 if len(columns) <= 12 else 7 if len(columns) <= 20 else 5.5
+    extra = (f"body{{font-size:{size}pt;margin:0}}h1{{font-size:13pt}}table{{width:100%;table-layout:fixed}}"
+             "td,th{padding:2px 3px;overflow-wrap:anywhere;vertical-align:top}"
+             "thead{display:table-header-group}tr{break-inside:avoid}") if printable else ""
     head = "".join(f'<th scope="col">{e(str(c.get("label", c.get("key"))))}</th>' for c in columns)
     body = "".join("<tr>" + "".join(f"<td>{e('' if r.get(c.get('key')) is None else str(r.get(c.get('key'))))}</td>" for c in columns) + "</tr>" for r in rows)
     return (f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{e(title)}</title><style>body{{font:14px system-ui,sans-serif;margin:24px}}table{{border-collapse:collapse}}"
-            f"td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}</style></head><body><h1>{e(title)}</h1>"
+            f"td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}{extra}</style></head><body><h1>{e(title)}</h1>"
             f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></body></html>")
 
 
@@ -3433,7 +3438,8 @@ def r_files_delete(req: Request) -> Response:
     doc, _ = _load(pdir)
     att = _attachment(doc, req.params["att"])
     users = [f.get("id") for f in doc.get("floorplans") or [] if isinstance(f, dict)
-             and att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))]
+             and (att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))
+                  or any(isinstance(a, dict) and a.get("type") == "image" and a.get("attachment") == att["id"] for a in f.get("annotations") or []))]
     if users:
         raise ApiError(409, f"used by floor plan {', '.join(str(u) for u in users)}", "in_use", {"floorplans": users})
     res = _server_ops(req, pdir, [{"op": "del", "coll": "attachments", "id": att["id"]}], f"Deleted {att.get('name')}", "files")
@@ -3574,7 +3580,7 @@ def r_floorplan_image(req: Request) -> Response:
     return _serve_user_file(path, str(img.get("mime") or _PLAN_MIME.get(str((fp.get("image") or {}).get("kind")), "")), path.name)
 
 
-@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers (?runs=1 adds paths and cable runs, ?scene=)", tags=["floorplans"], page="file")
+@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers and annotations (?runs=1 adds paths and cable runs, ?annotations=0 leaves out annotations, ?scene=)", tags=["floorplans"], page="file")
 def r_floorplan_svg(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])
     doc, _ = _load(pdir)
@@ -3670,7 +3676,9 @@ def r_floorplan_runs_estimate(req: Request) -> Response:
 # ---- schedules, analysis, trace, search, QR
 
 
-@route("GET", r"/api/v2/projects/" + _NAME + r"/schedules/(?P<kind>[a-z]+)", role="viewer", summary="Schedules (patch, cables, ip, dmx, bom, inventory, racks, labels)", tags=["schedules"])
+@route("GET", r"/api/v2/projects/" + _NAME + r"/schedules/(?P<kind>[a-z]+)", role="viewer",
+       summary="Schedules (patch, cables, ip, dmx, bom, inventory, racks, labels); format=json|csv|html, or pdf (Chrome; ?paper=, ?orientation=, "
+               "400 chrome_missing without Chrome, HEAD probes without rendering)", tags=["schedules"])
 def r_schedule(req: Request) -> Response:
     from .schema import filter_state
 
@@ -3680,8 +3688,8 @@ def r_schedule(req: Request) -> Response:
         raise ApiError(404, f"unknown schedule '{kind}'")
     doc, _ = _load(pdir)
     fmt = req.query.get("format") or ("html" if kind == "labels" else "json")
-    if fmt not in ("json", "csv", "html"):
-        raise ApiError(400, "format must be json, csv or html")
+    if fmt not in ("json", "csv", "html", "pdf"):
+        raise ApiError(400, "format must be json, csv, html or pdf")
     room = req.query.get("room") or "*"
     state = req.query.get("state") or "all"
     disc = req.query.get("discipline") or ""
@@ -3689,6 +3697,23 @@ def r_schedule(req: Request) -> Response:
         raise ApiError(400, "state must be all, planned, as_built or everything")
     fdoc = filter_state(doc, state)
     name = pdir.name
+    if fmt == "pdf":
+        from . import raster
+
+        if kind == "labels":
+            raise ApiError(400, "labels are only available as format=html")
+        if not raster.available():
+            return _chrome_missing_response()
+        paper = req.query.get("paper") or "letter"
+        if paper not in raster.PAPERS:
+            raise ApiError(400, "paper must be A4, A3, letter or tabloid")
+        orient = req.query.get("orientation") or "landscape"
+        if orient not in ("landscape", "portrait"):
+            raise ApiError(400, "orientation must be landscape or portrait")
+        if req.is_head:
+            r = Response(b"", 200, "application/pdf", {"Cache-Control": "no-cache"})
+            r.csp = FILE_CSP
+            return r
     if kind == "labels":
         if fmt != "html":
             raise ApiError(400, "labels are only available as format=html")
@@ -3738,6 +3763,17 @@ def r_schedule(req: Request) -> Response:
     rows = data.get("rows") or []
     if fmt == "csv":
         return Response.text(_csv(columns, rows), "text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-{kind}.csv"'})
+    if fmt == "pdf":
+        title = f"{name} · {kind}" + (f" · {room}" if room != "*" else "") + (f" · {state}" if state != "all" else "")
+        try:
+            data = raster.html_pdf_bytes(_html_table(title, columns, rows, printable=True), paper=paper, landscape=orient == "landscape")
+        except raster.RasterError as exc:
+            if exc.code == "chrome_missing":
+                return _chrome_missing_response()
+            raise ApiError(502, "PDF rendering failed on the server", "chrome_failed", {"detail": exc.detail})
+        r = Response(data, 200, "application/pdf", {"Cache-Control": "no-cache", "Content-Disposition": f'attachment; filename="{_safe_filename(f"{name}-{kind}.pdf")}"'})
+        r.csp = FILE_CSP
+        return r
     if fmt == "html":
         r = Response.text(_html_table(f"{name} · {kind}", columns, rows), "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
         r.csp = VIEWER_CSP
@@ -4090,22 +4126,24 @@ def r_patch_raster(req: Request) -> Response:
 
 
 def _plan_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], fid: str) -> str:
-    """``floorplan.plan_svg`` for the route's ``?runs=1``, ``?scene=`` and ``?hide=L1,L2`` (``hide`` overrides the plan's hidden layers)."""
+    """``floorplan.plan_svg`` for the route's ``?runs=1``, ``?annotations=0``, ``?grid=0``, ``?scene=`` and ``?hide=L1,L2`` (``hide`` overrides the plan's hidden layers)."""
     from .floorplan import plan_svg
 
     sid = str(req.query.get("scene") or "").strip()
     if sid:
         doc = _scene_view(doc, sid)  # applies the scene (404 when unknown), so plan_svg gets scene=None
     want_runs = str(req.query.get("runs") or "").strip().lower() in ("1", "true", "yes")
+    want_annotations = str(req.query.get("annotations") or "").strip().lower() not in ("0", "false", "no")
+    want_grid = str(req.query.get("grid") or "").strip().lower() not in ("0", "false", "no")
     hide = [x for x in (req.query.get("hide") or "").split(",") if x]
     if hide:
         doc = dict(doc)
         doc["floorplans"] = [dict(f, hidden_layers=hide) if isinstance(f, dict) and f.get("id") == fid else f for f in doc.get("floorplans") or []]
-    return plan_svg(doc, fid, pdir, runs=want_runs)
+    return plan_svg(doc, fid, pdir, runs=want_runs, annotations=want_annotations, grid=want_grid)
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.(?P<fmt>png|pdf)", role="viewer",
-       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, "
+       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, ?annotations=0 / ?grid=0 leave out annotations / the grid, "
                "?scene=, ?hide= as the image route; 400 chrome_missing without Chrome; HEAD probes without rendering", tags=["floorplans"], page="file")
 def r_floorplan_raster(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])

@@ -191,10 +191,10 @@ export function createApi(opts) {
     planSnap: function (name, fp, point, max) { return send('POST', proj(name) + '/floorplans/' + enc(fp) + '/runs/snap', { point: point, max: max }); },
     // body {cables: [ids] | all: true, base_revision, round_to} -> {revision, updated [{cable, from_m, to_m}], skipped}; 409 stale, 423 locked.
     planEstimate: function (name, fp, body) { return send('POST', proj(name) + '/floorplans/' + enc(fp) + '/runs/estimate', body || {}); },
-    // Plan export (P5C): fmt svg|png|pdf; opts {runs: bool, scene}.
+    // Plan export (P5C): fmt svg|png|pdf; opts {runs: bool, scene, annotations: false leaves them out}.
     floorplanExportUrl: function (name, fp, fmt, opts) {
       opts = opts || {};
-      return url(proj(name) + '/floorplans/' + enc(fp) + '.' + (fmt || 'svg'), { runs: opts.runs ? 1 : '', scene: opts.scene });
+      return url(proj(name) + '/floorplans/' + enc(fp) + '.' + (fmt || 'svg'), { runs: opts.runs ? 1 : '', scene: opts.scene, annotations: opts.annotations === false ? 0 : '' });
     },
     fileUrl: function (name, att) { return url(proj(name) + '/files/' + enc(att.id) + '/' + enc(att.name || 'file')); },
     deleteFile: function (name, attId) { return send('DELETE', proj(name) + '/files/' + enc(attId)); },
