@@ -89,6 +89,7 @@
 .pv-compact .pv-search.pv-search-open input { display: block; width: 100%; }
 .pv-compact .pv-search.pv-search-open .pv-search-toggle { display: none !important; }
 .pv-compact .pv-pop { width: min(320px, calc(100vw - 16px)); }
+.pv-compact .pv-tzoom > .pv-tundo { margin-left: auto; }
 .pv-btn.pv-primary { background: rgba(142, 162, 255, .16); border-color: rgba(142, 162, 255, .45); color: #dfe5ff; }
 .pv-btn.pv-toggle[aria-pressed="true"] { border-color: rgba(142, 162, 255, .55); background: rgba(142, 162, 255, .14); }
 .pv-btn.pv-toggle[aria-pressed="false"] { color: var(--pv-muted); }

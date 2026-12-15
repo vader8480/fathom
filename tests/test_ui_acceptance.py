@@ -504,7 +504,7 @@ class AcceptanceViewer(UiCase):
 
     # Enabled form controls a viewer may use: search, filters, paging and scope selects.
     ALLOWED_CONTROLS = ("input[type=search], .dt-toolbar *, .dt-foot *, .dt-pager *, .dt-pop *, .ex-head *, #sch-state, #pt-filter-room,"
-                        " #pt-only-patched, #pt-show-overlay, #fp-select, #rk-select, #inv-scope, select[aria-label='Rows per page']")
+                        " #pt-only-patched, #pt-show-overlay, #pt-sort, #fp-select, #rk-select, #inv-scope, select[aria-label='Rows per page']")
     NOTES = "#app-inspector [data-section=notes] textarea"
 
     CONTROLS = """(function (allowed) {

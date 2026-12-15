@@ -311,7 +311,9 @@ export function mount(el, ctx) {
     closePop(false);
     root.classList.toggle('pv-compact', compact);
     if (compact) {
-      ['zoom', 'undo', 'arrange', 'view'].forEach(function (k) { morePop.insertBefore(homes[k].node, exportPane); });
+      ['zoom', 'arrange', 'view'].forEach(function (k) { morePop.insertBefore(homes[k].node, exportPane); });
+      // Zoom and undo share one row so the View pane's chips fit a phone screen without scrolling.
+      homes.zoom.node.appendChild(homes.undo.node);
     } else {
       ['view', 'arrange', 'undo', 'zoom'].forEach(function (k) {
         const h0 = homes[k];
