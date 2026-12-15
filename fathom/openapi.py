@@ -145,6 +145,16 @@ def _components() -> Dict[str, Any]:
         "ProposalApply": {"type": "object", "properties": {"id": {"type": "string", "description": "cached proposal id (pp-…)"},
                                                            "proposal": {"type": "object", "description": "the proposal as returned by the assistant (stateless clients)"},
                                                            "base_revision": {"type": "integer"}}},
+        "PhotoImport": {"type": "object", "required": ["images", "consent"], "properties": {
+            "images": {"type": "array", "maxItems": 4, "items": {"type": "object", "properties": {
+                "name": {"type": "string"}, "data": {"type": "string", "description": "base64 or data: URL; JPEG, PNG, WebP or GIF, ≤ 4 MB"}}}},
+            "consent": {"type": "object", "description": "the destination the user confirmed (from GET …/inventory/photo-import)",
+                        "properties": {"accepted": {"type": "boolean"}, "provider": {"type": "string"}, "model": {"type": "string"},
+                                       "host": {"type": "string"}}},
+            "hint": {"type": "string"}, "room": {"type": "string"}}},
+        "PhotoImportApply": {"type": "object", "required": ["items"], "properties": {
+            "items": {"type": "array", "items": obj, "description": "reviewed items as returned (name, quantity, serials, asset_tags, …)"},
+            "room": {"type": "string"}, "status": {"type": "string"}, "base_revision": {"type": "integer"}}},
         "Error": {"type": "object", "required": ["error"], "properties": {
             "error": {"type": "string"}, "code": {"type": "string"}, "details": obj, "id": {"type": "string"}}},
         "Floorplan": obj, "Attachment": obj, "Import": obj,

@@ -94,6 +94,9 @@ SPEC_ROLES = {
     ("GET", "/api/v2/projects/{}/search"): "viewer", ("POST", "/api/v2/projects/{}/assistant"): "viewer",
     # phase4 P4B
     ("POST", "/api/v2/projects/{}/assistant/apply"): "editor",
+    # inventory photo import (FR-INV-14..16)
+    ("GET", "/api/v2/projects/{}/inventory/photo-import"): "viewer", ("POST", "/api/v2/projects/{}/inventory/photo-import"): "editor",
+    ("POST", "/api/v2/projects/{}/inventory/photo-import/apply"): "editor",
     ("GET", "/api/v2/projects/{}/pages"): "viewer", ("POST", "/api/v2/projects/{}/pages/preview"): "editor",
     ("GET", "/api/v2/projects/{}/pages/{}"): "viewer", ("PUT", "/api/v2/projects/{}/pages/{}"): "editor",
     ("DELETE", "/api/v2/projects/{}/pages/{}"): "editor", ("POST", "/api/v2/projects/{}/pages/{}/move"): "editor",

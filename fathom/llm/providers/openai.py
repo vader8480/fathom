@@ -44,6 +44,10 @@ def responses_input(messages: Sequence[Message]) -> Dict[str, Any]:
                 items.append({"role": "assistant", "content": m.content})
             for tc in m.tool_calls:
                 items.append({"type": "function_call", "call_id": tc.id, "name": tc.name, "arguments": arguments_string(tc)})
+        elif m.role == "user" and m.images:
+            parts: List[Dict[str, Any]] = [{"type": "input_text", "text": m.content or ""}]
+            parts.extend({"type": "input_image", "image_url": img.data_url()} for img in m.images)
+            items.append({"role": "user", "content": parts})
         else:
             items.append({"role": m.role, "content": m.content or ""})
     out: Dict[str, Any] = {"input": items}
@@ -179,7 +183,7 @@ class OpenAIProvider(ChatCompletions):
         tmo = timeout if timeout is not None else self.timeout
         if stream:
             return assemble_responses_stream(http.post_stream(self.url("responses"), body, self.headers(), tmo), on_delta)
-        status, data = http.post_json(self.url("responses"), body, self.headers(), tmo)
+        status, data = http.post_json(self.url("responses"), body, self.headers(), tmo, **self.request_cap(msgs))
         self.check_status(status, data)
         return parse_responses_reply(data)
 

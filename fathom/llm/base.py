@@ -7,6 +7,7 @@ Completions, OpenAI Responses, Anthropic Messages) live in
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import time
@@ -14,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 FINISH_VALUES = ("stop", "tool_calls", "length", "other")
+MAX_IMAGE_REQUEST = 16 * 1024 * 1024  # request body cap when a message carries images (base64 inflates them by a third)
 
 
 class LLMError(Exception):
@@ -46,12 +48,27 @@ class ToolCall:
 
 
 @dataclass
+class ImagePart:
+    """An image sent with a user message. ``data`` is raw bytes held in memory only (never written or logged)."""
+
+    mime: str
+    data: bytes = b""
+
+    def b64(self) -> str:
+        return base64.b64encode(self.data).decode("ascii")
+
+    def data_url(self) -> str:
+        return "data:%s;base64,%s" % (self.mime, self.b64())
+
+
+@dataclass
 class Message:
     role: str  # system | user | assistant | tool
     content: str = ""
     tool_calls: List[ToolCall] = field(default_factory=list)  # assistant only
     tool_call_id: str = ""  # tool only: the call being answered
     name: str = ""  # tool name for role=tool
+    images: List[ImagePart] = field(default_factory=list)  # user only; providers with supports_images send them
 
 
 @dataclass
@@ -128,6 +145,8 @@ class Provider:
     lists_models = True
     presets: Dict[str, str] = {}
     apis: Sequence[str] = ("chat",)
+    # The wire format can carry images; whether the chosen model reads them is only known from its reply.
+    supports_images = False
 
     def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
         cfg = dict(config or {})
@@ -150,6 +169,12 @@ class Provider:
         if self.api_key:
             h["Authorization"] = "Bearer " + self.api_key
         return h
+
+    def request_cap(self, messages: Sequence[Message]) -> Dict[str, Any]:
+        """Extra ``http.post_json`` keyword arguments: a larger body cap when the request carries images."""
+        if any(m.images for m in messages):
+            return {"max_request": MAX_IMAGE_REQUEST}
+        return {}
 
     def check_status(self, status: int, data: Any) -> None:
         """Turn a non-2xx upstream status into ``LLMError`` (message built from the body, truncated)."""
@@ -217,5 +242,5 @@ def norm_finish(value: str) -> str:
     return value if value in FINISH_VALUES else "other"
 
 
-__all__ = ["FINISH_VALUES", "LLMError", "Message", "Provider", "Reply", "ToolCall", "ToolSpec", "arguments_string", "as_message", "as_tool",
+__all__ = ["FINISH_VALUES", "MAX_IMAGE_REQUEST", "ImagePart", "LLMError", "Message", "Provider", "Reply", "ToolCall", "ToolSpec", "arguments_string", "as_message", "as_tool",
            "norm_finish", "parse_arguments", "redact"]

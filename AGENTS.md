@@ -75,6 +75,13 @@ components) and §6.14 (storage keys).
   (elevation), `test_ui_rk_landing` (landing), `test_ui_rk_page` (rack page),
   `test_ui_rk_regress` (cross-app regressions), `test_ui_rack_palette`,
   `test_ui_rack_export`.
+- **Photo import** (SPEC FR-INV-14..16, §5.10.2, §6.7.4): `fathom/photo_import.py`
+ plus `photo-import.js` / `photo-import-core.js` (`pi-`). Opt-in per server
+ (`llm.json` `photo_import`), consent bound to the destination, images never
+ stored; quantities use `device.count` (serialised units separate). Unit
+ rules are pinned for both languages by `tests/fixtures/photo_import_contract.json`;
+ tests mock `fathom.llm.http.post_json` (`test_photo_import`,
+ `test_ui_photo_import`), never a live provider.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,
@@ -194,7 +201,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -p test_backup.py -v`
   (not `python -m unittest tests.test_backup`: the `discovery` extra installs
   `x690`, whose stray top-level `tests` package shadows ours).
-- **Frontend tests:** `node --test tests/js/*.test.mjs` (802 tests; pass the
+- **Frontend tests:** `node --test tests/js/*.test.mjs` (825 tests; pass the
   files, the bare directory form fails on recent Node).
 - **End-to-end check:** `.venv/bin/fathom selftest`.
 - **Desktop client:** not installed by the environment; `cd desktop && npm ci`
