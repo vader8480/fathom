@@ -10,6 +10,8 @@ import { skeleton, emptyState, inlineError, staleBadge, reviewBadge, confirmScop
 import { openWizard } from './wizard.js';
 import { slug, newId, deepClone } from './model-core.js';
 import { suggestionControl, applyChoice } from './suggest-ui.js';
+import { openDocImport } from './doc-import.js';
+import { assistantNote } from './doc-import-core.js';
 
 function msg(e) { return (e && e.details && typeof e.details.detail === 'string' && e.details.detail) || (e && e.message) || String(e); }
 function fmtTime(s) {
@@ -551,6 +553,24 @@ export function mountImports(el, ctx) {
 
   root.appendChild(h('h2', null, 'Imports'));
   root.appendChild(h('p', { class: 'muted' }, 'Console, Dante, Waves, Eos, MagicQ, Videohub and CSV exports. Imports never overwrite what you typed: they fill an overlay that is rebuilt every time.'));
+  if (write && ctx.api.docImportStatus) {
+    const docNote = h('div', { class: 'help', id: 'imp-doc-note' }, 'Drawing sets (PDF), patch sheets, input lists and equipment spreadsheets (XLSX, CSV, text), and photos with the Helper. You select every device and connection before it is added to the project (one undo step).');
+    const docBtn = h('button', { type: 'button', class: 'primary small', id: 'imp-doc' }, 'Import documentation\u2026');
+    const docOff = h('div', { class: 'muted', id: 'imp-doc-assistant' });
+    docBtn.addEventListener('click', function () {
+      docBtn.disabled = true;
+      ctx.api.docImportStatus(ctx.project).then(function (st) {
+        docBtn.disabled = false;
+        if (st && st.local && !st.local.available && !(st.assistant && st.assistant.available)) { ctx.toast(st.local.message || 'Not available', 'warn'); return; }
+        openDocImport(ctx, { status: st, onDone: function () { refreshOverlay(); } });
+      }, function (e) {
+        docBtn.disabled = false;
+        ctx.toast(actErr('Import documentation', e).message, 'err');
+      });
+    });
+    ctx.api.docImportStatus(ctx.project).then(function (st) { docOff.textContent = assistantNote(st); }, function () { return null; });
+    root.appendChild(h('div', { class: 'adm-card adm-doc-import', 'data-card': 'doc-import' }, [h('h4', null, 'Import documentation'), docNote, docOff, h('div', { class: 'row' }, docBtn)]));
+  }
   root.appendChild(h('h3', null, write ? 'Add an import' : 'Import templates'));
   const cards = h('div', { class: 'adm-cards' });
   if (!importers.length) cards.appendChild(h('div', { class: 'muted' }, 'The server did not list any importers.'));
@@ -1876,6 +1896,11 @@ export function mountSettings(el, ctx) {
       const photoRole = h('select', { id: 'adm-llm-photo-role', 'aria-label': 'Who may import from photos' }, [['editor', 'Editors and admins'], ['admin', 'Admins only']].map(function (o) {
         return h('option', { value: o[0], selected: (s.photo_import_role || 'editor') === o[0] ? true : null }, o[1]);
       }));
+      const docImp = h('input', { type: 'checkbox', id: 'adm-llm-doc' });
+      docImp.checked = s.doc_import === true;
+      const docRole = h('select', { id: 'adm-llm-doc-role', 'aria-label': 'Who may send documents to the Helper' }, [['editor', 'Editors and admins'], ['admin', 'Admins only']].map(function (o) {
+        return h('option', { value: o[0], selected: (s.doc_import_role || 'editor') === o[0] ? true : null }, o[1]);
+      }));
       const visionModel = h('input', { id: 'adm-llm-vision-model', list: 'adm-llm-models', autocomplete: 'off', spellcheck: 'false', placeholder: 'Same as the model above', value: s.vision_model || '' });
       const save = h('button', { type: 'button', class: 'primary', 'data-act': 'save' }, 'Save');
       const saveErr = errSlot('adm-llm-save-err');
@@ -1991,6 +2016,8 @@ export function mountSettings(el, ctx) {
         put('photo_import', photo.checked);
         put('photo_import_role', photoRole.value);
         put('vision_model', visionModel.value.trim());
+        put('doc_import', docImp.checked);
+        put('doc_import_role', docRole.value);
         return Object.assign(out, keyBody());
       }
       const doSave = function () {
@@ -2038,8 +2065,14 @@ export function mountSettings(el, ctx) {
         field('Who may use it', photoRole, 'photo_import_role'),
         field('Photo model', visionModel, 'vision_model', [h('div', { class: 'muted adm-llm-hint' }, 'Optional: a vision-capable model for photos if the model above reads text only.')]),
       ]);
+      const docCard = h('section', { class: 'adm-card adm-form adm-llm-card', 'data-card': 'doc-import' }, [
+        h('h3', null, 'Documentation import'),
+        field('Read documents with the Helper', h('label', { class: 'chk adm-llm-toggle', for: 'adm-llm-doc' }, [docImp, h('span', null, 'Let people send drawings, patch sheets and spreadsheets to this provider')]), 'doc_import',
+          [h('div', { class: 'muted adm-llm-hint' }, 'Off by default. Imports › Import documentation always reads CSV, XLSX, text and PDF text on this server without it. With it on, each send lists the files and pages and needs its own confirmation; Fathom keeps nothing it sent.')]),
+        field('Who may use it', docRole, 'doc_import_role'),
+      ]);
       return [
-        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard, photoCard]),
+        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard, photoCard, docCard]),
         h('div', { class: 'row adm-llm-actions' }, [save, saved]),
         saveErr.el,
       ];

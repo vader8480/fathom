@@ -171,6 +171,11 @@ export function createApi(opts) {
     photoImportStatus: function (name) { return get(proj(name) + '/inventory/photo-import'); },
     photoImport: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import', body || {}); },
     photoImportApply: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import/apply', body || {}); },
+    // Documentation import (FR-IMP-14..18): status, inspect (pages / sheets), read (local or Helper) and apply.
+    docImportStatus: function (name) { return get(proj(name) + '/doc-import'); },
+    docImportInspect: function (name, body) { return send('POST', proj(name) + '/doc-import/inspect', body || {}); },
+    docImportRead: function (name, body) { return send('POST', proj(name) + '/doc-import/read', body || {}); },
+    docImportApply: function (name, body) { return send('POST', proj(name) + '/doc-import/apply', body || {}); },
     // Language-model settings (P4A, admin): providers catalogue, saved settings, model list and a connection test.
     llmProviders: function () { return get('api/v2/llm/providers'); },
     llmSettings: function () { return get('api/v2/llm/settings'); },

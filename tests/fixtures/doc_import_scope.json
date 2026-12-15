@@ -1,0 +1,31 @@
+{
+  "about": "scope_of (fathom/doc_import.py) and scopeOf (doc-import-core.js) must give the same scope for the same request: the consent carries it and the server compares it (409 scope_changed).",
+  "cases": [
+    {
+      "name": "pages, sheets, whole files, note",
+      "files": [
+        {"name": "Set A/drawings.pdf", "bytes": 48213, "kind": "pdf", "pages": [5, 1, 2]},
+        {"name": "Inputs.xlsx", "bytes": 9120, "kind": "xlsx", "sheets": ["Inputs", "Wireless"]},
+        {"name": "patch.txt", "bytes": 310, "kind": "text"}
+      ],
+      "room": "main",
+      "hint": "  Sheet A-3 is the\n sanctuary  ",
+      "scope": {
+        "files": [
+          {"name": "Set A_drawings.pdf", "bytes": 48213, "pages": [1, 2, 5]},
+          {"name": "Inputs.xlsx", "bytes": 9120, "sheets": ["Inputs", "Wireless"]},
+          {"name": "patch.txt", "bytes": 310}
+        ],
+        "room": "main",
+        "hint": "Sheet A-3 is the sanctuary"
+      }
+    },
+    {
+      "name": "no note",
+      "files": [{"name": "photo.jpg", "bytes": 1200, "kind": "image"}],
+      "room": "",
+      "hint": "",
+      "scope": {"files": [{"name": "photo.jpg", "bytes": 1200}], "room": "", "hint": ""}
+    }
+  ]
+}

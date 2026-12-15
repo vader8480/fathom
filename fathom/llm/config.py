@@ -29,7 +29,7 @@ APIS = ("chat", "responses")
 PHOTO_IMPORT_ROLES = ("editor", "admin")
 DEFAULTS: Dict[str, Any] = {"provider": "", "base_url": "", "model": "", "api": "chat", "temperature": 0.2, "max_tokens": 700,
                             "web_lookup": False, "daily_cap": 200, "photo_import": False, "photo_import_role": "editor",
-                            "vision_model": ""}
+                            "vision_model": "", "doc_import": False, "doc_import_role": "editor"}
 ENV_FIELDS = {"provider": "FATHOM_LLM_PROVIDER", "base_url": "FATHOM_LLM_URL", "model": "FATHOM_LLM_MODEL", "api_key": "FATHOM_LLM_API_KEY",
               "api": "FATHOM_LLM_API"}
 LEGACY_PROVIDER = "openai_compat"
@@ -132,6 +132,8 @@ def effective() -> Dict[str, Any]:
     out["photo_import"] = out.get("photo_import") is True
     out["photo_import_role"] = out.get("photo_import_role") if out.get("photo_import_role") in PHOTO_IMPORT_ROLES else "editor"
     out["vision_model"] = str(out.get("vision_model") or "").strip()
+    out["doc_import"] = out.get("doc_import") is True
+    out["doc_import_role"] = out.get("doc_import_role") if out.get("doc_import_role") in PHOTO_IMPORT_ROLES else "editor"
     out["timeout"] = timeout_default()
     out["max_context"] = max_context()
     out["updated"] = str(stored.get("updated") or "")
@@ -177,7 +179,7 @@ def public(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """What the admin UI may see: everything except the key (``api_key_set`` instead) plus provenance."""
     cfg = cfg if cfg is not None else effective()
     out = {k: cfg.get(k) for k in ("provider", "base_url", "model", "api", "temperature", "max_tokens", "web_lookup", "daily_cap",
-                                   "photo_import", "photo_import_role", "vision_model", "timeout", "max_context", "updated", "updated_by")}
+                                   "photo_import", "photo_import_role", "vision_model", "doc_import", "doc_import_role", "timeout", "max_context", "updated", "updated_by")}
     out["api_key_set"] = bool(cfg.get("api_key"))
     out["source"] = dict(cfg.get("source") or {})
     out["effective_base_url"] = resolved_base_url(cfg)
@@ -248,11 +250,14 @@ def validate(update: Dict[str, Any]) -> Dict[str, Any]:
         out["daily_cap"] = n
     if "photo_import" in update:
         out["photo_import"] = update.get("photo_import") is True
-    if "photo_import_role" in update:
-        role = str(update.get("photo_import_role") or "editor").strip() or "editor"
-        if role not in PHOTO_IMPORT_ROLES:
-            raise ConfigError("photo_import_role must be one of " + ", ".join(PHOTO_IMPORT_ROLES), "bad_enum")
-        out["photo_import_role"] = role
+    if "doc_import" in update:
+        out["doc_import"] = update.get("doc_import") is True
+    for key in ("photo_import_role", "doc_import_role"):
+        if key in update:
+            role = str(update.get(key) or "editor").strip() or "editor"
+            if role not in PHOTO_IMPORT_ROLES:
+                raise ConfigError(key + " must be one of " + ", ".join(PHOTO_IMPORT_ROLES), "bad_enum")
+            out[key] = role
     if "vision_model" in update:
         out["vision_model"] = str(update.get("vision_model") or "").strip()[:200]
     return out

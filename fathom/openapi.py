@@ -120,6 +120,10 @@ def _ref(name: str) -> Dict[str, Any]:
 
 def _components() -> Dict[str, Any]:
     obj = {"type": "object", "additionalProperties": True}
+    doc_file = {"type": "object", "required": ["name", "data"], "properties": {
+        "name": {"type": "string"}, "data": {"type": "string", "description": "base64 or data: URL; ≤ 12 MB each, 14 MB together"},
+        "pages": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "PDF pages to read (1 = first; default all)"},
+        "sheets": {"type": "array", "items": {"type": "string"}, "description": "XLSX sheets to read (default all)"}}}
     problem = {"type": "object", "required": ["level", "code", "ref", "path", "message"], "properties": {
         "level": {"type": "string", "enum": ["error", "warning"]}, "code": {"type": "string"}, "ref": {"type": "string"},
         "path": {"type": "string"}, "message": {"type": "string"}}}
@@ -155,6 +159,21 @@ def _components() -> Dict[str, Any]:
         "PhotoImportApply": {"type": "object", "required": ["items"], "properties": {
             "items": {"type": "array", "items": obj, "description": "reviewed items as returned (name, quantity, serials, asset_tags, …)"},
             "room": {"type": "string"}, "status": {"type": "string"}, "base_revision": {"type": "integer"}}},
+        "DocImportFiles": {"type": "object", "required": ["files"], "properties": {
+            "files": {"type": "array", "maxItems": 8, "items": doc_file}, "thumbs": {"type": "boolean", "description": "PDF page thumbnails (default true)"}}},
+        "DocImportRead": {"type": "object", "required": ["files"], "properties": {
+            "files": {"type": "array", "maxItems": 8, "items": doc_file},
+            "mode": {"type": "string", "enum": ["local", "assistant"], "description": "local = on this server, no model (default)"},
+            "consent": {"type": "object", "description": "assistant only: one-time consent naming the destination (from GET …/doc-import) and the exact scope",
+                        "properties": {"accepted": {"type": "boolean"}, "provider": {"type": "string"}, "model": {"type": "string"},
+                                       "host": {"type": "string"}, "nonce": {"type": "string", "description": "8–80 of [A-Za-z0-9_-]; one provider request per nonce"},
+                                       "scope": {"type": "object", "description": "{files: [{name, bytes, pages?, sheets?}], room, hint}"}}},
+            "hint": {"type": "string"}, "room": {"type": "string"}}},
+        "DocImportApply": {"type": "object", "properties": {
+            "devices": {"type": "array", "items": obj, "description": "selected device candidates {name, kind, manufacturer, model, template, count, room, existing}"},
+            "connections": {"type": "array", "items": obj, "description": "selected connections {from: {device, port}, to: {device, port}, medium, tag, label, type}"},
+            "room": {"type": "string"}, "status": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}},
+            "base_revision": {"type": "integer"}}},
         "Error": {"type": "object", "required": ["error"], "properties": {
             "error": {"type": "string"}, "code": {"type": "string"}, "details": obj, "id": {"type": "string"}}},
         "Floorplan": obj, "Attachment": obj, "Import": obj,
