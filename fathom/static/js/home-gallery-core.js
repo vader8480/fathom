@@ -77,6 +77,7 @@ export function privateSupport(session) {
 export function privacyBadge(card, session) {
   const sup = privateSupport(session);
   if (sup.code === 'auth_off') return { key: 'open', text: 'No sign-in' };
+  if (card && card.members_only) return { key: 'members', text: 'Members only' };
   if (sup.code === 'public_view') return { key: 'public', text: 'Public viewer' };
   if (!card || card.share_links === null || card.share_links === undefined) return null;
   if (card.share_links > 0) return { key: 'shared', text: plural(card.share_links, 'share link', 'share links') };
@@ -99,6 +100,10 @@ export function cardMenu(card, session, extra) {
   else if (!sup.supported) reason = sup.reason;
   else if (card.share_links === 0) reason = 'Already signed-in only: it has no share links.';
   items.push({ key: 'private', label: 'Make signed-in only\u2026', disabled: !!reason, reason: reason });
+  let members = '';
+  if (role !== 'admin') members = 'Only admins can turn Members only on or off.';
+  else if (sup.code === 'auth_off') members = sup.reason;
+  items.push({ key: 'members', label: card && card.members_only ? 'Members only: on\u2026' : 'Members only\u2026', disabled: !!members, reason: members });
   items.push({ key: 'access', label: 'Who has access\u2026', disabled: !edit, reason: edit ? '' : 'Your access: ' + ROLE_LABELS[role] + '. Ask an editor or admin for the full list.' });
   let trash = '';
   if (role !== 'admin') trash = 'Only admins can move a project to the trash.';
@@ -321,7 +326,13 @@ export function accessLines(a) {
   if (a.viewer && a.viewer.count) lines.push({ key: 'viewer', text: 'Can view: ' + who(a.viewer) + '.' });
   if (a.overrides) lines.push({ key: 'overrides', text: plural(a.overrides, 'person has', 'people have') + ' a role set for this project only (Settings \u203a Users \u203a Access).' });
   if (a.disabled) lines.push({ key: 'disabled', text: plural(a.disabled, 'disabled account', 'disabled accounts') + ' cannot sign in.' });
-  lines.push({ key: 'signed_in', text: 'Every enabled account can at least view every project; Fathom has no per-project hiding from signed-in users.' });
+  if (a.members_only) {
+    lines.push({ key: 'members_only', text: 'Members only: just admins and the people with a role set for this project can find or open it. ' +
+      (a.no_access ? plural(a.no_access, 'other account sees', 'other accounts see') : 'Other accounts see') + ' \u201cnot found\u201d, and so does anyone not signed in (public viewer included).' });
+    lines.push({ key: 'links', text: 'Share links cannot be created or restored while Members only is on.' });
+    return lines;
+  }
+  lines.push({ key: 'signed_in', text: 'Every enabled account can at least view every project unless an admin turns on Members only for it.' });
   if (a.public_view) {
     lines.push({ key: 'public_view', text: 'Anyone, without signing in, can view it read-only at /p/' + str(a.project) + ': the server\u2019s public viewer is on (FATHOM_PUBLIC_VIEW).' });
   }
@@ -347,5 +358,39 @@ export function privateConfirm(a) {
     head: links.length ? 'Revoke ' + plural(links.length, 'share link', 'share links') + ':' : 'There are no share links to revoke.',
     links: links.map(function (l) { return (l.label || l.token) + (l.scope === 'sop' ? ' (SOPs only)' : '') + (l.active ? '' : ' (expired)'); }),
     notes: notes,
+  };
+}
+
+// The Members only dialog (FR-ACC-03) from GET .../members-only: who keeps access, who loses it and
+// what blocks the change. {on, title, keep: [text], lose: text, blockers: [{code, reason}], notes: [text],
+// action, canApply}.
+export function membersDialog(m) {
+  m = m || {};
+  const on = !!m.members_only;
+  const members = arr(m.members);
+  const admins = m.admins || {};
+  const keep = ['Admins, always: ' + (arr(admins.names).join(', ') || 'none') + '.'];
+  members.forEach(function (x) {
+    keep.push(str(x.username) + ' \u2014 ' + (x.role === 'editor' ? 'can edit' : 'can view') + (x.disabled ? ' (account disabled)' : '') + '.');
+  });
+  if (!members.length) keep.push('Nobody else has a role set for this project (Settings \u203a Users \u203a Access).');
+  const blockers = on ? [] : arr(m.blockers);
+  const notes = [];
+  if (on) {
+    notes.push('Turning it off makes the project visible again to every enabled account with their server-wide role. Share links stay revoked until someone makes new ones.');
+  } else {
+    notes.push('Members need to sign in. Nothing else changes: roles, folders and data stay as they are, and you can turn it off again.');
+    if (m.public_view) notes.push('The public viewer (FATHOM_PUBLIC_VIEW) stops showing this project.');
+    notes.push(str(m.offline_note));
+  }
+  return {
+    on: on,
+    title: on ? 'Members only is on' : 'Make members only',
+    keep: keep,
+    lose: on ? '' : (m.non_members ? plural(m.non_members, 'other account', 'other accounts') + ' and anyone not signed in will no longer see it.' : 'Anyone not signed in will no longer see it.'),
+    blockers: blockers,
+    notes: notes.filter(Boolean),
+    action: on ? 'Turn off Members only' : 'Make members only',
+    canApply: on || !blockers.length,
   };
 }

@@ -66,7 +66,7 @@ class GalleryLoginOff(GalleryUi):
                 # Move to…
                 self.menu(pg, "sunday-demo")
                 self.assertEqual(pg.js("[].map.call(document.querySelectorAll('.hm-gal-menu button'), function (b) { return b.dataset.action; })"),
-                                 ["open", "move", "duplicate", "private", "access", "trash"])
+                                 ["open", "move", "duplicate", "private", "members", "access", "trash"])
                 why = pg.js("(document.querySelector('.hm-gal-why[data-why=private]') || {}).textContent || ''")
                 self.assertIn("Sign-in is off", why, "Make signed-in only explains why it is unavailable")
                 self.assertTrue(pg.js("document.querySelector('.hm-gal-menu button[data-action=private]').disabled"))
@@ -204,7 +204,7 @@ class GallerySignedIn(GalleryUi):
         self.assertIsNone(pg.js("document.querySelector('.hm-gal-card[data-project=sunday-demo] .hm-gal-badge')"), "no share count for a viewer")
         self.menu(pg, "sunday-demo")
         st = pg.js("""(function () { var o = {}; [].forEach.call(document.querySelectorAll('.hm-gal-menu button'), function (b) { o[b.dataset.action] = b.disabled; }); return o; })()""")
-        self.assertEqual(st, {"open": False, "move": True, "duplicate": True, "private": True, "access": True, "trash": True})
+        self.assertEqual(st, {"open": False, "move": True, "duplicate": True, "private": True, "members": True, "access": True, "trash": True})
         self.assertIn("Only admins", pg.js("document.querySelector('.hm-gal-why[data-why=trash]').textContent"))
         self.assertIn("Your access: Viewer", pg.js("document.querySelector('.hm-gal-why[data-why=access]').textContent"))
         pg.press("Escape")
@@ -305,3 +305,89 @@ class GalleryDuplicate(GalleryUi):
             self.hist(pg, "redo")
             pg.wait_for("(function (el) { return el && el.closest('.hm-folder').dataset.folder === %s; })(document.querySelector('.hm-gal-card[data-project=sunday-demo]'))" % q(fid))
             self.assertEqual(pg.js("window.__fathomErrors || []"), [])
+
+
+class GalleryMembersOnly(GalleryUi):
+    """FR-ACC-03 / FR-ACC-05 on its own server, next to Duplicate: an admin turns on Members only from the card menu
+    (blocked while share links are active, typed-name confirmation); a non-member's browser drops the project, its
+    storage keys and its cached pages on the next project list, and everything on sign-out."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super(GalleryMembersOnly, cls).setUpClass()
+        from fathom import users
+
+        users.add_user("ada", "ada-password-1", role="admin")
+        users.add_user("eve", "eve-password-1", role="editor")
+        users.add_user("mia", "mia-password-1", role="viewer", projects={"sunday-demo": "viewer"})
+
+    def signed_in(self, username: str, size: str):
+        return GallerySignedIn.signed_in(self, username, size)
+
+    def test_members_only_dialog_and_cache_purge(self):
+        auth = ("ada", "ada-password-1")
+        api(self.base, "POST", "/api/v2/projects/sunday-demo/shares", {"label": "Lobby", "scope": "all"}, auth)
+        eve = self.signed_in("eve", "d")
+        self.home(eve)
+        eve.js("""localStorage.setItem('fathom.ui.recent.sunday-demo', '["x"]'); localStorage.setItem('fathom.ui.recent.campus-demo', '["y"]');
+                  caches.open('fathom-pages-test').then(function (c) { return Promise.all([c.put(location.origin + '/p/sunday-demo', new Response('s')),
+                  c.put(location.origin + '/p/campus-demo', new Response('c'))]); }).then(function () { window.__seeded = true; }); 1""")
+        eve.wait_for("window.__seeded === true")
+        self.menu(eve, "sunday-demo")
+        self.assertTrue(eve.js("document.querySelector('.hm-gal-menu button[data-action=members]').disabled"), "editors cannot")
+        self.assertIn("Only admins", eve.js("document.querySelector('.hm-gal-why[data-why=members]').textContent"))
+        eve.press("Escape")
+
+        pg = self.signed_in("ada", "d")
+        self.home(pg)
+        self.menu(pg, "sunday-demo")
+        self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=duplicate]').disabled"), "Duplicate stays in the menu")
+        pg.click(".hm-gal-menu button[data-action=members]")
+        pg.wait_for("!!document.querySelector('.app-dialog .hm-members')")
+        body = pg.js("document.querySelector('.app-dialog .body').textContent")
+        for part in ("Admins, always: ada", "mia \u2014 can view", "share link", "cannot be recalled"):
+            self.assertIn(part, body)
+        self.assertFalse(pg.js("!!document.querySelector('.app-dialog footer button.primary')"), "no apply button while links are active")
+        pg.shot("gallery-members-blocked-d")
+        # Revoke links… runs Make signed-in only, then the dialog comes back without the blocker
+        pg.js("[].filter.call(document.querySelectorAll('.app-dialog footer button'), function (b) { return b.textContent === 'Revoke links\u2026'; })[0].click(); 1")
+        pg.wait_for("!!document.querySelector('.app-dialog .hm-gal-revoke')")
+        self.dialog_ok(pg)
+        pg.wait_for("!!document.querySelector('.app-dialog .hm-members input')", 10)
+        self.assertFalse(pg.js("!!document.querySelector('.app-dialog [data-blocker]')"))
+        pg.js("document.querySelector('.app-dialog .hm-members input').value = 'wrong'; 1")
+        pg.click(".app-dialog footer button.primary")
+        pg.wait_for("/exactly/.test(document.querySelector('.app-dialog .hm-gal-err').textContent)")
+        self.assertFalse(api(self.base, "GET", "/api/v2/projects/sunday-demo/members-only", auth=auth)["members_only"], "a wrong name changes nothing")
+        pg.js("document.querySelector('.app-dialog .hm-members input').value = 'sunday-demo'; 1")
+        pg.shot("gallery-members-confirm-d")
+        self.dialog_ok(pg)
+        pg.wait_for("(document.querySelector('.hm-gal-card[data-project=sunday-demo] .hm-gal-badge') || {}).textContent === 'Members only'")
+        self.assertTrue(api(self.base, "GET", "/api/v2/projects/sunday-demo/members-only", auth=auth)["members_only"])
+        self.menu(pg, "sunday-demo")
+        self.assertEqual(pg.js("document.querySelector('.hm-gal-menu button[data-action=members]').textContent"), "Members only: on\u2026")
+        pg.click(".hm-gal-menu button[data-action=access]")
+        pg.wait_for("!!document.querySelector('.app-dialog [data-line=members_only]')")
+        self.assertIn("not found", pg.js("document.querySelector('.app-dialog [data-line=members_only]').textContent"))
+        pg.press("Escape")
+
+        # eve (no role on it) loses the card, its storage key and cached page on the next list; campus-demo stays
+        eve.reload()
+        eve.wait_for("!!document.querySelector('#app-main .hm-title')")
+        self.assertFalse(eve.js("!!document.querySelector('.hm-gal-card[data-project=sunday-demo]')"))
+        self.assertEqual([p["name"] for p in api(self.base, "GET", "/api/v2/projects", auth=("eve", "eve-password-1"))["projects"]], ["campus-demo"])
+        eve.wait_for("localStorage.getItem('fathom.ui.recent.sunday-demo') === null")
+        self.assertEqual(eve.js("localStorage.getItem('fathom.ui.recent.campus-demo')"), '["y"]')
+        eve.js("caches.open('fathom-pages-test').then(function (c) { return c.keys(); }).then(function (k) { window.__left = k.map(function (r) { return new URL(r.url).pathname; }); }); 1")
+        eve.wait_for("!!window.__left")
+        self.assertEqual(eve.js("window.__left"), ["/p/campus-demo"])
+        # sign-out drops the rest
+        eve.click("#app-user")
+        eve.wait_for("!!document.querySelector('.app-menu')")
+        eve.js("[].filter.call(document.querySelectorAll('.app-menu button'), function (b) { return b.textContent === 'Log out'; })[0].click(); 1")
+        eve.wait_for("/\\/login/.test(location.pathname)", 10)
+        self.assertIsNone(eve.js("localStorage.getItem('fathom.ui.recent.campus-demo')"))
+        eve.js("caches.open('fathom-pages-test').then(function (c) { return c.keys(); }).then(function (k) { window.__after = k.length; }); 1")
+        eve.wait_for("window.__after !== undefined")
+        self.assertEqual(eve.js("window.__after"), 0)
+        self.assertEqual(pg.js("window.__fathomErrors || []"), [])

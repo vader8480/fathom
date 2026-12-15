@@ -64,6 +64,7 @@ a.hm-recent:hover{border-color:var(--accent)}
 .hm-gal-card .hm-gal-more:hover,.hm-gal-card .hm-gal-more[aria-expanded=true]{border-color:var(--border-2)}
 .hm-gal-badge{align-self:flex-start;margin-top:4px;padding:1px 8px;border:1px solid var(--border);border-radius:999px;color:var(--muted);font-size:11px}
 .hm-gal-badge[data-badge=private]{border-color:var(--ok);color:var(--ok)}
+.hm-gal-badge[data-badge=members]{border-color:var(--accent);color:var(--accent)}
 .hm-gal-badge[data-badge=shared],.hm-gal-badge[data-badge=public],.hm-gal-badge[data-badge=open]{border-color:var(--warn);color:var(--warn)}
 .hm-gal-why{max-width:280px;padding:0 12px 8px;color:var(--muted);font-size:11.5px;white-space:normal}
 .hm-gal-form{display:flex;flex-direction:column;gap:10px;min-width:0}
@@ -71,6 +72,11 @@ a.hm-recent:hover{border-color:var(--accent)}
 .hm-gal-form p{margin:0}
 .hm-gal-access{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .hm-gal-revoke{display:flex;flex-direction:column;gap:6px}
+.hm-gal-field{display:flex;flex-direction:column;gap:6px}
+.hm-members-h{font-weight:600}
+.hm-members-block{color:var(--warn)}
+.hm-gal-err{color:var(--err)}
+.hm-gal-err:empty{display:none}
 .hm-gal-note{margin:0 0 8px;font-size:12.5px}
 .hm-gal-undo{margin-left:10px;min-height:32px}
 .hm-trash{margin:0 0 14px;min-width:0}

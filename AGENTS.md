@@ -21,6 +21,11 @@ Python WSGI server (`fathom/server.py`) plus a no-build ES-module frontend in
  `DELETE /api/v2/projects/<n>` moves a project to `<data>/trash/` (30-day
  retention; `fathom trash list|restore|purge`); `?purge=1` deletes for good.
  Devices get an 8-char `short_code` on save (`/c/<code>` resolves it).
+ A project with `access.json` is **members only** (SPEC §3.29b FR-ACC):
+ non-admins without a per-project override get role `none` (404, absent
+ from listings). Check visibility with `req.can_see(name)` /
+ `req.role_for(name)`, never the global role; a new cross-project listing
+ must filter with `can_see`.
 - **Container and Helm chart.** The `Dockerfile` image runs as uid/gid 10001
   and the chart mounts its root filesystem read-only, so the server may only
   write under `FATHOM_DATA` and the temp dir. The chart is

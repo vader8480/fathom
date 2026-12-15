@@ -1,4 +1,4 @@
-// HOME gallery: js/home-gallery-core.js (SPEC §6.13.7a, FR-GAL-01..06): folder groups, the card menu and its
+// HOME gallery: js/home-gallery-core.js (SPEC §6.13.7a, FR-GAL-01..06, FR-ACC-03): folder groups, the card menu and its
 // reasons, the privacy badge, Move to choices and the access / Make signed-in only wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,11 +51,12 @@ T('privacyBadge', () => {
 T('cardMenu: order, role reasons, Make signed-in only only where supported, extra items slot in', () => {
   const [a, b, c] = mod.folderGroups(PROJECTS, [], '')[0].cards;
   const m = mod.cardMenu(a, SIGNED_IN);
-  assert.deepEqual(m.map((x) => x.key), ['open', 'move', 'private', 'access', 'trash']);
-  assert.deepEqual(m.filter((x) => x.disabled).map((x) => x.key), ['trash'], 'editor with links: all but the admin-only trash');
+  assert.deepEqual(m.map((x) => x.key), ['open', 'move', 'private', 'members', 'access', 'trash']);
+  assert.deepEqual(m.filter((x) => x.disabled).map((x) => x.key), ['members', 'trash'], 'editor with links: all but the admin-only Members only and trash');
+  assert.match(m.find((x) => x.key === 'members').reason, /Only admins/);
   assert.match(m.find((x) => x.key === 'trash').reason, /Only admins/);
   const v = mod.cardMenu(b, SIGNED_IN);
-  assert.deepEqual(v.filter((x) => x.disabled).map((x) => x.key), ['move', 'private', 'access', 'trash']);
+  assert.deepEqual(v.filter((x) => x.disabled).map((x) => x.key), ['move', 'private', 'members', 'access', 'trash']);
   assert.match(v.find((x) => x.key === 'move').reason, /editor role/);
   assert.match(v.find((x) => x.key === 'access').reason, /Your access: Viewer/);
   assert.match(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'private').reason, /Already signed-in only/);
@@ -64,7 +65,7 @@ T('cardMenu: order, role reasons, Make signed-in only only where supported, extr
   assert.match(mod.cardMenu(a, { auth_enabled: true, public_view: true }).find((x) => x.key === 'private').reason, /public viewer/);
   assert.match(mod.cardMenu(a, { auth_enabled: false }).find((x) => x.key === 'private').reason, /Sign-in is off/);
   const dup = mod.cardMenu(a, SIGNED_IN, [{ key: 'duplicate', label: 'Duplicate' }]);
-  assert.deepEqual(dup.map((x) => x.key), ['open', 'move', 'duplicate', 'private', 'access', 'trash']);
+  assert.deepEqual(dup.map((x) => x.key), ['open', 'move', 'duplicate', 'private', 'members', 'access', 'trash']);
   assert.equal(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'trash').disabled, false, 'admin on c may trash it');
   const open = mod.folderGroups(PROJECTS, [], 'c')[0].cards[2];
   assert.match(mod.cardMenu(open, SIGNED_IN).find((x) => x.key === 'trash').reason, /you have open/);
@@ -90,13 +91,52 @@ T('accessLines explain the real access', () => {
   assert.match(text, /Full access, always: ada, ops/);
   assert.match(text, /Can edit: 1 person\./);
   assert.match(text, /SOP-only/);
-  assert.match(text, /no per-project hiding/);
+  assert.match(text, /unless an admin turns on Members only/);
   const priv = mod.accessLines(Object.assign({}, base, { share_links: [] }));
   assert.match(priv[priv.length - 1].text, /No share links/);
   const pub = mod.accessLines(Object.assign({}, base, { public_view: true, share_links: [] }));
   assert.ok(pub.some((l) => l.key === 'public_view' && /\/p\/a/.test(l.text)));
   assert.ok(!pub.some((l) => l.key === 'links'), 'no "nobody outside" claim while the public viewer is on');
   assert.deepEqual(keys({ auth_enabled: false }), ['auth_off']);
+});
+
+T('Members only: badge, admin-only menu item, access lines (FR-ACC-03)', () => {
+  const c = Object.assign({}, mod.folderGroups(PROJECTS, [], '')[0].cards[2], { members_only: true, share_links: 0 });
+  assert.deepEqual(mod.privacyBadge(c, SIGNED_IN), { key: 'members', text: 'Members only' });
+  assert.deepEqual(mod.privacyBadge(c, { auth_enabled: true, public_view: true }), { key: 'members', text: 'Members only' }, 'the public viewer skips it');
+  assert.equal(mod.privacyBadge(c, { auth_enabled: false }).key, 'open', 'no promise while sign-in is off');
+  const it = mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'members');
+  assert.equal(it.label, 'Members only: on\u2026');
+  assert.equal(it.disabled, false, 'admin');
+  assert.match(mod.cardMenu(c, { auth_enabled: false }).find((x) => x.key === 'members').reason, /Sign-in is off/);
+  const lines = mod.accessLines({ project: 'c', auth_enabled: true, public_view: true, members_only: true, no_access: 3, admin: { count: 1, names: ['ada'] }, editor: { count: 1 }, share_links: [] });
+  assert.deepEqual(lines.map((l) => l.key), ['admin', 'editor', 'members_only', 'links']);
+  assert.match(lines[2].text, /3 other accounts see .not found.*public viewer included/);
+  assert.ok(!lines.some((l) => l.key === 'public_view' || l.key === 'signed_in'), 'no "everyone can view" claim');
+});
+
+T('membersDialog: who keeps access, blockers, offline note, turning off', () => {
+  const m = {
+    members_only: false, members: [{ username: 'eve', role: 'editor', disabled: false }, { username: 'vic', role: 'viewer', disabled: true }],
+    admins: { count: 1, names: ['ada'] }, non_members: 2, public_view: true, offline_note: 'cannot be recalled',
+    blockers: [{ code: 'active_links', reason: '1 share link still lets people in' }],
+  };
+  const d = mod.membersDialog(m);
+  assert.deepEqual(d.keep, ['Admins, always: ada.', 'eve \u2014 can edit.', 'vic \u2014 can view (account disabled).']);
+  assert.match(d.lose, /2 other accounts and anyone not signed in/);
+  assert.equal(d.canApply, false, 'active links block it');
+  assert.equal(d.blockers[0].code, 'active_links');
+  assert.ok(d.notes.some((n) => /cannot be recalled/.test(n)));
+  assert.ok(d.notes.some((n) => /public viewer/.test(n)));
+  const ok = mod.membersDialog(Object.assign({}, m, { blockers: [], members: [] }));
+  assert.equal(ok.canApply, true);
+  assert.equal(ok.action, 'Make members only');
+  assert.match(ok.keep[1], /Nobody else has a role/);
+  const off = mod.membersDialog(Object.assign({}, m, { members_only: true }));
+  assert.equal(off.action, 'Turn off Members only');
+  assert.equal(off.canApply, true, 'turning off is never blocked');
+  assert.equal(off.lose, '');
+  assert.match(off.notes[0], /Share links stay revoked/);
 });
 
 T('privateConfirm lists the links and what does not change', () => {
