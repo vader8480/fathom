@@ -95,6 +95,7 @@ SHELL_ASSETS = [
     "static/js/schedules.js", "static/js/inventory.js", "static/js/views-admin.js", "static/js/merge-ui.js", "static/js/views-discovery.js", "static/js/suggest-ui.js",
     "static/js/views-sop.js", "static/css/sop.css", "static/icons/icon-192.png", "manifest.webmanifest",
     "static/js/speech.js", "static/js/assistant-core.js", "static/css/assistant.css",
+    "static/js/photo-import.js", "static/js/photo-import-core.js", "static/css/photo-import.css",
 ]
 SCHEDULE_KINDS = ("patch", "cables", "ip", "dmx", "bom", "inventory", "racks", "labels")
 _STATUS_TEXT = {
@@ -4172,6 +4173,79 @@ def r_assistant_apply(req: Request) -> Response:
     res = _changes(req, pdir, ops, base, f"Assistant: {note}", "assistant")
     return Response.json({"revision": res["revision"], "applied": len(ops), "summary": list(prop.get("summary") or []),
                           "rebased": res["rebased"], "problems": res["problems"], "id": prop.get("id") or None},
+                         headers={"ETag": f'"r{res["revision"]}"'})
+
+
+# ---- inventory photo import (FR-INV-14..16, §5.10.2)
+
+
+def _photo_room(doc: Dict[str, Any], room: Any) -> str:
+    """Room id for the import ("" = shared inventory); 404 for an unknown room."""
+    from .assistant_draft import resolve_room
+
+    if room in (None, ""):
+        return ""
+    rid = resolve_room(doc, room) if isinstance(room, str) else None
+    if not rid:
+        raise ApiError(404, "unknown room", "not_found", {"room": room})
+    return rid
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/inventory/photo-import", role="viewer",
+       summary="Whether photo import is available here, and where photos would be sent", tags=["inventory"])
+def r_photo_import_status(req: Request) -> Response:
+    from .photo_import import status
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    return Response.json(status(doc, req.role_for(pdir.name)))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/inventory/photo-import", role="editor",
+       summary="Read receipt / equipment photos into inventory proposals (nothing is saved; photos are not kept)",
+       tags=["inventory"], body="PhotoImport")
+def r_photo_import(req: Request) -> Response:
+    """Sends the photos once to the configured provider after explicit consent; returns proposals to review."""
+    from .photo_import import PhotoImportError, decode_images, extract
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _photo_room(doc, body.get("room"))
+    room_name = next((str(r.get("name") or r.get("id")) for r in doc.get("rooms") or [] if isinstance(r, dict) and r.get("id") == room), "")
+    try:
+        images = decode_images(body.get("images"))
+        res = extract(doc, images, role=req.role_for(pdir.name), consent=body.get("consent"), hint=str(body.get("hint") or ""),
+                      room_name=room_name)
+    except PhotoImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("images", None)
+    res["room"] = room
+    return Response.json(res)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/inventory/photo-import/apply", role="editor",
+       summary="Add reviewed photo-import items as devices (one revision; grouped units use device.count)",
+       tags=["inventory"], body="PhotoImportApply")
+def r_photo_import_apply(req: Request) -> Response:
+    from .photo_import import PhotoImportError, build_ops
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _photo_room(doc, body.get("room"))
+    try:
+        plan = build_ops(doc, body.get("items"), room, str(body.get("status") or ""))
+    except PhotoImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    base = body.get("base_revision")
+    base = _rev(doc) if base is None else _int(base, -1)
+    ops = _lock_guard_ops(req, doc, plan["ops"])
+    n = plan["devices"]
+    res = _changes(req, pdir, ops, base, f"Photo import: {n} device{'s' if n != 1 else ''}", "photo-import")
+    return Response.json({"revision": res["revision"], "applied": len(ops), "devices": [op["id"] for op in ops], "units": plan["units"],
+                          "summary": plan["summary"], "ops": ops, "rebased": res["rebased"], "problems": res["problems"]},
                          headers={"ETag": f'"r{res["revision"]}"'})
 
 

@@ -171,6 +171,11 @@ export function createApi(opts) {
     ask: function (name, payload) { return send('POST', proj(name) + '/assistant', payload); },
     // Applies a proposal the assistant returned: body {proposal | id, base_revision} -> {revision, applied, summary}; 423 when locked.
     applyProposal: function (name, body) { return send('POST', proj(name) + '/assistant/apply', body || {}); },
+    // Inventory photo import (FR-INV-14..16, §5.10.2): availability + destination, read photos (after consent) -> proposals,
+    // apply reviewed items -> {revision, devices, units, summary}; 423 when locked.
+    photoImportStatus: function (name) { return get(proj(name) + '/inventory/photo-import'); },
+    photoImport: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import', body || {}); },
+    photoImportApply: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import/apply', body || {}); },
     // Language-model settings (P4A, admin): providers catalogue, saved settings, model list and a connection test.
     llmProviders: function () { return get('api/v2/llm/providers'); },
     llmSettings: function () { return get('api/v2/llm/settings'); },

@@ -72,9 +72,12 @@ def split_messages(messages: Sequence[Message]) -> Dict[str, Any]:
             else:
                 out.append({"role": "assistant", "content": m.content or ""})
             continue
+        images = [{"type": "image", "source": {"type": "base64", "media_type": img.mime, "data": img.b64()}} for img in m.images]
         # user text: merge into a preceding tool-result turn so roles keep alternating
         if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
-            blocks_of(out[-1]).append({"type": "text", "text": m.content or ""})
+            blocks_of(out[-1]).extend(images + [{"type": "text", "text": m.content or ""}])
+        elif images:
+            out.append({"role": "user", "content": images + [{"type": "text", "text": m.content or ""}]})
         else:
             out.append({"role": "user", "content": m.content or ""})
     return {"system": "\n\n".join(system), "messages": out}
@@ -180,6 +183,7 @@ class AnthropicProvider(Provider):
     default_base_url = "https://api.anthropic.com/v1"
     needs_key = True
     lists_models = True
+    supports_images = True
 
     def headers(self) -> Dict[str, str]:
         h = {"Content-Type": "application/json", "Accept": "application/json", "anthropic-version": ANTHROPIC_VERSION}
@@ -209,7 +213,7 @@ class AnthropicProvider(Provider):
         tmo = timeout if timeout is not None else self.timeout
         if stream:
             return assemble_stream(http.post_stream(self.url("messages"), body, self.headers(), tmo), on_delta)
-        status, data = http.post_json(self.url("messages"), body, self.headers(), tmo)
+        status, data = http.post_json(self.url("messages"), body, self.headers(), tmo, **self.request_cap(msgs))
         self.check_status(status, data)
         return parse_reply(data)
 

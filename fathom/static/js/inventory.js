@@ -12,6 +12,8 @@ import {confirmScope, emptyState, reviewBadge, skeleton} from './feedback.js';
 import {bulkAdd} from './wizard.js';
 import {conditionsOf, containerDevices, isAccessory} from './model-core.js';
 import {formatShortCode} from './search-core.js';
+import {openPhotoImport} from './photo-import.js';
+import {showEntry, unavailableText} from './photo-import-core.js';
 
 const STATUSES = ['installed', 'planned', 'spare', 'retired'];
 
@@ -323,6 +325,10 @@ export function mount(el, ctx) {
   const groupCb = h('input', {id: 'inv-group', type: 'checkbox'});
   const groupBox = h('span', {class: 'inv-check inv-chip'}, [groupCb, h('label', {for: 'inv-group', text: 'Group by location'})]);
   const bulkAddBtn = h('button', {id: 'inv-bulk-add', type: 'button', class: 'inv-btn inv-primary', text: 'Bulk add\u2026', title: 'Add many devices from pasted spreadsheet rows'});
+  // Import from photos (FR-INV-16): hidden until an admin set up a model and opted in; shown greyed (aria-disabled,
+  // the reason as a toast on click) when this user, project or provider cannot use it.
+  const photoBtn = ctx.api && ctx.api.photoImportStatus ? h('button', {id: 'inv-photo-import', type: 'button', class: 'inv-btn', text: 'From photos\u2026', hidden: true,
+    title: 'Read receipts or equipment labels into inventory items you review first'}) : null;
   const dupsBtn = ctx.api ? h('button', {id: 'inv-dups', type: 'button', class: 'inv-btn', text: 'Duplicates', title: 'Find devices that are probably the same unit'}) : null;
   const dupsReview = dupsBtn && ctx.api.duplicates ? h('span', {class: 'inv-review', hidden: true}) : null;
   const csvAll = h('a', {id: 'inv-csv-all', class: 'inv-menu-item', role: 'menuitem', href: '#', text: 'Export all (import format)'});
@@ -581,7 +587,7 @@ export function mount(el, ctx) {
       cards: true,
       noun: DEVICE_NOUN,
       bulkActions: ro ? [] : [bulkStatus, bulkCondition, bulkContainer, bulkRoom, bulkLoc, markInstalled, mergeSel],
-      actions: [quickBar, bulkAddBtn, dupsBtn, dupsReview, more].filter(Boolean),
+      actions: [quickBar, bulkAddBtn, photoBtn, dupsBtn, dupsReview, more].filter(Boolean),
       ids: {table: 'inv-table', columns: 'inv-columns', csv: 'inv-csv', search: 'inv-filter', selectAll: 'inv-select-all', filters: FILTER_IDS},
       url: urlBinding(),
       csvName: (ctx.project || 'project') + '-inventory.csv',
@@ -937,6 +943,13 @@ export function mount(el, ctx) {
   });
   offs.push(on(groupCb, 'change', function () { S.group = groupCb.checked; setExtra(); groupCb.focus(); }));
   offs.push(on(bulkAddBtn, 'click', startBulkAdd));
+  if (photoBtn) {
+    offs.push(on(photoBtn, 'click', function () {
+      const st = S.photo;
+      if (!st || !st.available) { ctx.toast(unavailableText(st) || 'Photo import is not available.', 'warn'); return; }
+      openPhotoImport(ctx, {status: st});
+    }));
+  }
   if (dupsBtn) offs.push(on(dupsBtn, 'click', function () { openDuplicatesDialog(ctx); }));
   offs.push(on(csvAll, 'click', function () { more.open = false; }));
   offs.push(on(more, 'keydown', function (e) {
@@ -982,9 +995,20 @@ export function mount(el, ctx) {
     fetchElsewhere();
   }
 
+  function checkPhotoImport() {
+    if (!photoBtn || !ctx.project) return;
+    ctx.api.photoImportStatus(ctx.project).then(function (st) {
+      if (S.destroyed) return;
+      S.photo = st || null;
+      photoBtn.hidden = !showEntry(st) || readOnly();
+      if (st && st.available) photoBtn.removeAttribute('aria-disabled'); else photoBtn.setAttribute('aria-disabled', 'true');
+      photoBtn.setAttribute('data-reason', (st && st.reason) || '');
+    }, function () { if (!S.destroyed) { S.photo = null; photoBtn.hidden = true; } });
+  }
+
   function onDoc() { if (!table) start(); else { refreshRows(); fetchSummarySoon(); } }
   function onRevision() { checkDuplicatesSoon(); fetchSummarySoon(); }
-  function onMode() { if (!table) start(); else if (readOnly() !== builtReadOnly) build(); else refreshRows(); }
+  function onMode() { checkPhotoImport(); if (!table) start(); else if (readOnly() !== builtReadOnly) build(); else refreshRows(); }
   store.addEventListener('doc', onDoc);
   store.addEventListener('room', onDoc);
   store.addEventListener('mode', onMode);
@@ -1000,6 +1024,7 @@ export function mount(el, ctx) {
 
   S.quick = parseQuick(query().quick);
   start();
+  checkPhotoImport();
 
   return {
     destroy: function () {

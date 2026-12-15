@@ -26,8 +26,10 @@ from . import secrets as _secrets
 
 SETTINGS_FILE = "llm.json"
 APIS = ("chat", "responses")
+PHOTO_IMPORT_ROLES = ("editor", "admin")
 DEFAULTS: Dict[str, Any] = {"provider": "", "base_url": "", "model": "", "api": "chat", "temperature": 0.2, "max_tokens": 700,
-                            "web_lookup": False, "daily_cap": 200}
+                            "web_lookup": False, "daily_cap": 200, "photo_import": False, "photo_import_role": "editor",
+                            "vision_model": ""}
 ENV_FIELDS = {"provider": "FATHOM_LLM_PROVIDER", "base_url": "FATHOM_LLM_URL", "model": "FATHOM_LLM_MODEL", "api_key": "FATHOM_LLM_API_KEY",
               "api": "FATHOM_LLM_API"}
 LEGACY_PROVIDER = "openai_compat"
@@ -127,6 +129,9 @@ def effective() -> Dict[str, Any]:
     out["max_tokens"] = _as_int(out.get("max_tokens"), DEFAULTS["max_tokens"])
     out["web_lookup"] = bool(out.get("web_lookup"))
     out["daily_cap"] = _as_int(out.get("daily_cap"), DEFAULTS["daily_cap"])
+    out["photo_import"] = out.get("photo_import") is True
+    out["photo_import_role"] = out.get("photo_import_role") if out.get("photo_import_role") in PHOTO_IMPORT_ROLES else "editor"
+    out["vision_model"] = str(out.get("vision_model") or "").strip()
     out["timeout"] = timeout_default()
     out["max_context"] = max_context()
     out["updated"] = str(stored.get("updated") or "")
@@ -172,7 +177,7 @@ def public(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """What the admin UI may see: everything except the key (``api_key_set`` instead) plus provenance."""
     cfg = cfg if cfg is not None else effective()
     out = {k: cfg.get(k) for k in ("provider", "base_url", "model", "api", "temperature", "max_tokens", "web_lookup", "daily_cap",
-                                   "timeout", "max_context", "updated", "updated_by")}
+                                   "photo_import", "photo_import_role", "vision_model", "timeout", "max_context", "updated", "updated_by")}
     out["api_key_set"] = bool(cfg.get("api_key"))
     out["source"] = dict(cfg.get("source") or {})
     out["effective_base_url"] = resolved_base_url(cfg)
@@ -241,6 +246,15 @@ def validate(update: Dict[str, Any]) -> Dict[str, Any]:
         if n < 0:
             raise ConfigError("daily_cap must be 0 or more")
         out["daily_cap"] = n
+    if "photo_import" in update:
+        out["photo_import"] = update.get("photo_import") is True
+    if "photo_import_role" in update:
+        role = str(update.get("photo_import_role") or "editor").strip() or "editor"
+        if role not in PHOTO_IMPORT_ROLES:
+            raise ConfigError("photo_import_role must be one of " + ", ".join(PHOTO_IMPORT_ROLES), "bad_enum")
+        out["photo_import_role"] = role
+    if "vision_model" in update:
+        out["vision_model"] = str(update.get("vision_model") or "").strip()[:200]
     return out
 
 
@@ -293,5 +307,5 @@ def probe_config(body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return cfg
 
 
-__all__ = ["APIS", "ConfigError", "DEFAULTS", "ENV_FIELDS", "LEGACY_PROVIDER", "SETTINGS_FILE", "configured", "effective", "max_context",
+__all__ = ["APIS", "ConfigError", "DEFAULTS", "ENV_FIELDS", "LEGACY_PROVIDER", "PHOTO_IMPORT_ROLES", "SETTINGS_FILE", "configured", "effective", "max_context",
            "probe_config", "public", "read_file", "resolved_base_url", "save", "settings_path", "timeout_default", "validate", "write_file"]

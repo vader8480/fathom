@@ -1900,6 +1900,12 @@ export function mountSettings(el, ctx) {
       const web = h('input', { type: 'checkbox', id: 'adm-llm-web' });
       web.checked = !!s.web_lookup;
       const cap = h('input', { id: 'adm-llm-cap', type: 'number', inputmode: 'numeric', step: '1', min: '0', value: s.daily_cap === undefined || s.daily_cap === null ? '' : String(s.daily_cap) });
+      const photo = h('input', { type: 'checkbox', id: 'adm-llm-photo' });
+      photo.checked = s.photo_import === true;
+      const photoRole = h('select', { id: 'adm-llm-photo-role', 'aria-label': 'Who may import from photos' }, [['editor', 'Editors and admins'], ['admin', 'Admins only']].map(function (o) {
+        return h('option', { value: o[0], selected: (s.photo_import_role || 'editor') === o[0] ? true : null }, o[1]);
+      }));
+      const visionModel = h('input', { id: 'adm-llm-vision-model', list: 'adm-llm-models', autocomplete: 'off', spellcheck: 'false', placeholder: 'Same as the model above', value: s.vision_model || '' });
       const save = h('button', { type: 'button', class: 'primary', 'data-act': 'save' }, 'Save');
       const saveErr = errSlot('adm-llm-save-err');
       const saved = h('span', { class: 'muted adm-llm-saved', role: 'status' });
@@ -2011,6 +2017,9 @@ export function mountSettings(el, ctx) {
         put('max_tokens', num(maxTok, true));
         put('web_lookup', web.checked);
         put('daily_cap', num(cap, true));
+        put('photo_import', photo.checked);
+        put('photo_import_role', photoRole.value);
+        put('vision_model', visionModel.value.trim());
         return Object.assign(out, keyBody());
       }
       const doSave = function () {
@@ -2051,8 +2060,15 @@ export function mountSettings(el, ctx) {
           [h('div', { class: 'muted adm-llm-hint' }, 'When off, the assistant never contacts the internet.')]),
         field('Daily request cap', cap, 'daily_cap', [h('div', { class: 'muted adm-llm-hint' }, 'Model requests per day for this server; 0 or empty means no cap.')]),
       ]);
+      const photoCard = h('section', { class: 'adm-card adm-form adm-llm-card', 'data-card': 'photo-import' }, [
+        h('h3', null, 'Photo import'),
+        field('Inventory from photos', h('label', { class: 'chk adm-llm-toggle', for: 'adm-llm-photo' }, [photo, h('span', null, 'Let people send photos of receipts and equipment labels to this provider')]), 'photo_import',
+          [h('div', { class: 'muted adm-llm-hint' }, 'Off by default. Each person confirms the destination before a photo is sent; Fathom does not keep the photos, and nothing is added until the items are reviewed.')]),
+        field('Who may use it', photoRole, 'photo_import_role'),
+        field('Photo model', visionModel, 'vision_model', [h('div', { class: 'muted adm-llm-hint' }, 'Optional: a vision-capable model for photos if the model above reads text only.')]),
+      ]);
       return [
-        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard]),
+        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard, photoCard]),
         h('div', { class: 'row adm-llm-actions' }, [save, saved]),
         saveErr.el,
       ];
