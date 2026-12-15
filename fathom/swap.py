@@ -36,7 +36,7 @@ KEPT_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("inventory", "inventory"), ("interfaces", "interfaces"), ("rack", "rack placement"), ("patch", "patch position"),
     ("flow", "map placement"), ("container", "container"), ("count", "quantity"), ("weight_kg", "weight override"),
     ("power_w", "power override"), ("channels", "console channels"), ("dante_name", "Dante name"),
-    ("merged_from", "merge history"), ("aliases", "aliases"),
+    ("merged_from", "merge history"), ("aliases", "aliases"), ("clock", "clock"), ("network_tier", "network tier"),
 )
 CHANGED_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("template", "Template"), ("kind", "Kind"), ("discipline", "Discipline"), ("manufacturer", "Manufacturer"),
@@ -314,7 +314,7 @@ def swap_plan(doc: Doc, device_id: str, template: Any, ports: Optional[Dict[str,
     usage = _usage(doc, device_id)
     refs = _refs(dev, doc)
     need = {pid: _needs(u["cables"], u["scene"]) for pid, u in usage.items()}
-    busy = {p["id"] for p in old_ports if p["id"] in usage or p.get("label") or p.get("note") or p["id"] in refs}
+    busy = {p["id"] for p in old_ports if p["id"] in usage or p.get("label") or p.get("note") or p.get("fields") or p["id"] in refs}
 
     # explicit choices first, then the automatic passes for the rest
     fixed: Dict[str, Any] = {}
@@ -405,6 +405,8 @@ def swap_plan(doc: Doc, device_id: str, template: Any, ports: Optional[Dict[str,
                 lost.append(f"label \u201c{p['label']}\u201d")
             if p.get("note"):
                 lost.append("note")
+            if p.get("fields"):
+                lost.append("patch-table column values")
             lost += [r["text"] for r in refs.get(p["id"], [])]
             if lost:
                 row["issues"].append({"level": "warn", "code": "lost", "text": "drops " + ", ".join(dict.fromkeys(lost))})
@@ -465,9 +467,9 @@ def swap_plan(doc: Doc, device_id: str, template: Any, ports: Optional[Dict[str,
     for n in new_ports:
         src = old_by_id.get(new_from.get(n["id"], ""))
         if src is not None:
-            for k in ("label", "note"):
+            for k in ("label", "note", "fields"):
                 if src.get(k):
-                    n[k] = src[k]
+                    n[k] = copy.deepcopy(src[k])
         ports_out.append(n)
     new["ports"] = ports_out + kept_ports
 

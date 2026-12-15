@@ -286,6 +286,68 @@ class Preservation(unittest.TestCase):
         self.assertEqual(dev(apply(_doc(), plan), "mx")["name"], "Acme MX16")
 
 
+class KnoxParityFields(unittest.TestCase):
+    """Fields added in the Knox current-parity pass survive a swap."""
+
+    def test_count_clock_tier_and_port_fields_follow(self):
+        doc = _doc()
+        mx = dev(doc, "mx")
+        mx.update({"count": 2, "clock": {"role": "leader", "source": "internal", "sample_rate": 48000}, "network_tier": "access"})
+        for p in mx["ports"]:
+            if p["id"] == "mic-in-2":
+                p["fields"] = {"mic": "SM58"}
+            if p["id"] == "mic-in-3":
+                p["fields"] = {"stand": "tall"}
+        doc["settings"]["patch_columns"] = {"in": [{"id": "mic", "label": "Mic"}, {"id": "stand", "label": "Stand"}], "out": []}
+        plan = swap_plan(doc, "mx", "acme-mx16", {"dante": "keep"})
+        self.assertTrue(plan["applicable"], plan["unresolved"])
+        for label in ("quantity", "clock", "network tier"):
+            self.assertIn(label, plan["kept"])
+        new = dev(apply(doc, plan), "mx")
+        self.assertEqual((new["count"], new["clock"]["role"], new["network_tier"]), (2, "leader", "access"))
+        ports = {p["id"]: p for p in new["ports"]}
+        self.assertEqual(ports["mic-in-2"]["fields"], {"mic": "SM58"})
+        self.assertEqual(ports["mic-in-3"]["fields"], {"stand": "tall"})
+        self.assertEqual([p for p in schema.validate_doc(apply(doc, plan)) if p["level"] == "error"], [])
+
+    def test_lost_port_fields_are_reported(self):
+        doc = _doc()
+        t = copy.deepcopy(TPL_B)
+        t["id"] = "small"
+        t["ports"][0]["count"] = 2
+        doc["templates"].append(dict(t, source="project"))
+        for p in dev(doc, "mx")["ports"]:
+            if p["id"] == "mic-in-3":
+                p["fields"] = {"mic": "Beta 91"}
+        r = row(swap_plan(doc, "mx", "small", {"dante": "keep"}), "mic-in-3")
+        self.assertEqual(r["status"], "dropped")
+        self.assertIn("patch-table column values", " ".join(i["text"] for i in r["issues"] if i["code"] == "lost"))
+
+    def test_new_media_map_and_check(self):
+        doc = _doc()
+        old = {"id": "opto-a", "manufacturer": "Acme", "model": "O1", "name": "Acme O1", "kind": "stage_io",
+               "ports": [{"group": "Opto", "dir": "io", "medium": "optocore"}, {"group": "Ultranet", "dir": "out", "medium": "ultranet"}]}
+        new_t = {"id": "opto-b", "manufacturer": "Acme", "model": "O2", "name": "Acme O2", "kind": "stage_io",
+                 "ports": [{"group": "Opto", "dir": "io", "medium": "optocore"}, {"group": "P16", "dir": "out", "medium": "ultranet"}]}
+        doc["templates"] += [dict(old, source="project"), dict(new_t, source="project")]
+        doc["devices"].append({"id": "box", "name": "Box", "kind": "stage_io", "room": "main", "template": "opto-a",
+                               "ports": expand_port_groups(copy.deepcopy(old["ports"]))})
+        doc["devices"].append({"id": "pm", "name": "Personal mixer", "kind": "other", "room": "main",
+                               "ports": [{"id": "in", "name": "In", "dir": "in", "medium": "ultranet"}]})
+        out_id = next(p["id"] for p in dev(doc, "box")["ports"] if p["medium"] == "ultranet")
+        doc["cables"].append({"id": "u1", "from": {"device": "box", "port": out_id}, "to": {"device": "pm", "port": "in"}, "medium": "ultranet"})
+        doc = schema.normalize(doc)
+        plan = swap_plan(doc, "box", "opto-b")
+        self.assertTrue(plan["applicable"], plan["rows"])
+        r = row(plan, out_id)
+        self.assertEqual(r["action"], "map")
+        self.assertEqual(r["medium"], "ultranet")
+        self.assertNotIn("error", [i["level"] for i in r["issues"]])
+        moved = cable(apply(doc, plan), "u1")
+        self.assertEqual(moved["from"]["device"], "box")
+        self.assertEqual(moved["medium"], "ultranet")
+
+
 class Scenes(unittest.TestCase):
     def _with_scene(self, extra_cable=None):
         doc = _doc()
