@@ -548,6 +548,20 @@ Knox AV keeps whole copies of a map per event; Fathom keeps one shared model and
 | FR-SCN-07 | P1 | Viewers look without switching: `GET …/scenes/<sid>/doc` returns the doc as it would be with that scene active, `…/diff?against=` compares any two, and `?scene=<sid|base>` on `/p/<n>…` pages renders that scene read-only with a *Scene: <name>* caption in the org eyebrow; unknown scene → 404. Nothing is written. | `test_scenes.py::Routes::test_viewer_pages_render_a_scene`. | P3A |
 | FR-SCN-08 | P1 | Scene bar and dialogs in the app (switch, create, save, rename, delete, compare) built on these routes. | P3B tests. | P3B |
 
+### 3.30 FR-SHELF — Equipment shelf (organisation-wide inventory)
+
+Knox keeps one equipment list that every map draws from; Fathom keeps the **equipment shelf** outside every project (`fathom/shelf.py`, §4.14) and links devices to it. Projects never hold a copy of the shelf and nothing is migrated: a project only refers to the shelf through `device.inventory.item` on devices placed from it.
+
+| ID | Pri | Requirement | Acceptance criterion | Owner |
+| --- | --- | --- | --- | --- |
+| FR-SHELF-01 | P1 | Shelf items (§4.14): one serialized unit (`serial` or `asset_tag`, `quantity` 1) or a pool of identical units (`quantity` n). Create, edit, archive / restore (`archived`), purge (admin, only while nothing is placed). The same asset tag, or the same manufacturer + serial, twice among non-archived items is refused (409 `duplicate_unit`). | Two items with tag `A-1` → 409; archiving the first lets the second through. |
+| FR-SHELF-02 | P1 | Shelf locations: a tree of `{id, name, parent, kind, temporary, due, notes}` (the project location shape), replaced as a whole; cycles, unknown parents and removing a location an item still uses are refused. | Removing `shop` while an item sits there → 409 `location_in_use`. |
+| FR-SHELF-03 | P1 | Live allocation per item, computed from the projects on every read (never stored): `allocated` = units on non-retired devices in live projects (all projects, including ones the caller cannot see), `available` = `quantity` − `allocated` (may go negative), `draft` = visible units in draft projects (`settings.inventory_mode: "draft"`, never counted), conflicts `over_allocated` (allocated > quantity) and `double_booked` (a serialized unit on more than one live device or with count > 1). A device counts `count` units (absent = 1). | 10 mics, 4 placed live + 6 in a draft → allocated 4, available 6, draft 6; retiring the live device → allocated 0. |
+| FR-SHELF-04 | P1 | Place from the shelf: `POST /api/v2/projects/<n>/shelf/place` adds one device with `inventory.item`, its `count` and the item's serial / asset tag / condition / purchase fields (the catalog template's ports when the item has a `template`). The device gets its own `short_code` on save; codes are never copied. Refused with 409 when the units are not free unless `force: true`; never refused for a draft project. | Placing 7 of 6 free → 409 `over_allocated`; with `force` → 201 and the shelf shows the conflict. |
+| FR-SHELF-05 | P1 | Privacy: allocations in projects the caller cannot view are folded into one anonymous `hidden` count; no name, title, device or room of such a project is returned. A project is hidden from a user below viewer on it, and a project with `settings.private: true` is hidden from everyone but admins and users with an explicit per-project role. | Viewer without access to private `other` sees `hidden: 1` and no `other` string anywhere in the response. |
+| FR-SHELF-06 | P1 | Stable link `GET /shelf/<item-id>` → the shelf view with that item open (`#/<first visible project>/*/shelf/<id>`). | Link survives a reload and opens the item dialog. |
+| FR-SHELF-07 | P1 | UI (§6.17): Devices › Shelf view on the shared DataTable with summary tiles, filters, conflict chips and the item dialog; the Add gear dialog's **Equipment shelf** tab places through the same dialog as the shelf view. | `tests/test_ui_shelf.py` at d and m. |
+
 ---
 
 ## 4. Data model v2
@@ -1231,6 +1245,8 @@ $FATHOM_DATA/
   trash/<name>/                    a deleted project: the whole projects/<name>/ folder moved here (FR-INV-07)
   trash/<name>/.trashed            {"at": ISO-8601 UTC, "by": username or "", "name": original project name}
   trash/<name>/.builds/...         its builds/<name>/ runs, moved along
+  inventory/shelf.json             the equipment shelf (§4.14), shared by every project
+  inventory/.lock                  its writer lock
 ```
 
 Trash rules: `DELETE /api/v2/projects/<n>` (and `project.delete_project` / `trash_project`) moves the folder with `shutil.move` under the project lock; when `trash/<name>` already exists the new entry is `trash/<name>-<YYYYmmddHHMMSS>` and `.trashed.name` keeps the original name. `project.list_trashed()` returns `[{name, trashed_at, trashed_by, dir, rooms, devices}]` (`dir` is the trash entry used by the restore / purge routes; counts read from the stored project file, 0 when unreadable) and first purges entries older than 30 days (`purge_expired`, also `fathom trash purge --expired`). `restore_project(dir)` moves the folder and builds back and raises `ProjectExists` when a live project has that name; `purge_project(dir)` deletes the entry. Trashed projects are not under `projects/`, so `list_projects`, `GET /api/v2/projects`, search and `find_by_short_code` never see them.
@@ -1345,6 +1361,16 @@ Every device names a library template id from `fathom/presets.py` or `fathom/lib
 
 `fathom/parsers/mini_yaml.py` (stdlib YAML subset used by both): `loads(text)` reads one document of block mappings and sequences, plain / quoted scalars with escapes, core-schema scalars, `|` / `>` block scalars with indicators, flow collections, comments and `---` / `...`; anchors, aliases, tags, directives, complex keys and multiple documents raise `ValueError("line N: …")`. `dumps(obj)` writes plain block style; `resolve_scalar(text)`.
 
+### 4.14 Equipment shelf store (`fathom/shelf.py`, FR-SHELF)
+
+`$FATHOM_DATA/inventory/shelf.json` = `{"version": 1, "items": [Item], "locations": [Location]}`, written with `project._atomic_write_json` under `shelf.lock()` (`project.project_lock` on `inventory/`). A writer that also changes a project takes the shelf lock **before** the project lock (placement does), never the other way round.
+
+**Item.** `id` (`it-` + 8 lowercase hex, server-assigned), `name` (≤ 120; defaults to "manufacturer model"), `kind` (`vocab.KINDS`, default `other`), `manufacturer`, `model`, `template` (library template id), `serial`, `asset_tag`, `quantity` (1–100000; forced to 1 when `serial` or `asset_tag` is set), `condition` (`vocab.CONDITIONS`), `location` (a shelf location id), `vendor`, `cost` (≥ 0, per unit), `currency` (≤ 8), `purchase_date` (`YYYY-MM-DD`), `notes` (≤ 4000), `fields` (custom fields, the `device.inventory.fields` rules), `archived` (bool), `created` / `updated` (ISO UTC) and `by`. Empty values are dropped. At most 20000 items and 500 locations.
+
+**Location.** `{id, name, parent, kind, temporary, due, notes}` as in project `locations[]`; `kind` ∈ `site, building, room, storage, rack, case, vehicle, other`; `due` is `YYYY-MM-DD`; `location_path` (`A › B`) is computed on read.
+
+**Placements (computed).** Every project file is scanned (cached on mtime and size); a v2 device with a string `inventory.item` is one placement of `count` units (absent or invalid = 1), `auto` devices are skipped. Live projects are those without `settings.inventory_mode: "draft"`; devices with `status: "retired"` never count. `allocation` on every item = `{quantity, allocated, available, draft, hidden, conflict, deployments}`; `deployments` lists the **visible** placements only (`{project, title, device, name, room, count, status, mode}`), live first.
+
 ---
 
 ## 5. API contract v2
@@ -1368,7 +1394,10 @@ Effective role = per-project override (P1: `users.json` user `projects: {"<proje
 | Read projects, docs, overlay, history, schedules, search, trace, assistant (without applying), viewer pages, builds, SOP pages and their versions | ✓ | ✓ | ✓ |
 | Write docs (`PUT`, `/changes`), imports, files, floor plans, restore, builds (create/delete), project-local templates, assistant suggestions, SOP pages (put/delete/move/restore/preview) | | ✓ | ✓ |
 | Create projects; write global custom templates; create/revoke share links | | ✓ | ✓ |
+| Read the equipment shelf (§5.17); place shelf items in a project needs editor on that project | ✓ | ✓ | ✓ |
+| Create, edit, archive shelf items and locations (global role only) | | ✓ | ✓ |
 | Delete projects; manage users; see `/api/v2/users` | | | ✓ |
+| Purge shelf items | | | ✓ |
 
 ### 5.3 Session & users
 
@@ -1805,6 +1834,21 @@ Every SOP page — in the app, under `/p/<n>/sop/<slug>` and through share links
 **App surfaces.** `views-sop.js`: the page has the report button under the body and in the ⋯ menu; the tree head shows an "N open" badge and a ⋯ menu with **Problems** (list view `#/<p>/<room>/sop?problems=1`: open first, device / page chips, photo, Resolve / Reopen for editors) and **Download offline bundle** (editors); the page menu adds **Mark complete**, **Reset checklist**, **Download offline bundle** and, for archived pages, **Restore page**. Checklist progress reads "n of m done"; **Mark complete** ticks everything and, for editors, calls `/complete` (the footer then shows "Last completed <date> by <user>"); for viewers and on public pages it is session-only (`sessionStorage` key `fathom.sop.done.<project>.<slug>`, shown as "Marked complete at <time> on this device"). `inspector.js`: a device with open reports shows a red "⚠ N open" badge in its header (tap → the **Problems** section, which lists the device's reports with Resolve / Reopen) and hides archived pages from the "Procedures" section for read-only users. Settings (`views-admin.js`) exposes `problem_email`.
 
 **Starter templates and review badges (app).** `views-sop.js` offers templates on page create (System power-up, System shut-down, Troubleshooting: no audio, Troubleshooting: no video, Weekly checks); when the page is started from a device the `{{device}}` placeholders become `[[device:<id>]]`. `reviewState(page)` → `"overdue"` / `"soon"` (≤30 days) drives the `sop-badge-due` / `sop-badge-soon` badges in the tree, page header and server-rendered pages. The page menu has Print (`window.print()`, print CSS in `sop.css`) and QR label (dialog: code, link choice — project viewer or a share link, "New procedures-only link" creating a `scope: "sop"` share, URL, Open SVG / Open public page, QR sheet per room); the editor topbar has the same QR label action for published pages.
+
+### 5.17 Equipment shelf (server section "equipment shelf", FR-SHELF)
+
+Shelf reads need the global viewer role, writes the global editor role (a per-project override never grants shelf rights), purge needs admin. Errors use the common shape; shelf-specific codes: `duplicate_unit`, `location_in_use`, `in_use`, `archived`, `serialized_quantity`, `over_allocated`, `double_booked` (the last two with `details: {quantity, allocated, available, requested}`).
+
+| Method | Path | Role | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/v2/shelf` | viewer | `{items, locations, totals: {items, units, allocated, available, conflicts, archived}, role, conditions, location_kinds}`; `?archived=1` includes archived items. Items carry `allocation`, `location_path`, `serialized`. |
+| POST | `/api/v2/shelf/items` | editor | Create (§4.14 fields). 201 the item. |
+| GET | `/api/v2/shelf/items/{item}` | viewer | One item with `allocation`. |
+| PATCH | `/api/v2/shelf/items/{item}` | editor | Partial update; `null` or `""` clears a field; `{archived: true}` archives. |
+| DELETE | `/api/v2/shelf/items/{item}` | admin | Purge. 409 `in_use` (`details.units`) while any project still places it; archive instead. 204. |
+| PUT | `/api/v2/shelf/locations` | editor | `{locations: [Location]}` replaces the tree. |
+| POST | `/api/v2/projects/{name}/shelf/place` | editor on the project + global viewer | `{item, count?, room?, name?, force?}` → 201 `{device, value, revision, mode, allocation}` with `ETag`. One `/changes`-style revision (source `shelf`, summary "Placed X from the shelf"); 423 while the project is locked. |
+| GET | `/shelf/{item}` | viewer | 302 to `#/<first visible project>/*/shelf/<item>` (to `/` without a visible project); 404 page for an unknown item. |
 
 ---
 
@@ -2728,6 +2772,20 @@ A slim bar (`#app-scenes`, 36 px; 44 px under `(pointer: coarse)`) under the sub
 **Store.** `FATHOM_DATA/starters/<id>/starter.json` + `project.json`; ids `user-<slug(label)>` (`is_user_id`, `^user-[a-z0-9][a-z0-9-]{0,79}$`). `starters_root()`, `get_starter(id)` (bundled descriptors gain `"source": "bundled"`, user ones come from `starter.json` with `"source": "user"`), `load_starter_doc(id)` (user ids read `starters/<id>/project.json`; unknown / corrupt → `StarterError(…, "not_found")`), `starter_entry(id)` (one list row with counts), `list_starters()` (bundled then user; broken entries skipped), `room_to_starter_doc(doc, room_id, blurb="") -> (doc, info)` (the extraction described in FR-ROOM-11; `info = {"room", "name", "devices", "cables", "racks", "pages", "networks", "dropped_cables", "dropped_files"}`), `save_starter(doc, room_id, label, blurb="", tags=None, *, replace=False, dedupe=False, starter_id=None, author="", source_project="") -> (entry, info)` (`StarterError` codes `missing_field`, `not_found`, `bundled`, `bad_id`, `exists`; `dedupe=True` appends `-2`, `-3`…), `delete_starter(id)` (`bundled` / `not_found`), `new_project_from_starter(name, id, org="", force=False)` (behind `fathom new --template user-…`). Writes use `project._atomic_write_json` under `project.project_lock(starters_root())`, i.e. `starters/.lock`. `merge_room` and `fathom new` accept user ids transparently; `STARTER_TAGS` mirrors the dialog's chips.
 
 **Rooms view** (`pr-` prefix, `page-room.css`). Landing: an editor-only trailing *Actions* column with `button.pr-save-starter[data-action=save-starter][data-room]` per row (`hideOnMobile`; the DataTable ignores row clicks on buttons). Room page: ⋯ menu item `[data-action=save-starter]` *Save as starter…*. Dialog *Save as starter* (`.pr-ss-dialog`; bottom sheet at sm): `#pr-ss-label` (prefilled room name, max 80), `#pr-ss-blurb` (max 500), `.pr-ss-tags` with `label.pr-ss-chip[data-tag] > input.pr-ss-tag` (pre-checked from `disciplineOf` over the room's devices, `inventory` when a device is a `container`), `.pr-ss-note`, inline `.pr-starter-error`. Primary *Save starter* posts `save-starter`; success closes the dialog, clears the module-level starter cache and toasts *Saved starter <label>* (+ *(left out: n cables to other rooms, n attached files)* when non-zero). A 409 `exists` keeps the dialog open and relabels the primary *Replace starter* (next submit sends `replace: true`; editing the label reverts it). The Add-room dialog groups cards in `.pr-starter-groups > section.pr-starter-group[data-group=bundled|user]` with `h3.pr-starter-group-title` *Bundled starters* / *Your starters* (no titles when there are no user starters); each user card (`button.pr-starter[data-source=user]`) sits in `.pr-starter-user` with, for `ctx.role === 'admin'`, `button.pr-starter-del[data-del=<id>]` (40 px; 44 px at sm / coarse) → `confirmScope` → `DELETE /api/v2/starters/<id>` → the card is removed and the selection falls back to the first card. Tests: `test_starters.py` (`RoomExtraction`, `UserStarterStore`, `UserStarterRoutes`, `UserStarterCli`), `test_ui_proom.py::RoomSaveStarterUi`.
+
+### 6.17 Equipment shelf UI (`js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css`, prefix `shf-`, FR-SHELF)
+
+**Route.** `#/<project>/<room>/shelf[/<item>]` (`VIEW_SHAPES.shelf = ['id']`), in the Devices section after Inventory. The shelf itself does not belong to the project; the project only decides where *Place* puts a device.
+
+**View** (`shelf.js`, `mount(el, ctx)`). Header, summary tiles `#shf-summary [data-k=items|units|allocated|available|conflicts]` (the conflicts tile turns `shf-tile-warn`), then one DataTable (`key: 'shelf'`, `scope: 'org'`, ids `shf-table`, `shf-filter`, `shf-columns`, `shf-csv`, filters `shf-f-kind|location|condition|status`). Columns: name (button `.shf-name`), kind, make / model, location, condition, serial, asset tag, qty, in use, free (negative = `shf-neg`), status chip `shf-chip-free|in-use|over|double|archived`, placed in, vendor, cost, id; vendor, cost, id and asset tag start hidden; at sm only name, free and status. Editors get **Add item…** (`#shf-add`), **Locations…** (`#shf-locations`) and bulk **Archive** / **Restore**; everyone gets **Show archived** (`#shf-archived`).
+
+**Item dialog.** Availability text, conflict chip, `#shf-deployments` (visible placements linked to `#/<p>//devices/<id>`, drafts marked "not counted", one anonymous line for hidden units), the item fields, and **Place in this project…** (`#shf-place`, project editors), **Copy link** (`api.shelfLink(id)` = `<origin>/shelf/<id>`), **Edit…**, **Archive** / **Restore**, **Delete for good** (admin, only when nothing is placed). Opening an item writes its id into the route (replace); the route opens it on load.
+
+**Place dialog** (`shelf-place.js`, `openPlaceDialog(ctx, item, {room}) → Promise<device id | null>`). Device name, room (incl. *Shared inventory*), units (disabled for serialized items) and a live check `#shf-place-check` (`shelf-core.placeCheck`: `ok`, `warn` with **Place anyway** `#shf-place-force`, `error`). It flushes pending ops, posts `…/shelf/place` and applies the returned device as a remote op; the placement is undone through History, not the client undo stack.
+
+**Add gear tab.** `ctx.pickTemplate()` shows a third tab **Equipment shelf** (`#shf-pick-q`, `#shf-pick-list`, conflicts flagged `.sub.warn`) when the API has the shelf routes and `opts.shelf !== false`; picking an item runs the place dialog and selects the new device, and `pickTemplate` resolves `null` so callers add nothing themselves. The tab choice is remembered in `fathom.addgear.tab`.
+
+**Pure helpers** (`shelf-core.js`, Node-importable, `tests/js/shelf-core.test.mjs`): `shelfStatus`, `availabilityText`, `deploymentLines`, `placedIn`, `shelfRows`, `shelfTotals`, `filterShelf`, `placeCheck`, `locationOptions`, `slugId`, `itemPayload`, `shelfHash`, `deviceHash`, `roleAtLeast`, `isSerialized`.
 
 ---
 

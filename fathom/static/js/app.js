@@ -101,6 +101,7 @@ export const VIEWS = {
   racks: { label: 'Racks', module: './rack.js', export: 'mount', css: ['plan.css', 'explorer.css', 'entity-header.css', 'datatable.css', 'rack.css'] },
   devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css']) },
   inventory: { label: 'Inventory', module: './inventory.js', export: 'mount', css: ['plan.css', 'datatable.css', 'inventory.css'] },
+  shelf: { label: 'Shelf', module: './shelf.js', export: 'mount', css: ['plan.css', 'datatable.css', 'shelf.css'] },
   files: { label: 'Files', module: './files.js', export: 'mount', css: ['plan.css', 'datatable.css', 'files.css'] },
   schedules: { label: 'Schedules', module: './schedules.js', export: 'mount', css: ['plan.css', 'datatable.css', 'schedules.css'] },
   imports: { label: 'Imports', module: './views-admin.js', export: 'mountImports', css: ADMIN_CSS },
@@ -119,7 +120,7 @@ const SCENES_UNSUPPORTED = 'Scenes need a server with scene support';
 // kind; patch and plan draw cards on a canvas, so 'cards' is the closest shape.
 const SKELETON_KIND = {
   home: 'cards', patch: 'cards', plan: 'cards', map: 'cards', sop: 'list',
-  table: 'table', inventory: 'table', files: 'table', schedules: 'table', imports: 'table', discovery: 'table',
+  table: 'table', inventory: 'table', shelf: 'table', files: 'table', schedules: 'table', imports: 'table', discovery: 'table',
   history: 'table', builds: 'table', settings: 'table',
 };
 const PAGE_VIEWS = { devices: true, rooms: true, racks: true };
@@ -461,6 +462,42 @@ function presetsPanel(ctx, opts, onReady) {
   };
 }
 
+// Equipment shelf tab of the Add gear dialog (§6.17): searchable shelf items with live availability;
+// picking one hands the item to the placement dialog (shelf-place.js), which adds the device on the server.
+function shelfPickPanel(ctx, onPick) {
+  const input = h('input', { type: 'search', class: 'search-input', id: 'shf-pick-q', placeholder: 'Search the shelf (name, model, serial, asset tag)', 'aria-label': 'Search the equipment shelf' });
+  const list = h('ul', { class: 'pick-list', id: 'shf-pick-list', role: 'listbox', 'aria-label': 'Shelf items' });
+  const status = h('div', { class: 'muted', style: { marginTop: '6px', fontSize: '12px' } }, 'Loading the shelf\u2026');
+  const root = h('div', { class: 'pf-panel', hidden: true }, [input, list, status]);
+  const S = { items: null, core: null, byId: {} };
+  function render() {
+    list.innerHTML = '';
+    S.byId = {};
+    if (!S.items || !S.core) return;
+    const shown = S.core.filterShelf(S.items, input.value);
+    shown.forEach(function (it) {
+      S.byId[it.id] = it;
+      const st = S.core.shelfStatus(it);
+      list.appendChild(h('li', { 'data-pick': it.id, role: 'option', 'data-status': st }, [
+        h('div', null, [
+          h('div', null, it.name || it.id),
+          h('div', { class: 'muted', style: { fontSize: '11.5px' } }, [[it.manufacturer, it.model].filter(Boolean).join(' '), it.location_path, it.serial ? 'S/N ' + it.serial : '', it.asset_tag ? 'Tag ' + it.asset_tag : ''].filter(Boolean).join(' \u00b7 ')),
+        ]),
+        h('span', { class: 'sub' + (st === 'over' || st === 'double' ? ' warn' : '') }, S.core.availabilityText(it)),
+      ]));
+    });
+    status.textContent = S.items.length ? (shown.length + ' of ' + S.items.length + ' items \u00b7 placing adds a device linked to the shelf') : 'The shelf is empty. Add gear in Devices \u203a Shelf.';
+  }
+  input.addEventListener('input', render);
+  listNav(input, list, function (li) { const it = S.byId[li.getAttribute('data-pick')]; if (it) onPick(it); });
+  Promise.all([import('./shelf-core.js'), ctx.api.shelf()]).then(function (r) {
+    S.core = r[0];
+    S.items = (r[1] && r[1].items) || [];
+    render();
+  }, function (e) { status.textContent = errMsg(e); });
+  return { el: root, focus: function () { setTimeout(function () { input.focus(); }, 20); } };
+}
+
 function makePickTemplate(getCtx) {
   return function pickTemplate(opts) {
     opts = opts || {};
@@ -476,7 +513,10 @@ function makePickTemplate(getCtx) {
     let dlg = null;
     let createBtn = null;
     const hasPresets = !!(ctx.api && ctx.api.presets);
-    let tab = hasPresets && readTab() !== 'library' ? 'presets' : 'library';
+    const hasShelf = !!(ctx.api && ctx.api.shelf && ctx.api.placeFromShelf) && opts.shelf !== false;
+    const saved = readTab();
+    let tab = hasShelf && saved === 'shelf' ? 'shelf' : (hasPresets && saved !== 'library' ? 'presets' : 'library');
+    const shelfPanel = hasShelf ? shelfPickPanel(ctx, function (item) { if (dlg) dlg.close({ shelf: item }); }) : null;
     const presets = hasPresets ? presetsPanel(ctx, opts, {
       step: function (s) { if (createBtn) createBtn.hidden = s !== 'form'; },
       create: function () { if (dlg && createBtn && !createBtn.hidden) createBtn.click(); },
@@ -485,12 +525,14 @@ function makePickTemplate(getCtx) {
     const tabs = h('div', { class: 'pf-tabs', role: 'tablist' });
     function renderTabs() {
       tabs.innerHTML = '';
-      [['presets', 'Presets'], ['library', 'Library']].forEach(function (t) {
+      [['presets', 'Presets'], ['library', 'Library'], ['shelf', 'Equipment shelf']].forEach(function (t) {
         if (t[0] === 'presets' && !presets) return;
+        if (t[0] === 'shelf' && !shelfPanel) return;
         tabs.appendChild(h('button', { type: 'button', role: 'tab', class: 'pf-tab' + (tab === t[0] ? ' on' : ''), 'aria-selected': tab === t[0] ? 'true' : 'false', onclick: function () { setTab(t[0]); } }, t[1]));
       });
       if (presets) presets.el.hidden = tab !== 'presets';
       libraryPanel.hidden = tab !== 'library';
+      if (shelfPanel) shelfPanel.el.hidden = tab !== 'shelf';
       if (createBtn) createBtn.hidden = !(tab === 'presets' && presets && !presets.el.querySelector('.pf-form').hidden);
     }
     function setTab(t) {
@@ -498,6 +540,7 @@ function makePickTemplate(getCtx) {
       writeTab(t);
       renderTabs();
       if (t === 'library') setTimeout(function () { input.focus(); }, 20);
+      else if (t === 'shelf') shelfPanel.focus();
       else if (presets) presets.focus();
     }
     function renderChips() {
@@ -542,12 +585,12 @@ function makePickTemplate(getCtx) {
     load();
     return openDialog({
       title: 'Add gear', wide: true,
-      body: h('div', { class: 'pf-root' }, [presets ? tabs : null, presets ? presets.el : null, libraryPanel]),
+      body: h('div', { class: 'pf-root' }, [presets || shelfPanel ? tabs : null, presets ? presets.el : null, libraryPanel, shelfPanel ? shelfPanel.el : null]),
       onOpen: function (d) {
         dlg = d;
         createBtn = d.box.querySelector('footer button.primary');
         renderTabs();
-        setTimeout(function () { if (tab === 'library') input.focus(); else if (presets) presets.focus(); }, 25);
+        setTimeout(function () { if (tab === 'library') input.focus(); else if (tab === 'shelf') shelfPanel.focus(); else if (presets) presets.focus(); }, 25);
       },
       buttons: [{ label: 'Cancel', value: null }].concat(presets ? [{
         label: 'Create device', primary: true,
@@ -556,6 +599,12 @@ function makePickTemplate(getCtx) {
       }] : []),
     }).then(function (id) {
       if (!id) return null;
+      if (typeof id === 'object' && id.shelf) {
+        return import('./shelf-place.js').then(function (m) { return m.openPlaceDialog(ctx, id.shelf, { room: ctx.store && ctx.store.room }); }).then(function (dev) {
+          if (dev && typeof ctx.select === 'function') ctx.select({ type: 'device', id: dev });
+          return null;
+        });
+      }
       if (typeof id === 'object') return id.preset ? deepClone(id.preset) : null;
       const t = byId[id];
       if (t && Array.isArray(t.ports)) return deepClone(t);

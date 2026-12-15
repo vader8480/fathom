@@ -36,7 +36,8 @@ const PRECACHE = [
   'static/js/rack-elevation.js', 'static/js/rack-display.js', 'static/js/rack-display-core.js',
   'static/js/rack-palette.js', 'static/js/rack-palette-core.js', 'static/js/rack-export.js', 'static/js/rack-export-core.js',
   'static/css/rack-toolbar.css', 'static/css/rack-palette.css', 'static/css/rack-export.css', 'static/css/page-rack.css',
-  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css'
+  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css',
+  'static/js/shelf.js', 'static/js/shelf-core.js', 'static/js/shelf-place.js', 'static/css/shelf.css'
 ];
 
 const SCOPE = new URL(self.registration ? self.registration.scope : self.location.href);

@@ -1,0 +1,498 @@
+// Equipment shelf view (SPEC §6.17, FR-SHELF): the organisation-wide inventory shared by every
+// project, in the shared DataTable with live "in use / free" counts, conflict chips, archived
+// items, an item dialog (where it is placed, Copy link, Place in this project, Edit, Archive,
+// Delete for good) and a location tree editor. Shelf edits need the server-wide editor role;
+// placing needs editor on the current project. Route: #/<project>/<room>/shelf[/<item>].
+import {h, on} from './dom.js';
+import {createTable} from './datatable.js';
+import {emptyState, inlineError, skeleton} from './feedback.js';
+import {
+  availabilityText, deploymentLines, deviceHash, isSerialized, itemPayload, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATUS_LABELS,
+} from './shelf-core.js';
+import {inventoryMode, openPlaceDialog} from './shelf-place.js';
+
+const ITEM_NOUN = {one: 'item', many: 'items'};
+const FILTER_IDS = {kind: 'shf-f-kind', location: 'shf-f-location', condition: 'shf-f-condition', status: 'shf-f-status'};
+const MOBILE_COLUMNS = ['name', 'available', 'status'];
+const CONDITIONS = ['new', 'good', 'fair', 'poor', 'broken'];
+const DEFAULT_HIDDEN = ['vendor', 'cost', 'id', 'asset_tag'];
+const LOCATION_KINDS = ['site', 'building', 'room', 'storage', 'rack', 'case', 'vehicle', 'other'];
+
+function errMsg(e) { return (e && (e.message || String(e))) || 'Something went wrong'; }
+function list(v) { return Array.isArray(v) ? v : []; }
+
+export function mount(el, ctx) {
+  const S = {data: null, error: null, archived: false, destroyed: false, openId: ''};
+  const offs = [];
+  let table = null;
+  let builtKey = '';
+
+  function shelfRole() { return (S.data && S.data.role) || 'viewer'; }
+  function canEdit() { return !!ctx.api && roleAtLeast(shelfRole(), 'editor'); }
+  function isAdmin() { return !!ctx.api && roleAtLeast(shelfRole(), 'admin'); }
+  function canPlace() { return !!ctx.api && !!ctx.store && !ctx.store.readOnly && roleAtLeast(ctx.role || 'viewer', 'editor'); }
+  function route() { return ctx.route && typeof ctx.route === 'object' ? ctx.route : null; }
+  function routed() { const r = route(); return !!r && r.view === 'shelf' && typeof ctx.setParams === 'function'; }
+  function query() { const r = route(); return (r && r.query) || {}; }
+  function items() { return list(S.data && S.data.items); }
+  function itemById(id) { return items().filter(function (i) { return i.id === id; })[0] || null; }
+  function conditions() { return list(S.data && S.data.conditions).length ? S.data.conditions : CONDITIONS; }
+  function locKinds() { return list(S.data && S.data.location_kinds).length ? S.data.location_kinds : LOCATION_KINDS; }
+
+  el.innerHTML = '';
+  const summary = h('div', {id: 'shf-summary', class: 'shf-summary', 'aria-live': 'polite'});
+  const tableHost = h('div', {class: 'shf-tablehost'});
+  const root = h('div', {class: 'shf-root'}, [
+    h('div', {class: 'shf-head'}, [
+      h('h1', {class: 'shf-title'}, 'Equipment shelf'),
+      h('p', {class: 'shf-sub'}, 'Gear the whole organisation shares, outside any one project. Units placed in live projects count as in use; draft projects never do.'),
+    ]),
+    summary, tableHost,
+  ]);
+  el.appendChild(root);
+
+  const addBtn = h('button', {id: 'shf-add', type: 'button', class: 'shf-btn shf-primary', text: 'Add item\u2026'});
+  const locBtn = h('button', {id: 'shf-locations', type: 'button', class: 'shf-btn', text: 'Locations\u2026'});
+  const archBox = h('input', {type: 'checkbox', id: 'shf-archived'});
+  const archLabel = h('label', {class: 'shf-toggle', for: 'shf-archived'}, [archBox, ' Show archived']);
+  const archiveBtn = h('button', {id: 'shf-archive', type: 'button', class: 'shf-btn', text: 'Archive'});
+  const restoreBtn = h('button', {id: 'shf-restore', type: 'button', class: 'shf-btn', text: 'Restore'});
+
+  // ------------------------------------------------------------ data
+
+  function load() {
+    if (!ctx.api || !ctx.api.shelf) {
+      S.error = new Error('The equipment shelf needs a connection to the server.');
+      render();
+      return Promise.resolve(null);
+    }
+    return ctx.api.shelf({archived: S.archived}).then(function (d) {
+      if (S.destroyed) return null;
+      S.data = d || {items: [], locations: []};
+      S.error = null;
+      render();
+      return S.data;
+    }, function (e) {
+      if (S.destroyed) return null;
+      S.error = e;
+      render();
+      return null;
+    });
+  }
+
+  // ------------------------------------------------------------ summary + table
+
+  function renderSummary() {
+    const t = S.data && S.data.totals ? S.data.totals : shelfTotals(items());
+    summary.innerHTML = '';
+    [['items', 'Items', t.items], ['units', 'Units tracked', t.units], ['allocated', 'In live projects', t.allocated],
+      ['available', 'Free to use', t.available], ['conflicts', 'Conflicts', t.conflicts]].forEach(function (x) {
+      summary.appendChild(h('div', {class: 'shf-tile' + (x[0] === 'conflicts' && x[2] ? ' shf-tile-warn' : ''), 'data-k': x[0]}, [
+        h('div', {class: 'shf-tile-n', text: String(x[2] || 0)}), h('div', {class: 'shf-tile-l', text: x[1]}),
+      ]));
+    });
+  }
+
+  const columns = [
+    {key: 'name', header: 'Name', sticky: true, cell: function (r) {
+      return h('button', {type: 'button', class: 'shf-name', 'data-item': r.id, text: r.name, onclick: function (e) { e.stopPropagation(); openItem(r.id); }});
+    }},
+    {key: 'kind', header: 'Kind', filterable: true},
+    {key: 'make', header: 'Make / model'},
+    {key: 'location', header: 'Location', filterable: true},
+    {key: 'condition', header: 'Condition', filterable: true},
+    {key: 'serial', header: 'Serial'},
+    {key: 'asset_tag', header: 'Asset tag'},
+    {key: 'quantity', header: 'Qty', align: 'right', value: function (r) { return r.quantity; }},
+    {key: 'allocated', header: 'In use', align: 'right', value: function (r) { return r.allocated; }},
+    {key: 'available', header: 'Free', align: 'right', value: function (r) { return r.available; },
+      cell: function (r) { return h('span', {class: 'shf-free' + (r.available < 0 ? ' shf-neg' : ''), text: r.serialized ? availabilityText(r.item) : String(r.available)}); },
+      csv: function (r) { return r.available; }},
+    {key: 'status', header: 'Status', filterable: true, value: function (r) { return r.status_text; },
+      cell: function (r) { return h('span', {class: 'shf-chip shf-chip-' + r.status, text: r.status_text}); }, csv: function (r) { return r.status_text; }},
+    {key: 'placed', header: 'Placed in'},
+    {key: 'vendor', header: 'Vendor'},
+    {key: 'cost', header: 'Cost', align: 'right'},
+    {key: 'id', header: 'Id'},
+  ].map(function (c) {
+    c.hideOnMobile = MOBILE_COLUMNS.indexOf(c.key) < 0;
+    if (DEFAULT_HIDDEN.indexOf(c.key) >= 0) c.hidden = true;
+    return c;
+  });
+
+  function emptyNode(state, info) {
+    if (info && info.total > 0) {
+      return h('div', {class: 'shf-empty'}, [
+        h('p', {class: 'dt-empty-text', text: 'No items match these filters.'}),
+        h('button', {type: 'button', class: 'dt-clear', onclick: function () { if (table) table.setState({q: '', filters: {}}); }}, 'Clear filters'),
+      ]);
+    }
+    return emptyState({
+      title: 'The shelf is empty.',
+      text: canEdit() ? 'Add the gear your organisation owns once; any project can then place it and the shelf keeps count.' : 'Gear added to the shelf by an editor shows up here.',
+      action: canEdit() ? {label: 'Add item\u2026', run: function () { openForm(null); }} : null,
+    });
+  }
+
+  function urlBinding() {
+    if (!routed()) return null;
+    return {get: function () { return query(); }, set: function (patch) { ctx.setParams(patch, {replace: true}); }};
+  }
+
+  function build() {
+    if (table) table.destroy();
+    const edit = canEdit();
+    builtKey = edit ? 'edit' : 'ro';
+    table = createTable(tableHost, {
+      key: 'shelf',
+      scope: 'org',
+      caption: 'Equipment shelf',
+      columns: columns,
+      rows: shelfRows(items()),
+      rowAttrs: function (r) { return {'data-item': r.id, 'data-status': r.status}; },
+      selectable: edit,
+      cards: true,
+      noun: ITEM_NOUN,
+      bulkActions: edit ? [archiveBtn, restoreBtn] : [],
+      actions: (edit ? [addBtn, locBtn] : []).concat([archLabel]),
+      ids: {table: 'shf-table', columns: 'shf-columns', csv: 'shf-csv', search: 'shf-filter', selectAll: 'shf-select-all', filters: FILTER_IDS},
+      url: urlBinding(),
+      csvName: 'equipment-shelf.csv',
+      searchPlaceholder: 'Search the shelf',
+      empty: emptyNode,
+      onRow: function (r) { openItem(r.id); },
+    });
+  }
+
+  let errorNode = null;
+  let loadingNode = null;
+  function render() {
+    if (S.destroyed) return;
+    if (errorNode) { errorNode.remove(); errorNode = null; }
+    if (S.error && !S.data) {
+      if (loadingNode) { loadingNode.remove(); loadingNode = null; }
+      errorNode = inlineError(S.error, function () { S.error = null; load(); });
+      tableHost.appendChild(errorNode);
+      return;
+    }
+    if (!S.data) {
+      if (!loadingNode) { loadingNode = skeleton('table'); tableHost.appendChild(loadingNode); }
+      return;
+    }
+    if (loadingNode) { loadingNode.remove(); loadingNode = null; }
+    renderSummary();
+    if (!table || builtKey !== (canEdit() ? 'edit' : 'ro')) build();
+    else table.setRows(shelfRows(items()));
+    const want = (route() && route().view === 'shelf' && route().id) || '';
+    if (want && want !== S.openId) openItem(want, {fromRoute: true});
+  }
+
+  // ------------------------------------------------------------ item dialog
+
+  function setRouteId(id) {
+    if (typeof ctx.navigateRoute === 'function' && routed()) ctx.navigateRoute({view: 'shelf', id: id || '', tab: '', sub: ''}, {replace: true});
+  }
+
+  function copyLink(item) {
+    const link = ctx.api.shelfLink ? ctx.api.shelfLink(item.id) : item.id;
+    const done = function () { ctx.toast('Copied ' + link, 'ok'); };
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(done, function () { ctx.toast(link, 'info'); });
+    } else ctx.toast(link, 'info');
+  }
+
+  function openItem(id, opts) {
+    const item = itemById(id);
+    if (!item) {
+      if (opts && opts.fromRoute && ctx.api && ctx.api.shelfItem) {
+        S.openId = id;
+        ctx.api.shelfItem(id).then(function (it) { if (!S.destroyed) showItem(it); }, function (e) { ctx.toast(errMsg(e), 'err'); setRouteId(''); S.openId = ''; });
+      }
+      return;
+    }
+    showItem(item);
+  }
+
+  function showItem(item) {
+    S.openId = item.id;
+    setRouteId(item.id);
+    const mode = inventoryMode(ctx.store && ctx.store.doc);
+    const rows = [];
+    const add = function (k, v) { if (v !== undefined && v !== null && v !== '') rows.push(h('dt', null, k), h('dd', null, String(v))); };
+    add('Kind', item.kind);
+    add('Make / model', [item.manufacturer, item.model].filter(Boolean).join(' '));
+    add('Catalog template', item.template);
+    add('Quantity', isSerialized(item) ? '1 (serialized)' : item.quantity);
+    add('Serial', item.serial);
+    add('Asset tag', item.asset_tag);
+    add('Condition', item.condition);
+    add('Location', item.location_path);
+    add('Vendor', item.vendor);
+    add('Cost', item.cost !== undefined ? item.cost + (item.currency ? ' ' + item.currency : '') : '');
+    add('Purchased', item.purchase_date);
+    add('Notes', item.notes);
+    Object.keys(item.fields || {}).forEach(function (k) { add(k, item.fields[k]); });
+    add('Id', item.id);
+    const st = item.archived ? 'archived' : (item.allocation && item.allocation.conflict === 'double_booked' ? 'double' : item.allocation && item.allocation.conflict ? 'over' : '');
+    const lines = deploymentLines(item);
+    const deps = h('ul', {id: 'shf-deployments', class: 'shf-deps'}, lines.length ? lines.map(function (l) {
+      const label = h('span', null, l.text);
+      if (l.project && l.device) {
+        return h('li', {class: l.draft ? 'shf-dep-draft' : ''}, h('a', {href: deviceHash(l.project, l.device), class: 'shf-dep-link'}, label));
+      }
+      return h('li', {class: l.hidden ? 'shf-dep-hidden' : ''}, label);
+    }) : [h('li', {class: 'shf-muted'}, 'Not placed in any project.')]);
+    let dlg = null;
+    const act = function (id, label, fn, cls) {
+      return h('button', {id: id, type: 'button', class: 'shf-btn' + (cls ? ' ' + cls : ''), onclick: function () { fn(); }}, label);
+    };
+    const actions = [act('shf-copy', 'Copy link', function () { copyLink(item); })];
+    if (canPlace() && !item.archived) {
+      actions.unshift(act('shf-place', 'Place in this project\u2026', function () {
+        if (dlg) dlg.close(null);
+        openPlaceDialog(ctx, item, {room: ctx.store && ctx.store.room}).then(function (dev) { if (dev) load(); });
+      }, 'shf-primary'));
+    }
+    if (canEdit()) {
+      actions.push(act('shf-edit', 'Edit\u2026', function () { if (dlg) dlg.close(null); openForm(item); }));
+      actions.push(act(item.archived ? 'shf-unarchive' : 'shf-archive-one', item.archived ? 'Restore' : 'Archive', function () {
+        if (dlg) dlg.close(null);
+        setArchived([item.id], !item.archived);
+      }));
+    }
+    const placed = item.allocation ? item.allocation.allocated + item.allocation.draft + item.allocation.hidden : 0;
+    if (isAdmin() && !placed) {
+      actions.push(act('shf-purge', 'Delete for good', function () {
+        ctx.confirm('Delete ' + item.name + ' from the shelf for good? This cannot be undone. Archive it instead to keep its history.', {danger: true, ok: 'Delete'}).then(function (yes) {
+          if (!yes) return;
+          if (dlg) dlg.close(null);
+          ctx.api.purgeShelfItem(item.id).then(function () { ctx.toast('Deleted ' + item.name, 'ok'); load(); }, function (e) { ctx.toast(errMsg(e), 'err'); });
+        });
+      }, 'shf-danger'));
+    }
+    const body = h('div', {class: 'shf-detail', 'data-item': item.id}, [
+      h('div', {class: 'shf-detail-top'}, [
+        h('span', {class: 'shf-avail', text: availabilityText(item)}),
+        st ? h('span', {class: 'shf-chip shf-chip-' + st, text: STATUS_LABELS[st]}) : null,
+        mode === 'draft' ? h('span', {class: 'shf-chip shf-chip-draft', text: 'This project is a draft'}) : null,
+      ]),
+      h('h3', {class: 'shf-h'}, 'Placed in'),
+      deps,
+      h('dl', {class: 'shf-dl'}, rows),
+      h('div', {class: 'shf-actions'}, actions),
+    ]);
+    ctx.openDialog({
+      title: item.name || item.id,
+      body: body,
+      onOpen: function (d) { dlg = d; },
+      onClose: function () { S.openId = ''; setRouteId(''); },
+      buttons: [{label: 'Close', value: null}],
+    });
+  }
+
+  // ------------------------------------------------------------ add / edit
+
+  function openForm(item, draft) {
+    const f = Object.assign({quantity: 1, kind: 'other'}, item || {}, draft || {});
+    const vocab = ctx.vocab || {};
+    const kinds = Object.keys(vocab.kinds || {}).sort();
+    if (kinds.indexOf(f.kind) < 0) kinds.unshift(f.kind);
+    const kindLabel = function (k) { const m = (vocab.kinds || {})[k]; return m ? m.label : k; };
+    const input = function (key, attrs) {
+      const el = h('input', Object.assign({id: 'shf-f-' + key, value: f[key] === undefined || f[key] === null ? '' : String(f[key]), autocomplete: 'off'}, attrs || {}));
+      el.addEventListener('input', function () { f[key] = el.value; sync(); });
+      return el;
+    };
+    const select = function (key, opts) {
+      const el = h('select', {id: 'shf-f-' + key}, opts.map(function (o) { return h('option', {value: o[0], selected: String(f[key] || '') === o[0]}, o[1]); }));
+      el.addEventListener('change', function () { f[key] = el.value; });
+      return el;
+    };
+    const qty = input('quantity', {type: 'number', min: 1, step: 1, inputmode: 'numeric'});
+    const qtyHint = h('div', {class: 'shf-hint', id: 'shf-qty-hint'});
+    function sync() {
+      const ser = isSerialized(f);
+      qty.disabled = ser;
+      if (ser) qty.value = '1';
+      qtyHint.textContent = ser ? 'One serialized unit. Add a pool without serial or asset tag for several identical units.' : 'Identical units in this pool.';
+    }
+    const tpl = h('span', {class: 'shf-tpl', id: 'shf-f-template', text: f.template || 'None'});
+    const pickBtn = h('button', {type: 'button', class: 'shf-btn', id: 'shf-f-pick', text: 'From catalog\u2026'});
+    const field = function (id, label, el, hint) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el, hint || null]); };
+    const locOpts = [['', '\u2014']].concat(locationOptions(S.data && S.data.locations).map(function (o) { return [o.id, o.path]; }));
+    const body = h('div', {class: 'shf-form'}, [
+      h('div', {class: 'shf-fields'}, [
+        field('shf-f-name', 'Name', input('name', {maxlength: 120})),
+        field('shf-f-kind', 'Kind', select('kind', kinds.map(function (k) { return [k, kindLabel(k)]; }))),
+        field('shf-f-manufacturer', 'Manufacturer', input('manufacturer', {maxlength: 120})),
+        field('shf-f-model', 'Model', input('model', {maxlength: 120})),
+        h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Catalog template'), h('div', {class: 'shf-row'}, [tpl, pickBtn])]),
+        field('shf-f-quantity', 'Quantity', qty, qtyHint),
+        field('shf-f-serial', 'Serial', input('serial', {maxlength: 120})),
+        field('shf-f-asset_tag', 'Asset tag', input('asset_tag', {maxlength: 120})),
+        field('shf-f-condition', 'Condition', select('condition', [['', '\u2014']].concat(conditions().map(function (c) { return [c, c]; })))),
+        field('shf-f-location', 'Location', select('location', locOpts)),
+        field('shf-f-vendor', 'Vendor', input('vendor', {maxlength: 120})),
+        field('shf-f-cost', 'Cost (per unit)', input('cost', {type: 'number', min: 0, step: 'any', inputmode: 'decimal'})),
+        field('shf-f-currency', 'Currency', input('currency', {maxlength: 8, placeholder: 'USD'})),
+        field('shf-f-purchase_date', 'Purchased', input('purchase_date', {type: 'date'})),
+      ]),
+      field('shf-f-notes', 'Notes', (function () {
+        const t = h('textarea', {id: 'shf-f-notes', rows: 3}, f.notes || '');
+        t.addEventListener('input', function () { f.notes = t.value; });
+        return t;
+      })()),
+    ]);
+    sync();
+    let dlg = null;
+    pickBtn.addEventListener('click', function () {
+      if (dlg) dlg.close('pick');
+    });
+    ctx.openDialog({
+      title: item ? 'Edit ' + (item.name || item.id) : 'Add to the shelf',
+      wide: true,
+      body: body,
+      onOpen: function (d) { dlg = d; setTimeout(function () { const n = body.querySelector('#shf-f-name'); if (n) n.focus(); }, 20); },
+      buttons: [{label: 'Cancel', value: null}, {label: item ? 'Save' : 'Add item', primary: true, value: 'save'}],
+    }).then(function (v) {
+      if (v === 'pick') {
+        if (typeof ctx.pickTemplate !== 'function') { openForm(item, f); return; }
+        Promise.resolve(ctx.pickTemplate({shelf: false})).then(function (t) {
+          if (t && t.id) {
+            f.template = t.id;
+            if (!f.manufacturer) f.manufacturer = t.manufacturer || '';
+            if (!f.model) f.model = t.model || '';
+            if (t.kind) f.kind = t.kind;
+            if (!f.name) f.name = [t.manufacturer, t.model].filter(Boolean).join(' ') || t.name || '';
+          }
+          openForm(item, f);
+        }, function () { openForm(item, f); });
+        return;
+      }
+      if (v !== 'save') return;
+      const keys = ['name', 'kind', 'manufacturer', 'model', 'template', 'quantity', 'serial', 'asset_tag', 'condition', 'location', 'vendor', 'cost', 'currency', 'purchase_date', 'notes'];
+      const form = {};
+      keys.forEach(function (k) { form[k] = f[k] === undefined || f[k] === null ? '' : f[k]; });
+      const payload = itemPayload(form);
+      const p = item ? ctx.api.updateShelfItem(item.id, payload) : ctx.api.createShelfItem(payload);
+      p.then(function (saved) {
+        ctx.toast((item ? 'Saved ' : 'Added ') + ((saved && saved.name) || payload.name), 'ok');
+        load();
+      }, function (e) {
+        ctx.toast(errMsg(e), 'err');
+        openForm(item, f);
+      });
+    });
+  }
+
+  // ------------------------------------------------------------ archive
+
+  function setArchived(ids, archived) {
+    if (!ids.length) { ctx.toast('Select items first.', 'info'); return; }
+    let done = 0;
+    const failed = [];
+    const next = function (i) {
+      if (i >= ids.length) {
+        if (done) ctx.toast((archived ? 'Archived ' : 'Restored ') + done + ' item' + (done === 1 ? '' : 's'), 'ok');
+        if (failed.length) ctx.toast(failed.join('; '), 'err');
+        if (table) table.clearSelection();
+        return load();
+      }
+      return ctx.api.updateShelfItem(ids[i], {archived: archived}).then(function () { done++; }, function (e) { failed.push(errMsg(e)); })
+        .then(function () { return next(i + 1); });
+    };
+    return next(0);
+  }
+
+  // ------------------------------------------------------------ locations
+
+  function openLocations() {
+    const locs = list(S.data && S.data.locations).map(function (l) { return Object.assign({}, l); });
+    const grid = h('div', {class: 'shf-locs', id: 'shf-locs'});
+    function render() {
+      grid.innerHTML = '';
+      if (!locs.length) grid.appendChild(h('p', {class: 'shf-muted'}, 'No locations yet. Add a building, a storage room or a case.'));
+      const order = locationOptions(locs);
+      order.forEach(function (o) {
+        const l = locs.filter(function (x) { return x.id === o.id; })[0];
+        const name = h('input', {type: 'text', value: l.name || '', 'aria-label': 'Location name', maxlength: 120});
+        name.addEventListener('input', function () { l.name = name.value; });
+        const parent = h('select', {'aria-label': 'Inside'}, [h('option', {value: ''}, 'Top level')].concat(order.filter(function (p) {
+          return p.id !== l.id && p.path.indexOf(o.path + ' \u203a ') !== 0;
+        }).map(function (p) { return h('option', {value: p.id, selected: l.parent === p.id}, p.path); })));
+        parent.addEventListener('change', function () { l.parent = parent.value; render(); });
+        const kind = h('select', {'aria-label': 'Kind'}, [h('option', {value: ''}, '\u2014')].concat(locKinds().map(function (k) { return h('option', {value: k, selected: l.kind === k}, k); })));
+        kind.addEventListener('change', function () { l.kind = kind.value; });
+        const temp = h('input', {type: 'checkbox', checked: !!l.temporary, 'aria-label': 'Temporary'});
+        const due = h('input', {type: 'date', value: l.due || '', 'aria-label': 'Due back', disabled: !l.temporary});
+        temp.addEventListener('change', function () { l.temporary = temp.checked; due.disabled = !temp.checked; if (!temp.checked) { l.due = ''; due.value = ''; } });
+        due.addEventListener('input', function () { l.due = due.value; });
+        const del = h('button', {type: 'button', class: 'shf-btn shf-danger', 'aria-label': 'Remove ' + (l.name || l.id), text: '\u00d7'});
+        del.addEventListener('click', function () {
+          locs.forEach(function (x) { if (x.parent === l.id) x.parent = l.parent || ''; });
+          locs.splice(locs.indexOf(l), 1);
+          render();
+        });
+        grid.appendChild(h('div', {class: 'shf-loc', 'data-loc': l.id, style: {paddingLeft: (o.depth * 14) + 'px'}}, [
+          name, parent, kind, h('label', {class: 'shf-toggle'}, [temp, ' Temporary']), due, del,
+        ]));
+      });
+    }
+    const addName = h('input', {type: 'text', id: 'shf-loc-new', placeholder: 'New location name', maxlength: 120});
+    const addBtn2 = h('button', {type: 'button', class: 'shf-btn', id: 'shf-loc-add', text: 'Add'});
+    function addLoc() {
+      const n = addName.value.trim();
+      if (!n) return;
+      locs.push({id: slugId(n, locs.map(function (l) { return l.id; })), name: n});
+      addName.value = '';
+      render();
+    }
+    addBtn2.addEventListener('click', addLoc);
+    addName.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addLoc(); } });
+    render();
+    ctx.openDialog({
+      title: 'Shelf locations', wide: true,
+      body: h('div', {class: 'shf-locs-root'}, [grid, h('div', {class: 'shf-row shf-loc-addrow'}, [addName, addBtn2])]),
+      buttons: [{label: 'Cancel', value: null}, {label: 'Save locations', primary: true, value: 'save'}],
+    }).then(function (v) {
+      if (v !== 'save') return;
+      const clean = locs.map(function (l) {
+        const o = {id: l.id, name: (l.name || '').trim() || l.id};
+        ['parent', 'kind', 'due', 'notes'].forEach(function (k) { if (l[k]) o[k] = l[k]; });
+        if (l.temporary) o.temporary = true;
+        return o;
+      });
+      ctx.api.setShelfLocations(clean).then(function () { ctx.toast('Saved locations', 'ok'); load(); }, function (e) { ctx.toast(errMsg(e), 'err'); });
+    });
+  }
+
+  offs.push(on(addBtn, 'click', function () { openForm(null); }));
+  offs.push(on(locBtn, 'click', openLocations));
+  offs.push(on(archBox, 'change', function () { S.archived = archBox.checked; load(); }));
+  offs.push(on(archiveBtn, 'click', function () { if (table) setArchived(table.getSelection(), true); }));
+  offs.push(on(restoreBtn, 'click', function () { if (table) setArchived(table.getSelection(), false); }));
+  if (ctx.store && ctx.store.addEventListener) {
+    const onMode = function () { if (S.data) render(); };
+    ctx.store.addEventListener('mode', onMode);
+    offs.push(function () { ctx.store.removeEventListener('mode', onMode); });
+  }
+
+  render();
+  load();
+
+  return {
+    destroy: function () {
+      S.destroyed = true;
+      offs.forEach(function (f) { f(); });
+      if (table) { table.destroy(); table = null; }
+      el.innerHTML = '';
+    },
+    route: function (r) {
+      if (!r || r.view !== 'shelf') return;
+      if (table) table.readUrl();
+      if (r.id && r.id !== S.openId && S.data) openItem(r.id, {fromRoute: true});
+    },
+    reload: load,
+    _table: function () { return table; },
+  };
+}

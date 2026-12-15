@@ -122,7 +122,7 @@ T('4. VIEW_SHAPES and extra segments', () => {
   const buildRoute = fn('buildRoute');
   assert.deepEqual(rc.VIEW_SHAPES, {
     devices: ['id', 'tab', 'sub'], rooms: ['id', 'tab'], racks: ['id', 'tab', 'sub'], plan: ['id'], schedules: ['tab'],
-    imports: ['tab'], settings: ['tab'], discovery: ['tab', 'sub'], history: ['id'],
+    imports: ['tab'], settings: ['tab'], discovery: ['tab', 'sub'], history: ['id'], shelf: ['id'],
   });
   const r = parseRoute('#/p/r/devices/x/ports/extra/more');
   assert.equal(r.id, 'x');
@@ -231,7 +231,7 @@ T('6. SECTIONS, roles: sectionsFor / canSee / sectionOf / sectionRoot', () => {
   assert.equal(canSee('settings', 'editor', 'suggestions'), false, 'P2C: suggestions are admin only');
   assert.equal(canSee('settings', 'admin', 'invites'), true);
   assert.equal(canSee('settings', 'admin', 'suggestions'), true);
-  assert.deepEqual(rc.SECTIONS.find((s) => s.key === 'devices').views, ['devices', 'inventory', 'files'], 'P1C: the Files view sits in the devices section');
+  assert.deepEqual(rc.SECTIONS.find((s) => s.key === 'devices').views, ['devices', 'inventory', 'shelf', 'files'], 'P1C: the Files view sits in the devices section; the equipment shelf next to the inventory');
 
   for (const role of ['viewer', 'editor', 'admin']) assert.equal(sectionsFor(role).length, 8, role);
   assert.deepEqual(sectionsFor('viewer').map((s) => s.views), rc.SECTIONS.map((s) => s.views));

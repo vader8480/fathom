@@ -75,6 +75,14 @@ components) and §6.14 (storage keys).
   (elevation), `test_ui_rk_landing` (landing), `test_ui_rk_page` (rack page),
   `test_ui_rk_regress` (cross-app regressions), `test_ui_rack_palette`,
   `test_ui_rack_export`.
+- **Equipment shelf** (SPEC FR-SHELF, §4.14, §5.17, §6.17): `fathom/shelf.py`
+ stores the org-wide inventory in `<data>/inventory/shelf.json` (take
+ `shelf.lock()` before any project lock) and computes allocations live from
+ devices with `inventory.item` (`count`, absent = 1; draft projects and
+ retired devices never count). Never return a name, title, device or room
+ of a project the caller cannot see; fold it into `hidden`. Frontend:
+ `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);
+ UI suite `test_ui_shelf`, API suite `test_shelf`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,

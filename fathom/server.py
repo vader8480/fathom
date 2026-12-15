@@ -1272,6 +1272,111 @@ def r_projects_v2(req: Request) -> Response:
     return Response.json({"projects": rows})
 
 
+# ---- equipment shelf (FR-SHELF): org-wide inventory outside every project; allocations computed live
+
+
+_SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
+
+
+@route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
+def r_shelf(req: Request) -> Response:
+    from .shelf import LOCATION_KINDS, listing
+    from .vocab import CONDITIONS
+
+    out = listing(req.user, include_archived=req.query.get("archived") in ("1", "true"))
+    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
+    return Response.json(out)
+
+
+@route("POST", "/api/v2/shelf/items", role="editor", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_create(req: Request) -> Response:
+    from .shelf import create_item, item_view
+
+    item = create_item(req.json(), author=req.username)
+    return Response.json(item_view(item["id"], req.user), 201)
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="viewer", summary="One shelf item with its live allocation", tags=["shelf"])
+def r_shelf_item(req: Request) -> Response:
+    from .shelf import item_view
+
+    return Response.json(item_view(req.params["item"], req.user))
+
+
+@route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="editor", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_update(req: Request) -> Response:
+    from .shelf import item_view, update_item
+
+    update_item(req.params["item"], req.json(), author=req.username)
+    return Response.json(item_view(req.params["item"], req.user))
+
+
+@route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="admin", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
+def r_shelf_purge(req: Request) -> Response:
+    from .shelf import purge_item
+
+    purge_item(req.params["item"])
+    return Response.empty(204)
+
+
+@route("PUT", "/api/v2/shelf/locations", role="editor", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
+def r_shelf_locations(req: Request) -> Response:
+    from .shelf import set_locations
+
+    return Response.json({"locations": set_locations(req.json().get("locations"))})
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/place", role="editor", summary="Place a shelf item in the project as a device",
+       tags=["shelf"], body="ShelfPlace")
+def r_shelf_place(req: Request) -> Response:
+    """Adds one device linked by ``inventory.item`` (``count`` units). Needs editor on the project and shelf
+    access; refuses 409 ``over_allocated`` / ``double_booked`` when the units are not free unless ``force``.
+    A draft project (``settings.inventory_mode: "draft"``) never counts, so it is never refused."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    item_id = str(body.get("item") or "")
+    count = body.get("count", 1)
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ApiError(400, "count must be a whole number", "bad_value")
+    room = str(body.get("room") or "")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        item = shelf.get_item(item_id)
+        if item is None:
+            raise ApiError(404, "no such shelf item", "not_found")
+        if room and room not in _room_ids(doc):
+            raise ApiError(400, f"unknown room '{room}'", "bad_ref")
+        draft = (doc.get("settings") or {}).get("inventory_mode") == "draft"
+        shelf.check_placement(item, count, force=body.get("force") is True, draft=draft)
+        dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""))
+        ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
+        res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
+    view = shelf.item_view(item_id, req.user)
+    return Response.json({"device": dev["id"], "value": value, "revision": res["revision"], "mode": "draft" if draft else "live",
+                          "allocation": view["allocation"]}, 201, headers={"ETag": f'"r{res["revision"]}"'})
+
+
+@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the app", tags=["shelf"], page="app")
+def r_shelf_link(req: Request) -> Response:
+    from . import shelf
+
+    if shelf.get_item(req.params["item"]) is None:
+        return _not_found_page(req, "No shelf item has that link", "It may have been deleted, or the link belongs to another Fathom server.")
+    root = req.script_root or ""
+    names = shelf.visible_projects(req.user)
+    if not names:
+        return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{root}/"})
+    target = f"{root}/#/{quote(names[0], safe='')}/*/shelf/{req.params['item']}"
+    return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
+
+
 # ---- room starters (phase3 P3C): bundled one-room church samples offered as project templates and as rooms to add
 
 
@@ -4846,6 +4951,8 @@ def _handle_exception(exc: BaseException) -> Response:
     if isinstance(exc, SchemaError):
         status = 409 if exc.code == "newer_schema" else 400
         return _error_response(status, str(exc), exc.code if exc.code not in ("invalid",) else "bad_request", {"ref": exc.ref} if exc.ref else None)
+    if type(exc).__name__ == "ShelfError" and type(exc).__module__ == "fathom.shelf":
+        return _error_response(exc.status, exc.message, exc.code, exc.details)  # type: ignore[attr-defined]
     if isinstance(exc, UserError):
         e = _user_error(exc)
         return _error_response(e.status, e.message, e.code)

@@ -158,6 +158,22 @@ def _components() -> Dict[str, Any]:
         "ScenePatch": {"type": "object", "properties": {"name": {"type": "string", "maxLength": 80}, "note": {"type": "string"}}},
         "Starter": {"type": "object", "required": ["starter"], "properties": {"starter": {"type": "string", "description": "starter id from GET /api/v2/starters"},
                                                                           "name": {"type": "string", "description": "room name; defaults to the starter's room name"}}},
+        "ShelfItem": {"type": "object", "properties": {
+            "name": {"type": "string", "maxLength": 120}, "kind": {"type": "string"}, "manufacturer": {"type": "string"}, "model": {"type": "string"},
+            "template": {"type": "string", "description": "library / catalog template id used when the item is placed"},
+            "quantity": {"type": "integer", "minimum": 1, "description": "units in a pool; 1 when serial or asset_tag is set"},
+            "serial": {"type": "string"}, "asset_tag": {"type": "string"}, "condition": {"type": "string"},
+            "location": {"type": "string", "description": "shelf location id"}, "vendor": {"type": "string"}, "cost": {"type": "number", "minimum": 0},
+            "currency": {"type": "string"}, "purchase_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "fields": obj,
+            "notes": {"type": "string"}, "archived": {"type": "boolean"}}},
+        "ShelfLocations": {"type": "object", "required": ["locations"], "properties": {"locations": {"type": "array", "items": {
+            "type": "object", "required": ["id", "name"], "properties": {
+                "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},
+                "temporary": {"type": "boolean"}, "due": {"type": "string"}, "notes": {"type": "string"}}}}}},
+        "ShelfPlace": {"type": "object", "required": ["item"], "properties": {
+            "item": {"type": "string", "pattern": "^it-[a-z0-9]{8}$"}, "count": {"type": "integer", "minimum": 1, "default": 1},
+            "room": {"type": "string"}, "name": {"type": "string"},
+            "force": {"type": "boolean", "default": False, "description": "place even when the units are not free (the shelf then shows a conflict)"}}},
         "StarterSave": {"type": "object", "required": ["label"], "properties": {
             "label": {"type": "string", "maxLength": 80, "description": "starter label; the id is user-<slug(label)>"},
             "blurb": {"type": "string", "maxLength": 500}, "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
