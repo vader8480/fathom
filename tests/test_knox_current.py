@@ -156,7 +156,7 @@ class ModelFields(Case):
         self.assertEqual(d["network_tier"], "core")
         rev = self.doc()["revision"]
         st, _, b = self.req("POST", "/api/v2/projects/campus/changes", {"base_revision": rev, "summary": "t", "ops": [
-            {"op": "merge", "coll": "devices", "id": dev, "value": {"network_tier": "edge"}}]})
+            {"op": "merge", "coll": "devices", "id": dev, "value": {"network_tier": ["edge"]}}]})
         self.assertIn(st, (400, 409, 422), b[:300])
         self.assertIn(b"network_tier", b)
         self.assertIn("clock_roles", vocab.as_dict())

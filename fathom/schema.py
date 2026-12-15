@@ -64,8 +64,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 #: ``device.inventory.condition`` (fallback copy of ``vocab.CONDITIONS``, FR-INV-06)
 CONDITIONS: Tuple[str, ...] = ("new", "good", "fair", "poor", "broken")
 #: ``device.clock.role`` / ``device.network_tier`` (fallback copies of the vocab tables)
-CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external")
-NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access")
+CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external", "auto")
+NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access", "foh", "stage", "broadcast")
+REDUNDANCY_MODES: Tuple[str, ...] = ("primary", "primary_secondary", "switched")
+POE_CLASSES: Tuple[str, ...] = ("none", "af", "at", "bt")
+INVENTORY_MODES: Tuple[str, ...] = ("live", "draft")
+#: a custom network role (``device.network_tier`` outside ``NETWORK_TIERS``) is free text up to this length
+MAX_NETWORK_ROLE = 40
 #: ``device.short_code``: 8 chars, no 0 / 1 / I / O so codes survive handwriting and OCR (FR-INV-09)
 SHORT_CODE_ALPHABET: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 SHORT_CODE_RE = re.compile(r"^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
@@ -1562,6 +1567,8 @@ def validate_doc(doc: Doc) -> List[Problem]:
             P.append(_prob("error", "bad_type", "settings", "settings/suggest_url", "suggest_url must be a string"))
         elif url and not re.match(r"^https?://[^\s/?#]+", url, re.I):
             P.append(_prob("error", "bad_enum", "settings", "settings/suggest_url", "suggest_url must be an http(s) URL"))
+    if settings.get("inventory_mode") not in (None, *INVENTORY_MODES):
+        P.append(_prob("error", "bad_enum", "settings", "settings/inventory_mode", f"inventory_mode must be one of {', '.join(INVENTORY_MODES)}"))
     if settings.get("scene") is not None and not isinstance(settings.get("scene"), str):
         P.append(_prob("error", "bad_type", "settings", "settings/scene", "scene must be a scene id string"))
 
@@ -1604,6 +1611,7 @@ def validate_doc(doc: Doc) -> List[Problem]:
         if target and target not in ids[coll]:
             P.append(_prob("error", "dangling_ref", ref, path, f"{ref}: {what} '{target}' does not exist"))
 
+    P.extend(_location_tree_problems(colls["locations"], ids["locations"]))
     for r in colls["rooms"]:
         ref = f"rooms/{r['id']}"
         dangling(ref, ref + "/venue", "venue", r.get("venue"), "venues")
@@ -1645,8 +1653,23 @@ def validate_doc(doc: Doc) -> List[Problem]:
             P.append(_prob("warning", "unknown_discipline", ref, ref + "/discipline", f"unknown discipline '{d['discipline']}'"))
         if d.get("status") not in (None, *STATUSES):
             P.append(_prob("error", "bad_enum", ref, ref + "/status", f"status must be one of {', '.join(STATUSES)}"))
-        if d.get("network_tier") not in (None, *NETWORK_TIERS):
-            P.append(_prob("error", "bad_enum", ref, ref + "/network_tier", f"network_tier must be one of {', '.join(NETWORK_TIERS)}"))
+        tier = d.get("network_tier")
+        if tier is not None and (not isinstance(tier, str) or not tier.strip() or len(tier) > MAX_NETWORK_ROLE):
+            P.append(_prob("error", "bad_value", ref, ref + "/network_tier",
+                           f"network_tier must be one of {', '.join(NETWORK_TIERS)} or a custom role of 1-{MAX_NETWORK_ROLE} characters"))
+        inv_item = (d.get("inventory") or {}).get("item") if isinstance(d.get("inventory"), dict) else None
+        if inv_item is not None and (not isinstance(inv_item, str) or not inv_item.strip()):
+            P.append(_prob("error", "bad_type", ref, ref + "/inventory/item", "inventory.item must be a non-empty string"))
+        for f, allowed in (("redundancy", REDUNDANCY_MODES), ("poe", POE_CLASSES)):
+            if d.get(f) not in (None, *allowed):
+                P.append(_prob("error", "bad_enum", ref, f"{ref}/{f}", f"{f} must be one of {', '.join(allowed)}"))
+        vid = d.get("video")
+        if vid is not None and not isinstance(vid, dict):
+            P.append(_prob("error", "bad_type", ref, ref + "/video", "video must be an object"))
+        elif isinstance(vid, dict) and vid.get("frame_rate") is not None:
+            fr = vid["frame_rate"]
+            if isinstance(fr, bool) or not isinstance(fr, (int, float)) or not 0 < fr <= 1000:
+                P.append(_prob("error", "bad_value", ref, ref + "/video/frame_rate", "frame_rate must be a number of frames per second (0-1000)"))
         clk = d.get("clock")
         if clk is not None:
             if not isinstance(clk, dict):
@@ -1657,6 +1680,9 @@ def validate_doc(doc: Doc) -> List[Problem]:
                 sr = clk.get("sample_rate")
                 if sr is not None and (isinstance(sr, bool) or not isinstance(sr, int) or not 8000 <= sr <= 768000):
                     P.append(_prob("error", "bad_value", ref, ref + "/clock/sample_rate", "sample_rate must be a whole number of Hz (8000-768000)"))
+                lat = clk.get("latency_ms")
+                if lat is not None and (isinstance(lat, bool) or not isinstance(lat, (int, float)) or not 0 < lat <= 1000):
+                    P.append(_prob("error", "bad_value", ref, ref + "/clock/latency_ms", "latency_ms must be a number of milliseconds (0-1000)"))
         rk = d.get("rack")
         if isinstance(rk, dict):
             for f, allowed in (("face", ("front", "rear")), ("side", ("full", "left", "right")), ("depth", ("full", "half"))):
@@ -2079,6 +2105,28 @@ def _problem_report_problems(colls: Dict[str, List[Dict[str, Any]]], ids: Dict[s
     return P
 
 
+def _location_tree_problems(locs: List[Dict[str, Any]], loc_ids: Set[str]) -> List[Problem]:
+    """``locations[].parent`` nests locations: an unknown parent is a warning, a self/cyclic chain an error."""
+    P: List[Problem] = []
+    parent = {l["id"]: l.get("parent") for l in locs if l.get("parent") is not None}
+    for lid, par in parent.items():
+        ref = f"locations/{lid}"
+        if not isinstance(par, str) or not par:
+            P.append(_prob("error", "bad_type", ref, ref + "/parent", "parent must be a location id"))
+        elif par not in loc_ids:
+            P.append(_prob("warning", "dangling_link", ref, ref + "/parent", f"{ref}: parent location '{par}' does not exist"))
+    for lid in parent:
+        seen = {lid}
+        cur = parent.get(lid)
+        while isinstance(cur, str) and cur in parent:
+            if cur in seen:
+                P.append(_prob("error", "bad_value", f"locations/{lid}", f"locations/{lid}/parent", "location parents form a loop"))
+                break
+            seen.add(cur)
+            cur = parent.get(cur)
+    return P
+
+
 def _scene_problems(settings: Dict[str, Any], colls: Dict[str, List[Dict[str, Any]]], ids: Dict[str, Set[str]], idx: "DocIndex") -> List[Problem]:
     """Scenes (§4.3.18): name shape, one ``base`` entry at most (error ``bad_enum``), typed ``data``
     (errors ``bad_type``); duplicate names, a ``settings.scene`` that names no scene and scene cables /
@@ -2391,7 +2439,7 @@ _PORT = _obj({
 }, ("id", "name", "dir", "medium"))
 _INTERFACE = _obj({
     "id": _ID, "role": {"type": "string", "enum": ["primary", "secondary", "control", "management", "media"]},
-    "ip": _STR, "prefix": _INT, "gateway": _STR, "vlan": _INT, "mac": _STR, "hostname": _STR, "dhcp": _BOOL,
+    "ip": _STR, "prefix": _INT, "gateway": _STR, "vlan": _INT, "mac": _STR, "hostname": _STR, "dns": _STR, "dhcp": _BOOL,
     "protocol": _STR, "network": _STR, "switch": _STR, "switch_port": _STR, "port": _STR, "note": _STR,
 }, ("id",))
 _CHANNEL = _obj({
@@ -2432,6 +2480,7 @@ JSON_SCHEMA: Dict[str, Any] = {
             "default_room": _STR, "units": {"type": "string", "enum": ["metric", "imperial"]}, "cable_tag_pattern": _STR,
             "currency": _STR, "public_url": _STR, "autosave": _BOOL, "problem_email": _STR, "short_codes": _BOOL,
             "locked": _BOOL, "locked_by": _STR, "locked_at": _STR, "suggest_url": _STR, "scene": _STR,
+            "inventory_mode": {"type": "string", "enum": list(INVENTORY_MODES)},
             "labels": _obj({"cols": _INT, "rows": _INT, "width_in": _NUM, "height_in": _NUM, "page": {"type": "string", "enum": ["letter", "a4"]}}),
             "assistant": _obj({"llm": _BOOL}),
             "patch_columns": _obj({"in": _arr(_obj({"id": _STR, "label": _STR}, ("id",))), "out": _arr(_obj({"id": _STR, "label": _STR}, ("id",)))}),
@@ -2453,7 +2502,7 @@ JSON_SCHEMA: Dict[str, Any] = {
         "systems": _arr(_obj({"id": _ID, "room": _ID, "discipline": _STR, "name": _STR, "notes": _STR}, ("id", "room", "discipline", "name"))),
         "locations": _arr(_obj({"id": _ID, "name": _STR, "venue": _STR, "room": _STR,
                                 "kind": {"type": "string", "enum": ["booth", "stage", "rack_room", "storage", "catwalk", "closet", "other"]},
-                                "notes": _STR, "temporary": _BOOL, "due": _STR}, ("id", "name"))),
+                                "notes": _STR, "temporary": _BOOL, "due": _STR, "parent": _STR}, ("id", "name"))),
         "racks": _arr(_obj({"id": _ID, "name": _STR, "room": _STR, "location": _STR, "units": {"type": "integer", "minimum": 1, "maximum": 60},
                             "numbering": {"type": "string", "enum": ["bottom_up", "top_down"]}, "faces": _STRS, "depth_mm": _NUM,
                             "order": _INT, "notes": _STR, "width_in": {"type": "integer", "enum": list(RACK_WIDTHS)},
@@ -2468,8 +2517,14 @@ JSON_SCHEMA: Dict[str, Any] = {
             "count": _INT, "suffix": _STR, "icon": _STR, "note": _STR, "aliases": _STRS, "dante": _BOOL, "dante_name": _STR,
             "status": _STATUS, "tags": _STRS, "weight_kg": _KG, "power_w": _KG,
             "clock": _obj({"role": {"type": "string", "enum": list(CLOCK_ROLES)}, "source": _STR,
-                           "sample_rate": {"type": "integer", "minimum": 8000, "maximum": 768000}}),
-            "network_tier": {"type": "string", "enum": list(NETWORK_TIERS)},
+                           "sample_rate": {"type": "integer", "minimum": 8000, "maximum": 768000},
+                           "latency_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}}),
+            "network_tier": {"type": "string", "minLength": 1, "maxLength": MAX_NETWORK_ROLE,
+                             "description": "one of NETWORK_TIERS or a custom role"},
+            "redundancy": {"type": "string", "enum": list(REDUNDANCY_MODES)},
+            "poe": {"type": "string", "enum": list(POE_CLASSES)},
+            "video": _obj({"resolution": _STR, "frame_rate": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+                           "reference": _STR, "color_space": _STR}),
             "routing": _obj({"mode": {"type": "string", "enum": list(ROUTING_MODES)}, "map": _arr(_arr(_STR))}),
             "ports": _arr(_PORT),
             "flow": _obj({"group": _STR, "column": _STR, "order": _INT, "seq": _INT, "show": _BOOL}),
@@ -2479,14 +2534,14 @@ JSON_SCHEMA: Dict[str, Any] = {
                           "shelf": _STR, "slot": {"type": "integer", "minimum": 0}, "color": _STR,
                           "image_front": _STR, "image_rear": _STR}),
             "inventory": _obj({"serial": _STR, "asset_tag": _STR, "firmware": _STR, "purchase_date": _STR, "warranty_until": _STR,
-                               "vendor": _STR, "cost": _NUM, "currency": _STR, "po": _STR, "notes": _STR,
+                               "vendor": _STR, "cost": _NUM, "currency": _STR, "po": _STR, "notes": _STR, "item": _STR,
                                "condition": {"type": "string", "enum": list(CONDITIONS)},
                                "fields": {"type": "object", "additionalProperties": _STR, "maxProperties": MAX_CUSTOM_FIELDS}}),
             "container": _ID,
             "short_code": {"type": "string", "pattern": SHORT_CODE_RE.pattern},
             "interfaces": _arr(_INTERFACE),
             "dmx": _obj({"universe": _INT, "address": _INT, "footprint": _INT, "mode": _STR, "channel": _STR,
-                         "protocol": {"type": "string", "enum": ["dmx", "sacn", "artnet"]}, "port": _STR}),
+                         "protocol": {"type": "string", "enum": ["dmx", "sacn", "artnet"]}, "port": _STR, "controller": _STR}),
             "channels": _arr(_CHANNEL),
             "channel_links": _arr(_CHANNEL_LINK),
         }, ("id", "name", "kind", "ports"))),

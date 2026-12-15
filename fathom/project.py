@@ -466,7 +466,8 @@ DUPLICATE_DIRS = ("files", "exports")
 
 def duplicate_project(src: str, dest: str, title: str = "") -> Path:
     """Copy ``projects/<src>`` to ``projects/<dest>``: the model and its files, without history,
-    share links or the editing lock. Devices get fresh short codes so ``/c/<code>`` stays unique."""
+    share links or the editing lock. Devices get fresh short codes so ``/c/<code>`` stays unique (``inventory.item``
+    links are kept), and the copy starts as an inventory draft so its gear is not booked twice."""
     from . import schema
 
     if not safe_name(src) or not safe_name(dest):
@@ -498,6 +499,9 @@ def duplicate_project(src: str, dest: str, title: str = "") -> Path:
                 if isinstance(settings, dict):
                     for k in ("locked", "locked_by", "locked_at", "scene"):
                         settings.pop(k, None)
+                if not isinstance(settings, dict):
+                    settings = data["settings"] = {}
+                settings["inventory_mode"] = "draft"  # a copy never reserves the source's gear until someone switches it to live
                 if title:
                     data.setdefault("meta", {})["title"] = title
                 if schema.short_codes_enabled(data):

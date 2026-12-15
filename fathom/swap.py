@@ -37,6 +37,7 @@ KEPT_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("flow", "map placement"), ("container", "container"), ("count", "quantity"), ("weight_kg", "weight override"),
     ("power_w", "power override"), ("channels", "console channels"), ("dante_name", "Dante name"),
     ("merged_from", "merge history"), ("aliases", "aliases"), ("clock", "clock"), ("network_tier", "network tier"),
+    ("redundancy", "redundancy"), ("poe", "PoE"), ("video", "video settings"),
 )
 CHANGED_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("template", "Template"), ("kind", "Kind"), ("discipline", "Discipline"), ("manufacturer", "Manufacturer"),

@@ -194,9 +194,15 @@ ROOM_KINDS: Tuple[str, ...] = (
 )
 PORT_DIRS: Tuple[str, ...] = ("in", "out", "io")
 #: ``device.clock.role``: word clock / PTP leader, follower of another device, internal crystal, external reference
-CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external")
-#: ``device.network_tier``: where a switch or endpoint sits in the network
-NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access")
+CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external", "auto")
+#: ``device.network_tier``: where a switch or endpoint sits in the network (or which area it serves)
+NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access", "foh", "stage", "broadcast")
+#: ``device.redundancy``: how a networked device's primary / secondary ports are used
+REDUNDANCY_MODES: Tuple[str, ...] = ("primary", "primary_secondary", "switched")
+#: ``device.poe``: the PoE class a device draws (or a switch port supplies)
+POE_CLASSES: Tuple[str, ...] = ("none", "af", "at", "bt")
+#: ``settings.inventory_mode``: a draft project never counts against cross-project inventory
+INVENTORY_MODES: Tuple[str, ...] = ("live", "draft")
 LOCATION_KINDS: Tuple[str, ...] = ("booth", "stage", "rack_room", "storage", "catwalk", "closet", "other")
 RACK_NUMBERING: Tuple[str, ...] = ("bottom_up", "top_down")
 RACK_FACES: Tuple[str, ...] = ("front", "rear")
@@ -285,6 +291,9 @@ def as_dict() -> Dict[str, Any]:
         "location_kinds": list(LOCATION_KINDS),
         "clock_roles": list(CLOCK_ROLES),
         "network_tiers": list(NETWORK_TIERS),
+        "redundancy_modes": list(REDUNDANCY_MODES),
+        "poe_classes": list(POE_CLASSES),
+        "inventory_modes": list(INVENTORY_MODES),
         "interface_roles": list(INTERFACE_ROLES),
         "network_protocols": list(NETWORK_PROTOCOLS),
         "dmx_protocols": list(DMX_PROTOCOLS),
@@ -298,7 +307,7 @@ def as_dict() -> Dict[str, Any]:
 
 __all__ = [
     "KINDS", "MEDIA", "DISCIPLINES", "BRANDS", "CONNECTORS", "STATUSES", "CONDITIONS", "ROOM_KINDS", "PORT_DIRS",
-    "LOCATION_KINDS", "CLOCK_ROLES", "NETWORK_TIERS", "RACK_NUMBERING", "RACK_FACES", "RACK_SIDES", "RACK_DEPTHS", "INTERFACE_ROLES",
+    "LOCATION_KINDS", "CLOCK_ROLES", "NETWORK_TIERS", "REDUNDANCY_MODES", "POE_CLASSES", "INVENTORY_MODES", "RACK_NUMBERING", "RACK_FACES", "RACK_SIDES", "RACK_DEPTHS", "INTERFACE_ROLES",
     "NETWORK_PROTOCOLS", "DMX_PROTOCOLS", "ROUTING_MODES", "CHANNEL_KINDS", "CHANNEL_LINK_KINDS", "CHANNEL_SOURCES",
     "SYMPTOMS", "NETWORK_MEDIA", "SOURCE_KINDS",
     "V1_KINDS", "V1_MEDIA", "as_dict", "kind_discipline", "medium_discipline", "medium_carries",

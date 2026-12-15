@@ -189,10 +189,14 @@ def _components() -> Dict[str, Any]:
         "PasswordChange": {"type": "object", "required": ["old", "new"], "properties": {"old": {"type": "string"}, "new": {"type": "string"}}},
         "ProjectDuplicate": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "description": "name of the new project"}, "title": {"type": "string", "description": "meta.title of the copy"}}},
         "CrossInventory": {"type": "object", "required": ["projects", "conflicts"], "properties": {
-            "projects": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "summary": {"type": "object"}}}},
+            "projects": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "mode": {"type": "string", "enum": ["live", "draft"]},
+                                                                                    "summary": {"type": "object"}}}},
             "conflicts": {"type": "array", "items": {"type": "object", "properties": {
-                "match": {"type": "string", "enum": ["asset", "serial"]}, "value": {"type": "string"},
-                "kind": {"type": "string", "enum": ["double_booked", "listed_twice"]}, "entries": {"type": "array", "items": {"type": "object"}}}}}}},
+                "match": {"type": "string", "enum": ["asset", "serial", "item"]}, "value": {"type": "string"},
+                "kind": {"type": "string", "enum": ["double_booked", "listed_twice", "pooled"]},
+                "pool": {"type": ["integer", "null"], "description": "item matches: units owned, when the shelf catalog knows"},
+                "in_use": {"type": "integer", "description": "item matches: device.count installed across live projects"},
+                "entries": {"type": "array", "items": {"type": "object"}}}}}}},
         "ProjectCreate": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "template": {"type": "string", "description": "blank, a sample name, or a saved starter id (user-<slug>)"}, "org": {"type": "string"}}},
         "DocPut": {"type": "object", "required": ["doc"], "properties": {"doc": _ref("Doc"), "summary": {"type": "string"}, "base_revision": {"type": "integer"}}},
         "Changes": {"type": "object", "required": ["base_revision", "ops"], "properties": {

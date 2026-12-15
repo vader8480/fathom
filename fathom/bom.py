@@ -162,7 +162,7 @@ def inventory_schedule(doc: Doc, room: str = "*") -> Dict[str, Any]:
         rows.append({
             "id": d.get("id", ""), "name": d.get("name", ""),
             "room": (rooms.get(d.get("room")) or {}).get("name", d.get("room", "")), "room_id": d.get("room", ""),
-            "location": (locs.get(d.get("location")) or {}).get("name", d.get("location", "")), "location_id": d.get("location", ""),
+            "location": location_path(locs, d.get("location")) if d.get("location") in locs else d.get("location", ""), "location_id": d.get("location", ""),
             "kind": d.get("kind", ""), "discipline": d.get("discipline") or kind_discipline(d.get("kind", "")),
             "manufacturer": d.get("manufacturer", ""), "model": d.get("model", ""), "status": d.get("status", "installed"),
             "serial": inv.get("serial", ""), "asset_tag": inv.get("asset_tag", ""), "firmware": inv.get("firmware", ""),
@@ -224,10 +224,27 @@ def inventory_summary(doc: Doc, room: str = "*") -> Dict[str, Any]:
         per_loc[d.get("location") or ""] = per_loc.get(d.get("location") or "", 0) + n
     for lid, n in per_loc.items():
         loc = locs.get(lid) or {}
-        out["locations"].append({"id": lid, "name": loc.get("name") or lid, "units": n, "temporary": bool(loc.get("temporary")),
-                                 "due": str(loc.get("due") or "")})
+        out["locations"].append({"id": lid, "name": location_path(locs, lid) if loc else lid, "units": n, "temporary": bool(loc.get("temporary")),
+                                 "due": str(loc.get("due") or ""), "parent": str(loc.get("parent") or "")})
     out["locations"].sort(key=lambda e: (e["id"] == "", str(e["name"]).lower()))
     return out
+
+
+def location_path(locs: Dict[Any, Dict[str, Any]], lid: Any) -> str:
+    """``"Auditorium › Production Booth"`` from ``locations[].parent`` (loops and unknown parents stop the walk)."""
+    names: List[str] = []
+    seen: set = set()
+    cur = lid
+    while cur in locs and cur not in seen:
+        seen.add(cur)
+        names.append(str(locs[cur].get("name") or cur))
+        cur = locs[cur].get("parent")
+    return " \u203a ".join(reversed(names))
+
+
+def inventory_mode(doc: Doc) -> str:
+    """``settings.inventory_mode``: ``draft`` projects never count against cross-project inventory."""
+    return "draft" if (doc.get("settings") or {}).get("inventory_mode") == "draft" else "live"
 
 
 def _booking_keys(d: Dict[str, Any]) -> List[str]:
@@ -242,27 +259,49 @@ def _booking_keys(d: Dict[str, Any]) -> List[str]:
     return keys
 
 
-def cross_project_inventory(docs: List[Tuple[str, Doc]]) -> Dict[str, Any]:
-    """Physical units listed in more than one project, matched by asset tag or by manufacturer +
-    serial. ``double_booked`` when two or more of those projects have the unit installed in a room;
-    otherwise ``listed_twice`` (e.g. a spare in one project and installed in another)."""
+def cross_project_inventory(docs: List[Tuple[str, Doc]], pools: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """Physical units listed in more than one project, from the projects the caller may read only.
+
+    A unit is matched by asset tag or by manufacturer + serial: ``double_booked`` when two or more LIVE
+    projects have it installed in a room, else ``listed_twice``. Records pointing at the same shelf item
+    (``inventory.item``) share a pool: ``pools`` maps item id → units owned (from the shelf catalog);
+    the item is ``double_booked`` only when the units installed across live projects (``device.count``)
+    exceed the pool, else ``pooled``; with no known pool size it is ``pooled`` with ``pool: null``.
+    Draft projects (``settings.inventory_mode``) are listed with ``mode: draft`` and never conflict."""
+    pools = pools or {}
     seen: Dict[str, List[Dict[str, Any]]] = {}
     projects = []
     for name, doc in docs:
-        projects.append({"name": name, "summary": inventory_summary(doc)})
+        mode = inventory_mode(doc)
+        projects.append({"name": name, "mode": mode, "summary": inventory_summary(doc)})
+        if mode == "draft":
+            continue
         rooms = {r.get("id"): r.get("name") or r.get("id") for r in doc.get("rooms") or [] if isinstance(r, dict)}
         for d in doc.get("devices") or []:
             if not isinstance(d, dict) or d.get("auto") or (d.get("status") or "installed") == "retired":
                 continue
             entry = {"project": name, "device": d.get("id", ""), "name": d.get("name") or d.get("id", ""),
                      "room": rooms.get(d.get("room"), d.get("room") or ""), "status": d.get("status") or "installed",
-                     "deployed": _deployed(d), "short_code": _format_code(d.get("short_code"))}
+                     "deployed": _deployed(d), "short_code": _format_code(d.get("short_code")), "qty": _qty(d)}
             for k in _booking_keys(d):
                 seen.setdefault(k, []).append(entry)
+            item = str((d.get("inventory") or {}).get("item") or "").strip()
+            if item:
+                seen.setdefault("item:" + item, []).append(entry)
     conflicts = []
     done: set = set()
     for key in sorted(seen):
         entries = seen[key]
+        kind, _, value = key.partition(":")
+        if kind == "item":
+            in_use = sum(e["qty"] for e in entries if e["deployed"])
+            pool = pools.get(value)
+            over = isinstance(pool, int) and in_use > pool
+            if len(entries) < 2 and not over:
+                continue
+            conflicts.append({"match": "item", "value": value, "kind": "double_booked" if over else "pooled",
+                              "pool": pool if isinstance(pool, int) else None, "in_use": in_use, "entries": entries})
+            continue
         if len({e["project"] for e in entries}) < 2:
             continue
         sig = tuple(sorted((e["project"], e["device"]) for e in entries))
@@ -270,7 +309,6 @@ def cross_project_inventory(docs: List[Tuple[str, Doc]]) -> Dict[str, Any]:
             continue
         done.add(sig)
         live = {e["project"] for e in entries if e["deployed"]}
-        kind, _, value = key.partition(":")
         conflicts.append({"match": kind, "value": value.split("\x1f")[-1], "kind": "double_booked" if len(live) >= 2 else "listed_twice",
                           "entries": entries})
     return {"projects": projects, "conflicts": conflicts}
@@ -284,4 +322,4 @@ def _format_code(code: Any) -> str:
     return format_short_code(code) if parse_short_code(code) else ""
 
 
-__all__ = ["bom", "inventory_schedule", "inventory_summary", "cross_project_inventory", "BOM_COLUMNS", "INVENTORY_KEYS", "FIELD_COLUMN_PREFIX"]
+__all__ = ["bom", "inventory_schedule", "inventory_summary", "cross_project_inventory", "inventory_mode", "location_path", "BOM_COLUMNS", "INVENTORY_KEYS", "FIELD_COLUMN_PREFIX"]
