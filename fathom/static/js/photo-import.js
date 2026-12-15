@@ -158,12 +158,12 @@ export function openPhotoImport(ctx, opts) {
       consent.addEventListener('change', function () { d.consent = consent.checked; w.revalidate(); });
       const hint = h('textarea', { id: 'pi-hint', name: 'hint', rows: '2', maxlength: '2000', placeholder: 'Optional: e.g. “Invoice from Full Compass, the four SM58s are for the youth room”' });
       hint.value = d.hint;
-      hint.addEventListener('input', function () { d.hint = hint.value; });
+      hint.addEventListener('input', function () { d.hint = hint.value; w.revalidate(); });
       const room = h('select', { id: 'pi-room', name: 'room' });
       roomsOf(ctx).forEach(function (r) { room.appendChild(h('option', { value: r.id }, r.name || r.id)); });
       room.appendChild(h('option', { value: '' }, 'Shared inventory (no room)'));
       room.value = d.room;
-      room.addEventListener('change', function () { d.room = room.value; });
+      room.addEventListener('change', function () { d.room = room.value; w.revalidate(); });
       body.appendChild(fld('Receipts, packing slips, nameplates or serial stickers (up to ' + MAX_IMAGES + ')', file, 'pi-files'));
       body.appendChild(thumbs);
       body.appendChild(msg);
