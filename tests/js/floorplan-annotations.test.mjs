@@ -40,6 +40,70 @@ test('contract: types, palette, sizes and strokes match the shared fixture', () 
   assert.equal(fp.MARK_COLOR, CONTRACT.mark_color);
   for (const c of fp.ANNOTATION_COLORS) assert.ok(fp.ANNOTATION_COLOR_NAMES[c], 'every colour has a name: ' + c);
   for (const t of fp.ANNOTATION_TYPES) assert.ok(fp.ANNOTATION_LABELS[t], 'every type has a label: ' + t);
+  assert.deepEqual(fp.SHAPE_TYPES, CONTRACT.shape_types);
+  assert.deepEqual(fp.ROTATIONS, CONTRACT.rotations);
+  assert.deepEqual(fp.GRID_PRESETS, CONTRACT.grid_presets);
+  assert.deepEqual([fp.GRID_MIN, fp.GRID_MAX], CONTRACT.grid_bounds);
+});
+
+test('shapePath draws triangles, half circles (each quarter turn) and polygons like plan_svg', () => {
+  const [w, h] = CONTRACT.shape_paths.plan;
+  for (const c of CONTRACT.shape_paths.cases) assert.equal(fp.shapePath(c.annotation, w, h), c.d, JSON.stringify(c.annotation));
+  assert.equal(fp.shapePath({type: 'box', x: 0, y: 0, w: 1, h: 1}, w, h), '', 'boxes and circles are rect / ellipse');
+  assert.equal(fp.shapePath({type: 'polygon', points: [[0, 0], [1, 1]]}, w, h), '', 'a polygon needs three corners');
+});
+
+test('triangles, half circles and polygons: clean, rotate, move and resize', () => {
+  let d = doc();
+  const t = fp.addAnnotationOps(d, 'fp-a', {type: 'triangle', x: 0.1, y: 0.1, w: 0.2, h: 0.2, rotation: 90, fill: true, points: [[0, 0]]});
+  d = apply(d, t.ops);
+  assert.deepEqual(annos(d)[0], {id: t.id, type: 'triangle', x: 0.1, y: 0.1, w: 0.2, h: 0.2, color: fp.MARK_COLOR, stroke: 'medium', fill: true, rotation: 90});
+  const hc = fp.addAnnotationOps(d, 'fp-a', {type: 'halfcircle', x: 0.5, y: 0.5, w: 0.2, h: 0.1, rotation: 45});
+  d = apply(d, hc.ops);
+  assert.equal(annos(d)[1].rotation, undefined, 'only quarter turns; 0 and bad values are left out');
+  d = apply(d, fp.updateAnnotationOps(d, 'fp-a', hc.id, {rotation: 270}));
+  assert.equal(annos(d)[1].rotation, 270);
+  d = apply(d, fp.updateAnnotationOps(d, 'fp-a', hc.id, {rotation: 0}));
+  assert.equal('rotation' in annos(d)[1], false, 'rotation 0 is the default');
+  assert.equal(fp.cleanAnnotation({id: 'an-1', type: 'box', x: 0, y: 0, w: 0.1, h: 0.1, rotation: 90}).rotation, undefined, 'boxes do not turn');
+
+  assert.deepEqual(fp.addAnnotationOps(d, 'fp-a', {type: 'polygon', points: [[0.1, 0.1], [0.2, 0.2]]}).ops, [], 'two corners are not a polygon');
+  const pg = fp.addAnnotationOps(d, 'fp-a', {type: 'polygon', points: [[0.1, 0.1], [0.4, 0.1], [0.25, 0.4]], fill: true, stroke: 'thick', x: 3});
+  d = apply(d, pg.ops);
+  const poly = annos(d)[2];
+  assert.deepEqual(poly, {id: pg.id, type: 'polygon', points: [[0.1, 0.1], [0.4, 0.1], [0.25, 0.4]], color: fp.MARK_COLOR, stroke: 'thick', fill: true});
+  assert.equal(fp.isPointed(poly), true);
+  assert.deepEqual(fp.annotationBox(poly), {x: 0.1, y: 0.1, w: 0.30000000000000004, h: 0.30000000000000004});
+  d = apply(d, fp.moveAnnotationOps(d, 'fp-a', pg.id, 0.1, 0.1));
+  assert.deepEqual(annos(d)[2].points, [[0.2, 0.2], [0.5, 0.2], [0.35, 0.5]], 'moving shifts every corner');
+  const big = fp.resizeAnnotation(annos(d)[2], {x: 0.2, y: 0.2, w: 0.6, h: 0.6});
+  assert.deepEqual(big.points, [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8]], 'resizing scales the corners');
+});
+
+test('grid: presets, parsing, geometry from the calibration and the merge op', () => {
+  assert.deepEqual(fp.parseGridKey('1 ft'), {size: 1, unit: 'ft'});
+  assert.deepEqual(fp.parseGridKey('0.5m'), {size: 0.5, unit: 'm'});
+  assert.equal(fp.parseGridKey('2 yd'), null);
+  assert.equal(fp.gridKey({size: 10, unit: 'ft'}), '10 ft');
+  assert.equal(fp.gridOf({grid: {size: 0, unit: 'm'}}), null);
+  assert.equal(fp.gridOf({grid: {size: 2000, unit: 'm'}}), null);
+  // 2000 px wide; 20 ft between x = 0.1 and 0.5 -> 800 px per 20 ft -> 40 px per foot.
+  const plan = Object.assign({}, PLAN, {calibration: {p1: [0.1, 0.2], p2: [0.5, 0.2], distance: 20, unit: 'ft'}});
+  assert.equal(fp.gridGeometry(plan), null, 'no grid set');
+  const g = fp.gridGeometry(Object.assign({}, plan, {grid: {size: 1, unit: 'ft'}}));
+  assert.ok(Math.abs(g.step - 40) < 1e-9, 'one foot is 40 px: ' + g.step);
+  assert.deepEqual([g.x0, g.y0], [200, 200], 'lines run through the first calibration point');
+  const m = fp.gridGeometry(Object.assign({}, plan, {grid: {size: 1, unit: 'm'}}));
+  assert.ok(Math.abs(m.step - 40 / 0.3048) < 1e-9, 'one metre in px');
+  assert.equal(fp.gridGeometry(Object.assign({}, PLAN, {grid: {size: 1, unit: 'm'}})), null, 'uncalibrated: no grid');
+
+  const d = {floorplans: [plan]};
+  assert.deepEqual(fp.gridOps(d, 'fp-a', {size: 1, unit: 'ft'}), [{op: 'merge', coll: 'floorplans', id: 'fp-a', value: {grid: {size: 1, unit: 'ft'}}}]);
+  assert.deepEqual(fp.gridOps(d, 'fp-a', null), [], 'already off');
+  assert.deepEqual(fp.gridOps(d, 'fp-a', {size: -1, unit: 'ft'}), [], 'invalid grid writes nothing');
+  const on = {floorplans: [Object.assign({}, plan, {grid: {size: 1, unit: 'ft'}})]};
+  assert.deepEqual(fp.gridOps(on, 'fp-a', {size: 1, unit: 'ft'}), [], 'unchanged');
+  assert.deepEqual(fp.gridOps(on, 'fp-a', null), [{op: 'merge', coll: 'floorplans', id: 'fp-a', value: {grid: null}}]);
 });
 
 test('addAnnotationOps adds tidy per-type annotations with an an-xxxxxxxx id', () => {

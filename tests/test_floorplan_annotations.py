@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -25,6 +27,11 @@ GOOD = [
     {"id": "an-00000003", "type": "box", "x": 0.2, "y": 0.5, "w": 0.2, "h": 0.2, "color": "#e5484d", "stroke": "thick", "fill": True},
     {"id": "an-00000004", "type": "circle", "x": 0.6, "y": 0.6, "w": 0.1, "h": 0.1, "color": "#3e8ef7", "stroke": "thin"},
     {"id": "an-00000005", "type": "draw", "points": [[0.1, 0.9], [0.2, 0.8], [0.3, 0.85]], "color": "#30a46c", "stroke": "medium"},
+]
+SHAPES = [
+    {"id": "an-00000011", "type": "triangle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "color": "#e5484d", "stroke": "medium", "rotation": 90, "fill": True},
+    {"id": "an-00000012", "type": "halfcircle", "x": 0.5, "y": 0.2, "w": 0.2, "h": 0.1, "color": "#3e8ef7", "stroke": "thin"},
+    {"id": "an-00000013", "type": "polygon", "points": [[0.1, 0.1], [0.5, 0.125], [0.333, 0.6]], "color": "#30a46c", "stroke": "thick"},
 ]
 
 
@@ -50,6 +57,14 @@ class Contract(unittest.TestCase):
         self.assertEqual(schema.ANNOTATION_MARK_COLOR, CONTRACT["mark_color"])
         for c in CONTRACT["colors"]:
             self.assertRegex(c, r"^#[0-9a-f]{6}$")
+        self.assertEqual(list(schema.ANNOTATION_ROTATIONS), CONTRACT["rotations"])
+        self.assertEqual([schema.GRID_MIN, schema.GRID_MAX], CONTRACT["grid_bounds"])
+
+    def test_shape_paths_match_the_fixture(self):
+        floorplan = requires("floorplan")
+        w, h = CONTRACT["shape_paths"]["plan"]
+        for c in CONTRACT["shape_paths"]["cases"]:
+            self.assertEqual(floorplan.shape_path(c["annotation"], w, h), c["d"], c["annotation"])
 
     def test_json_schema_lists_annotations(self):
         schema = requires("schema")
@@ -67,7 +82,7 @@ class Validation(unittest.TestCase):
     def test_good_annotations_are_clean(self):
         with temp_data_dir() as tmp:
             doc, _ = campus_doc(tmp)
-            self.assertEqual(self.codes(with_annotations(doc, GOOD)), [])
+            self.assertEqual(self.codes(with_annotations(doc, GOOD + SHAPES)), [])
             del doc["floorplans"][0]["annotations"]
             self.assertEqual(self.codes(doc), [], "no annotations key is fine")
 
@@ -82,6 +97,8 @@ class Validation(unittest.TestCase):
             {"id": "an-5", "type": "image", "x": 0, "y": 0, "w": 0.1, "h": 0.1, "attachment": "att-nope"},
             {"id": "an-6", "type": "text", "x": 0, "y": 0, "size": "huge", "text": 3},
             "nope",
+            {"id": "an-7", "type": "polygon", "points": [[0.1, 0.1], [0.2, 0.2]]},
+            {"id": "an-8", "type": "triangle", "x": 0, "y": 0, "w": 0.1, "h": 0.1, "rotation": 45},
         ]
         with temp_data_dir() as tmp:
             doc, _ = campus_doc(tmp)
@@ -105,11 +122,78 @@ class Validation(unittest.TestCase):
             has("error", "bad_enum", "7/size")
             has("error", "bad_type", "7/text")
             has("error", "bad_type", "8")
+            has("error", "annotation_bad_points", "9/points")
+            has("error", "bad_enum", "10/rotation")
             doc["floorplans"][idx]["annotations"] = {"a": 1}
             self.assertIn(("error", "bad_type", "floorplans/fp-main-floor/annotations"), self.codes(doc))
 
 
+class Grid(unittest.TestCase):
+    def codes(self, doc):
+        schema = requires("schema")
+        return [(p["level"], p["code"], p["path"]) for p in schema.validate_doc(doc) if "/grid" in p.get("path", "")]
+
+    def test_grid_validation(self):
+        with temp_data_dir() as tmp:
+            doc, _ = campus_doc(tmp)
+            fp = doc["floorplans"][0]
+            for good in (None, {"size": 1, "unit": "ft"}, {"size": 0.5, "unit": "m"}):
+                fp["grid"] = good
+                self.assertEqual(self.codes(doc), [], good)
+            base = "floorplans/%s/grid" % fp["id"]
+            fp["grid"] = {"size": 0, "unit": "yd"}
+            got = self.codes(doc)
+            self.assertIn(("error", "bad_enum", base + "/unit"), got)
+            self.assertIn(("error", "bad_type", base + "/size"), got)
+            fp["grid"] = "1ft"
+            self.assertIn(("error", "bad_type", base), self.codes(doc))
+
+    def test_plan_svg_draws_the_grid_through_the_calibration(self):
+        floorplan = requires("floorplan")
+        with temp_data_dir() as tmp:
+            doc, pdir = campus_doc(tmp)
+            fp = [f for f in doc["floorplans"] if f["id"] == "fp-main-floor"][0]
+            self.assertNotIn('class="grid"', floorplan.plan_svg(doc, "fp-main-floor", pdir))
+            fp["grid"] = {"size": 1, "unit": "ft"}
+            root = ET.fromstring(floorplan.plan_svg(doc, "fp-main-floor", pdir))
+            grid = root.find("s:g[@class='grid']", NS)
+            self.assertIsNotNone(grid)
+            self.assertEqual(grid.get("data-grid"), "1 ft")
+            kids = list(root)
+            self.assertLess(kids.index(grid), kids.index(root.find("s:g[@class='markers']", NS)), "the grid sits under the markers")
+            # 10 m between x = 0.0192 and 0.3397 of 2080 px -> 66.66 px/m -> 1 ft = 20.32 px
+            pat = grid.find("s:defs/s:pattern", NS)
+            w = float(fp["image"]["width"])
+            px_per_m = (0.3397 - 0.0192) * w / 10.0
+            self.assertAlmostEqual(float(pat.get("width")), 0.3048 * px_per_m, places=1)
+            self.assertAlmostEqual(float(pat.get("x")), (0.0192 * w) % (0.3048 * px_per_m), places=1)
+            legend = root.find(".//s:text[@class='grid-legend']", NS)
+            self.assertEqual(legend.text, "Grid: 1 ft")
+            self.assertNotIn('class="grid"', floorplan.plan_svg(doc, "fp-main-floor", pdir, grid=False))
+            fp["grid"] = {"size": 1, "unit": "m"}
+            pat = ET.fromstring(floorplan.plan_svg(doc, "fp-main-floor", pdir)).find(".//s:pattern", NS)
+            self.assertAlmostEqual(float(pat.get("width")), px_per_m, places=1)
+            fp["calibration"] = None
+            self.assertNotIn('class="grid"', floorplan.plan_svg(doc, "fp-main-floor", pdir), "no calibration, no grid")
+
+
 class PlanSvg(unittest.TestCase):
+    def test_triangle_half_circle_and_polygon_paths(self):
+        floorplan = requires("floorplan")
+        with temp_data_dir() as tmp:
+            doc, pdir = campus_doc(tmp)
+            fp = [f for f in doc["floorplans"] if f["id"] == "fp-main-floor"][0]
+            w, h = float(fp["image"]["width"]), float(fp["image"]["height"])
+            root = ET.fromstring(floorplan.plan_svg(with_annotations(doc, SHAPES), "fp-main-floor", pdir))
+            g = {x.get("data-annotation"): x for x in root.findall("s:g[@class='annotations']/s:g", NS)}
+            for a in SHAPES:
+                path = g[a["id"]].find("s:path", NS)
+                self.assertEqual(path.get("d"), floorplan.shape_path(a, w, h))
+                self.assertEqual(path.get("stroke"), a["color"])
+            self.assertEqual(g["an-00000011"].find("s:path", NS).get("fill"), "#e5484d", "filled triangle")
+            self.assertEqual(g["an-00000012"].find("s:path", NS).get("fill"), "none")
+            self.assertIn(" A ", g["an-00000012"].find("s:path", NS).get("d"))
+
     def test_layer_order_shapes_text_and_toggle(self):
         floorplan = requires("floorplan")
         with temp_data_dir() as tmp:
@@ -177,6 +261,59 @@ class Routes(unittest.TestCase):
             st, _, body = call(app, "DELETE", "/api/v2/projects/campus/files/" + att["id"], None, CSRF)
             self.assertEqual(st, 409, body)
             self.assertIn("in_use", body.decode("utf-8"))
+
+    def test_grid_change_and_export_toggle(self):
+        with temp_data_dir() as tmp:
+            install_campus(tmp, "campus")
+            app = get_app()
+            st, _, body = call(app, "GET", "/api/v2/projects/campus")
+            rev = jbody(body)["revision"]
+            ops = [{"op": "merge", "coll": "floorplans", "id": "fp-main-floor", "value": {"grid": {"size": 1, "unit": "ft"}}}]
+            st, _, body = call(app, "POST", "/api/v2/projects/campus/changes", {"base_revision": rev, "ops": ops, "summary": "Grid"}, CSRF)
+            self.assertEqual(st, 200, body)
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/floorplans/fp-main-floor.svg")
+            self.assertIn('data-grid="1 ft"', body.decode("utf-8"))
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/floorplans/fp-main-floor.svg?grid=0")
+            self.assertNotIn('class="grid"', body.decode("utf-8"))
+            rev = jbody(call(app, "GET", "/api/v2/projects/campus")[2])["revision"]
+            ops = [{"op": "merge", "coll": "floorplans", "id": "fp-main-floor", "value": {"grid": None}}]
+            st, _, body = call(app, "POST", "/api/v2/projects/campus/changes", {"base_revision": rev, "ops": ops, "summary": "No grid"}, CSRF)
+            self.assertEqual(st, 200, body)
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/floorplans/fp-main-floor.svg")
+            self.assertNotIn('class="grid"', body.decode("utf-8"))
+
+
+class SchedulePdf(unittest.TestCase):
+    def test_bad_requests_and_labels(self):
+        with temp_data_dir() as tmp:
+            install_campus(tmp, "campus")
+            app = get_app()
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/cables?format=docx")
+            self.assertEqual(st, 400)
+            self.assertIn("pdf", body.decode("utf-8"))
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/labels?format=pdf")
+            self.assertEqual(st, 400, body)
+
+    def test_cable_schedule_pdf_carries_lengths(self):
+        raster = requires("raster")
+        if not raster.available():
+            raise unittest.SkipTest("Chrome not available for PDF rendering")
+        with temp_data_dir() as tmp:
+            install_campus(tmp, "campus")
+            app = get_app()
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/cables?format=pdf&paper=letter")
+            self.assertEqual(st, 200, body[:200])
+            self.assertTrue(body.startswith(b"%PDF"))
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/cables?format=pdf&paper=B5")
+            self.assertEqual(st, 400)
+            st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/cables?format=pdf&orientation=sideways")
+            self.assertEqual(st, 400)
+            pdftotext = shutil.which("pdftotext")
+            if pdftotext:
+                st, _, body = call(app, "GET", "/api/v2/projects/campus/schedules/cables?format=pdf")
+                text = subprocess.run([pdftotext, "-layout", "-", "-"], input=body, capture_output=True, check=True).stdout.decode("utf-8")
+                self.assertIn("Length", text)
+                self.assertIn("Est.", text)
 
 
 if __name__ == "__main__":

@@ -1764,6 +1764,7 @@ def validate_doc(doc: Doc) -> List[Problem]:
                     P.append(_prob("warning", "marker_out_of_bounds", ref, f"{ref}/markers/{j}/{k}", "marker outside the plan"))
         P.extend(_path_problems(f, ref))
         P.extend(_annotation_problems(f, ref, ids["attachments"]))
+        P.extend(_grid_problems(f, ref))
     P.extend(_route_problems(colls))
     for a in colls["attachments"]:
         ref = f"attachments/{a['id']}"
@@ -1879,7 +1880,11 @@ ROUTE_MODES: Tuple[str, ...] = ("auto", "manual")
 
 #: §4.3.11 floor-plan annotations; sizes and strokes are fractions of the plan's shorter side
 #: (pinned for JS and Python by tests/fixtures/annotation_contract.json)
-ANNOTATION_TYPES: Tuple[str, ...] = ("text", "note", "image", "box", "circle", "draw")
+ANNOTATION_TYPES: Tuple[str, ...] = ("text", "note", "image", "box", "circle", "triangle", "halfcircle", "polygon", "draw")
+ANNOTATION_ROTATIONS: Tuple[int, ...] = (0, 90, 180, 270)
+#: §4.3.11 ``floorplan.grid`` cell size bounds (in its own unit, m or ft)
+GRID_MIN = 0.01
+GRID_MAX = 1000.0
 ANNOTATION_TEXT_SIZES: Dict[str, float] = {"s": 0.012, "m": 0.02, "l": 0.032, "xl": 0.05}
 ANNOTATION_STROKES: Dict[str, float] = {"thin": 0.002, "medium": 0.004, "thick": 0.008}
 ANNOTATION_NOTE_COLOR = "#f7d154"
@@ -1932,7 +1937,8 @@ def _path_problems(fp: Dict[str, Any], ref: str) -> List[Problem]:
 def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) -> List[Problem]:
     """``floorplan.annotations[]`` (§4.3.11). Errors: not a list / not an object (``bad_type``),
     missing, bad or duplicate id, unknown ``type``/``size``/``stroke`` (``bad_enum``), a non-number
-    coordinate (``bad_type``), a drawing without ≥ 2 points (``annotation_bad_points``), a colour that
+    coordinate (``bad_type``), a drawing without ≥ 2 points or a polygon without ≥ 3
+    (``annotation_bad_points``), a ``rotation`` other than 0/90/180/270 (``bad_enum``), a colour that
     is not ``#rrggbb`` (``bad_type``), an image without ``attachment`` (``missing_field``).
     Warnings: a position outside [0, 1] (``annotation_out_of_bounds``), an image whose attachment
     does not exist (``dangling_ref``)."""
@@ -1961,10 +1967,12 @@ def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) ->
         if typ not in ANNOTATION_TYPES:
             P.append(_prob("error", "bad_enum", ref, path + "/type", f"annotation type must be one of {', '.join(ANNOTATION_TYPES)}"))
             continue
-        if typ == "draw":
+        if typ in ("draw", "polygon"):
             pts = a.get("points")
-            if not isinstance(pts, list) or len(pts) < 2 or not all(_is_point(q) for q in pts):
-                P.append(_prob("error", "annotation_bad_points", ref, path + "/points", "a drawing needs at least two [x, y] number pairs"))
+            need = 3 if typ == "polygon" else 2
+            if not isinstance(pts, list) or len(pts) < need or not all(_is_point(q) for q in pts):
+                what = "a polygon needs at least three" if typ == "polygon" else "a drawing needs at least two"
+                P.append(_prob("error", "annotation_bad_points", ref, path + "/points", f"{what} [x, y] number pairs"))
             elif any(not (0 <= q[0] <= 1 and 0 <= q[1] <= 1) for q in pts):
                 P.append(_prob("warning", "annotation_out_of_bounds", ref, path + "/points", "drawing outside the plan"))
         else:
@@ -1979,6 +1987,7 @@ def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) ->
         P += _typed_problems(a, ref, path, strs=("text", "attachment"))
         P += _enum_problem(a, "size", tuple(ANNOTATION_TEXT_SIZES), ref, path, "annotation size")
         P += _enum_problem(a, "stroke", tuple(ANNOTATION_STROKES), ref, path, "annotation stroke")
+        P += _enum_problem(a, "rotation", ANNOTATION_ROTATIONS, ref, path, "annotation rotation")
         color = a.get("color")
         if color is not None and not (isinstance(color, str) and _HEX_COLOR_RE.match(color)):
             P.append(_prob("error", "bad_type", ref, path + "/color", "color must be #rrggbb"))
@@ -1990,6 +1999,23 @@ def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) ->
                 P.append(_prob("error", "missing_field", ref, path + "/attachment", "an image annotation needs an attachment"))
             elif isinstance(att, str) and att not in attachments:
                 P.append(_prob("warning", "dangling_ref", ref, path + "/attachment", f"{ref}: attachment '{att}' does not exist"))
+    return P
+
+
+def _grid_problems(fp: Dict[str, Any], ref: str) -> List[Problem]:
+    """``floorplan.grid`` (§4.3.11): ``null`` or ``{size, unit}`` with ``size`` in
+    [GRID_MIN, GRID_MAX] and ``unit`` m|ft; anything else is ``bad_type`` / ``bad_enum``."""
+    g = fp.get("grid")
+    if g is None:
+        return []
+    if not isinstance(g, dict):
+        return [_prob("error", "bad_type", ref, ref + "/grid", "grid must be an object or null")]
+    P = _enum_problem(g, "unit", ("m", "ft"), ref, ref + "/grid", "grid unit")
+    if g.get("unit") is None:
+        P.append(_prob("error", "missing_field", ref, ref + "/grid/unit", "grid needs a unit (m or ft)"))
+    size = g.get("size")
+    if not _is_num(size) or not GRID_MIN <= size <= GRID_MAX:
+        P.append(_prob("error", "bad_type", ref, ref + "/grid/size", f"grid size must be a number from {GRID_MIN:g} to {GRID_MAX:g}"))
     return P
 
 
@@ -2475,6 +2501,7 @@ _ANNOTATION = _obj({
     "points": {"type": "array", "items": _POINT, "minItems": 2}, "text": _STR,
     "size": {"type": "string", "enum": list(ANNOTATION_TEXT_SIZES)}, "color": {"type": "string", "pattern": _HEX_COLOR_RE.pattern},
     "stroke": {"type": "string", "enum": list(ANNOTATION_STROKES)}, "fill": _BOOL, "attachment": _STR,
+    "rotation": {"type": "integer", "enum": list(ANNOTATION_ROTATIONS)},
 }, ("id", "type"))
 #: §4.3.10 advisory route of a cable / bundle on one plan (FR-PLAN-15)
 _ROUTE = _obj({
@@ -2575,6 +2602,8 @@ JSON_SCHEMA: Dict[str, Any] = {
             "markers": _arr(_obj({"device": _STR, "x": _NUM, "y": _NUM, "rotation": _NUM, "label": _STR}, ("device", "x", "y"))),
             "paths": _arr(_PATH),
             "annotations": _arr(_ANNOTATION),
+            "grid": {"type": ["object", "null"], "properties": {"size": {"type": "number", "minimum": GRID_MIN, "maximum": GRID_MAX},
+                                                              "unit": {"type": "string", "enum": ["m", "ft"]}}},
             "order": _INT, "notes": _STR,
         }, ("id", "name", "room", "source", "image"))),
         "attachments": _arr(_obj({

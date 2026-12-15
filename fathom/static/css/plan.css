@@ -428,6 +428,11 @@ span.inv-planned { color: var(--accent, #8ea2ff); border-style: dashed; }
 /* Drawn in plan pixels inside .fp-world, so they zoom with the plan (and match plan_svg). */
 .fp-annos, .fp-an-imgs, .fp-an-texts, .fp-ansel { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; }
 .fp-an-shapes { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fp-grid { position: absolute; left: 0; top: 0; pointer-events: none; }
+.fp-gridline { fill: none; stroke: #3e8ef7; stroke-opacity: .45; }
+.fp-pathdraft-pt.fp-anclose { fill: #fff; stroke: var(--accent, #8ea2ff); stroke-width: 3px; }
+.fp-gridrow { display: flex; align-items: center; gap: 8px; }
+.fp-gridrow select { min-height: 32px; }
 .fp-anno { outline: none; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
 .fp-an-img, .fp-an-text, .fp-an-note { position: absolute; pointer-events: auto; box-sizing: border-box; }
 .fp-an-img { display: block; max-width: none; object-fit: fill; }
@@ -521,7 +526,8 @@ span.inv-planned { color: var(--accent, #8ea2ff); border-style: dashed; }
   .fp-viewport > .fp-runpanel::before { content: ""; display: block; width: 36px; height: 4px; margin: -4px auto 2px; border-radius: 2px; background: var(--border, rgba(255,255,255,.2)); }
   .fp-viewport > .fp-runsbar { bottom: 8px; left: 8px; right: 8px; max-width: none; border-radius: 12px; }
   .fp-pathform { left: 8px; right: 8px; bottom: 8px; min-width: 0; }
-  .fp-viewport > .fp-anbar { top: auto; bottom: 8px; left: 8px; right: 8px; transform: none; max-width: none; }
+  .fp-viewport > .fp-anbar { top: auto; bottom: 8px; left: 8px; right: 8px; transform: none; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
+  .fp-viewport > .fp-anbar > * { flex: none; }
   .fp-pathfields { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {

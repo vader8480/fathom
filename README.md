@@ -17,7 +17,8 @@ volunteers.
 ![Fathom demo](docs/demo.png)
 
 - **App** (`/`): rooms, patch view (drag port to port), patch table, floor
-  plans with device markers, rack elevations, schedules, inventory, imports,
+  plans with device markers, rack elevations, schedules (CSV, or PDF when the
+  server has Chrome), inventory, imports,
   history, assistant. Works on desktop, iPad and phones; installable (PWA).
 - **Viewer** (`/p/<project>`): the rendered map per room, device pages (the
   QR target), read-only patch tables. Hover or tap a card for details, click
@@ -247,7 +248,7 @@ shows what changes.
 | **Device / cable CSV** | any spreadsheet (headers like `name, kind, model, room, serial, ip` or `from_device, from_port, to_device, to_port, tag, type, length`) | one-shot: previewed as changes, then applied; the cable schedule CSV re-imports the same way. The Imports view offers **Devices / Cables templates** to download, fill in and re-upload; every row is validated (kind, status, medium, IP, MAC, VLAN, DMX range, dates, rooms, duplicates) and bad rows are listed by row and column and skipped. `kind` takes a vocabulary kind or a device type preset (`ups`, `pdu`, `network switch`, `copper patch panel`, `router`, `access point`, `server`, `nas`, `kvm`, `stagebox`, `dsp` …), which also brings the preset's ports |
 | **Rackula layouts** | a saved Rackula layout (`.Rackula.zip`, YAML or JSON) or a count.racku.la share link, sent to `POST /api/v2/projects/<name>/racks/import` (preview, then `apply`) | racks with width, form factor, numbering, start unit, row; devices with position, face, depth, colour, weight and power; blanks, shelves and cable managers as accessories, shelf contents in their cells; an unracked device with the same name is reused |
 | **NetBox device types** | a devicetype-library YAML file (`POST /api/v2/library/import/netbox`) | a global custom template: RU, depth, airflow, weight, power draw, part number, ports grouped from interfaces, console, power and front/rear ports; any template exports back as `GET /api/v2/library/<id>/netbox.yaml` |
-| **Floor plans** | PNG, JPG, SVG, PDF, Draw.io (`.drawio`, compressed or not), DXF (ASCII); or paste an image or SVG on the plan view (Ctrl+V / ⌘V, *Paste plan*) | DXF layers and units, Draw.io shapes and edges; DWG needs DXF/PDF/SVG export or `FATHOM_ODA`. *Annotate* adds text, sticky notes, images, boxes, circles and free drawing, kept with the plan and in its SVG/PNG/PDF export |
+| **Floor plans** | PNG, JPG, SVG, PDF, Draw.io (`.drawio`, compressed or not), DXF (ASCII); or paste an image or SVG on the plan view (Ctrl+V / ⌘V, *Paste plan*) | DXF layers and units, Draw.io shapes and edges; DWG needs DXF/PDF/SVG export or `FATHOM_ODA`. *Annotate* adds text, sticky notes, images, boxes, circles, triangles, half circles, polygons and free drawing; *Layers* sets a grid (1 ft … 5 m) on a calibrated plan; both are kept with the plan and in its SVG/PNG/PDF export |
 
 Imports never overwrite what you typed: their results form an **overlay**
 (routes, labels, addresses, DMX rows, auto devices) shown in italics, which

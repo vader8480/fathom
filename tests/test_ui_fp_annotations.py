@@ -1,6 +1,9 @@
 """FP annotations: headless-Chrome tests of plan annotations and pasting a plan (SPEC FR-PLAN-18, §6.7).
 
-Covers the ``#fp-annotate`` bar (Text, Note, Image, Box, Circle, Draw) with mouse at d and touch at m,
+Covers the ``#fp-annotate`` bar (Text, Note, Image, Box, Circle, Triangle, Half circle, Polygon, Draw)
+with mouse at d and touch at m, rotating triangles and half circles, closing polygons (first corner,
+Enter, Finish), the plan grid under Layers (``#fp-grid``, 1 ft) on screen and in the export, the
+schedule PDF link (``#sch-pdf-all``),
 selecting, moving (drag and arrow keys), resizing by the handle, the ``#fp-annopanel`` editor (text,
 size, colour, line, fill, delete), the Layers "Annotations" toggle (``fathom.ui.plan.annotations``) and
 the export ``annotations=0`` link, image annotations uploaded to the real server and kept after a
@@ -146,7 +149,7 @@ class AnnotationHarnessUi(UiCase):
             pg.wait_for("!document.querySelector('#fp-anbar').hidden")
             self.assertEqual(pg.js("document.querySelector('#fp-annotate').getAttribute('aria-pressed')"), "true")
             self.assertEqual(pg.js("Array.prototype.map.call(document.querySelectorAll('#fp-anbar .fp-antool'), function(b){return b.getAttribute('data-tool')})"),
-                             ["an-text", "an-note", "an-image", "an-box", "an-circle", "an-draw"])
+                             ["an-text", "an-note", "an-image", "an-box", "an-circle", "an-triangle", "an-halfcircle", "an-polygon", "an-draw"])
 
             # Text: tap places it, the panel opens with the text selected for typing
             pg.click("#fp-anbar [data-tool=an-text]")
@@ -258,6 +261,102 @@ class AnnotationHarnessUi(UiCase):
             pg.wait_for(READY)
             self.assertTrue(pg.js("document.querySelector('.fp-annos').hidden"), "the preference survives a reload")
             pg.js("localStorage.removeItem('fathom.ui.plan.annotations')")
+            self.assertEqual(pg.js("window.__fathomErrors"), [])
+
+    def test_triangle_half_circle_rotate_and_polygon(self) -> None:
+        with self.open(HARNESS, "d") as pg:
+            pg.wait_for(READY)
+            click_tool(pg, "#fp-annotate")
+            pg.wait_for("!document.querySelector('#fp-anbar').hidden")
+            # triangle by dragging; rotate a quarter turn from the panel
+            pg.click("#fp-anbar [data-tool=an-triangle]")
+            mouse_drag(pg, *(at(pg, 0.2, 0.2) + at(pg, 0.35, 0.4)))
+            pg.wait_for("document.querySelectorAll('.fp-an-shape[data-type=triangle]').length === 1")
+            tri = by_type(pg, "triangle")[0]
+            self.assertNotIn("rotation", tri)
+            d0 = pg.js("document.querySelector('.fp-an-shape[data-type=triangle] path.fp-an-ink').getAttribute('d')")
+            self.assertRegex(d0, r"^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+ L [\d.]+ [\d.]+ Z$")
+            pg.wait_for("!document.querySelector('#fp-annopanel').hidden && !!document.querySelector('#fp-anno-rotate')")
+            self.assertTrue(pg.js("!!document.querySelector('#fp-anno-fill') && !!document.querySelector('#fp-anno-stroke')"))
+            pg.click("#fp-anno-rotate")
+            pg.wait_for("%s.annotations.filter(function(a){return a.type==='triangle'})[0].rotation === 90" % HARNESS_PLAN)
+            self.assertNotEqual(pg.js("document.querySelector('.fp-an-shape[data-type=triangle] path.fp-an-ink').getAttribute('d')"), d0)
+            self.assertEqual(pg.js("document.activeElement && document.activeElement.id"), "fp-anno-rotate", "focus stays on Rotate")
+            for want in (180, 270):
+                pg.click("#fp-anno-rotate")
+                pg.wait_for("%s.annotations.filter(function(a){return a.type==='triangle'})[0].rotation === %d" % (HARNESS_PLAN, want))
+            pg.click("#fp-anno-rotate")
+            pg.wait_for("!('rotation' in %s.annotations.filter(function(a){return a.type==='triangle'})[0])" % HARNESS_PLAN)
+            pg.click("#fp-annopanel [data-act=anno-close]")
+
+            # half circle by a tap (default size), drawn as an arc
+            pg.click("#fp-anbar [data-tool=an-halfcircle]")
+            mouse_click(pg, *at(pg, 0.7, 0.25))
+            pg.wait_for("document.querySelectorAll('.fp-an-shape[data-type=halfcircle]').length === 1")
+            self.assertIn(" A ", pg.js("document.querySelector('.fp-an-shape[data-type=halfcircle] path.fp-an-ink').getAttribute('d')"))
+            pg.click("#fp-annopanel [data-act=anno-close]")
+
+            # polygon: three corners, then a click on the first corner closes it
+            pg.click("#fp-anbar [data-tool=an-polygon]")
+            corners = [at(pg, 0.3, 0.55), at(pg, 0.5, 0.55), at(pg, 0.42, 0.75)]
+            for i, (x, y) in enumerate(corners):
+                mouse_click(pg, x, y)
+                pg.wait_for("document.querySelectorAll('.fp-overlay .fp-pathdraft-pt').length === %d" % (i + 1))
+            self.assertIn("Polygon", pg.js("document.querySelector('.fp-readout').textContent"))
+            self.assertTrue(visible(pg, "#fp-anno-finish"), "Finish shows from the third corner")
+            mouse_click(pg, *corners[0])
+            pg.wait_for("document.querySelectorAll('.fp-an-shape[data-type=polygon]').length === 1")
+            poly = by_type(pg, "polygon")[0]
+            self.assertEqual(len(poly["points"]), 3)
+            self.assertEqual(pg.js("document.querySelector('#fp-anbar [data-tool=an-polygon]').getAttribute('aria-pressed')"), "false")
+            self.assertFalse(visible(pg, "#fp-anno-finish"))
+            self.assertTrue(pg.js("!!document.querySelector('#fp-anno-fill') && !document.querySelector('#fp-anno-rotate')"), "polygons fill but do not rotate")
+            pg.click("#fp-annopanel [data-act=anno-close]")
+
+            # a second polygon closed with Enter; Esc mid-way draws nothing
+            pg.click("#fp-anbar [data-tool=an-polygon]")
+            for x, y in (at(pg, 0.6, 0.55), at(pg, 0.8, 0.55), at(pg, 0.8, 0.75), at(pg, 0.6, 0.75)):
+                mouse_click(pg, x, y)
+            pg.wait_for("document.querySelectorAll('.fp-overlay .fp-pathdraft-pt').length === 4")
+            pg.press("Enter")
+            pg.wait_for("document.querySelectorAll('.fp-an-shape[data-type=polygon]').length === 2")
+            self.assertEqual(sorted(len(a["points"]) for a in by_type(pg, "polygon")), [3, 4])
+            pg.click("#fp-annopanel [data-act=anno-close]")
+            pg.click("#fp-anbar [data-tool=an-polygon]")
+            mouse_click(pg, *at(pg, 0.1, 0.8))
+            mouse_click(pg, *at(pg, 0.2, 0.8))
+            pg.press("Escape")
+            pg.wait_for("document.querySelectorAll('.fp-overlay .fp-pathdraft-pt').length === 0")
+            self.assertEqual(len(by_type(pg, "polygon")), 2)
+
+            # moving a polygon shifts its corners
+            before = by_type(pg, "polygon")[0]["points"]
+            pid = by_type(pg, "polygon")[0]["id"]
+            cx, cy = hit_point(pg, ".fp-an-shape[data-anno=%s]" % q(pid))
+            mouse_drag(pg, cx, cy, cx + 40, cy + 20)
+            pg.wait_for("%s.annotations.filter(function(a){return a.id===%s})[0].points[0][0] > %f" % (HARNESS_PLAN, q(pid), before[0][0] + 0.005))
+            self.assertEqual(pg.js("window.__fathomErrors"), [])
+            pg.shot("plan-shapes-d")
+
+    def test_phone_polygon_with_finish(self) -> None:
+        with self.open(HARNESS, "m") as pg:
+            pg.wait_for(READY)
+            click_tool(pg, "#fp-annotate")
+            pg.wait_for("!document.querySelector('#fp-anbar').hidden")
+            self.assertEqual(pg.offscreen("#fp-anbar"), 0)
+            self.assertLessEqual(pg.rect("#fp-anbar")["height"], 70, "one scrolling row on phones")
+            pg.js("document.querySelector('#fp-anbar [data-tool=an-polygon]').scrollIntoView({inline:'center'})")
+            pg.click("#fp-anbar [data-tool=an-polygon]")
+            for x, y in (at(pg, 0.3, 0.3), at(pg, 0.6, 0.3), at(pg, 0.45, 0.5)):
+                touch_tap(pg, x, y)
+            pg.wait_for("!document.querySelector('#fp-anno-finish').hidden")
+            pg.js("document.querySelector('#fp-anno-finish').scrollIntoView({inline:'center'})")
+            r = pg.rect("#fp-anno-finish")
+            self.assertGreaterEqual(min(r["width"], r["height"]), 44, "Finish is a 44px target")
+            pg.click("#fp-anno-finish")
+            pg.wait_for("document.querySelectorAll('.fp-an-shape[data-type=polygon]').length === 1")
+            self.assertEqual(len(by_type(pg, "polygon")[0]["points"]), 3)
+            self.assertLessEqual(pg.page_hscroll(), 0)
             self.assertEqual(pg.js("window.__fathomErrors"), [])
 
     def test_phone_touch_tools_and_targets(self) -> None:
@@ -431,6 +530,75 @@ class AnnotationServerUi(UiCase):
             # the attachment is in use while the image annotation exists
             status = pg.js("fetch('/api/v2/projects/campus-demo/files/%s',{method:'DELETE',headers:{'X-Fathom':'1'}}).then(function(r){return r.status})" % img["attachment"])
             self.assertEqual(status, 409)
+
+    def test_grid_one_foot_persists_and_exports(self) -> None:
+        def plan(doc, fid):
+            return [f for f in doc["floorplans"] if f["id"] == fid][0]
+
+        with self.open("#/campus-demo/chapel/plan/fp-chapel", "d") as pg:
+            pg.wait_for(READY)
+            self.assertFalse(pg.js("!!document.querySelector('.fp-grid rect')"), "no grid until one is chosen")
+            pg.click("#fp-layers")
+            pg.wait_for("!!document.querySelector('#fp-grid')")
+            self.assertFalse(pg.js("document.querySelector('#fp-grid').disabled"), "calibrated: the grid can be set")
+            opts = pg.js("Array.prototype.map.call(document.querySelectorAll('#fp-grid option'), function(o){return o.textContent})")
+            self.assertEqual(opts, ["Off", "1 ft", "2 ft", "5 ft", "10 ft", "0.5 m", "1 m", "2 m", "5 m"])
+            set_field(pg, "#fp-grid", "1 ft", ("change",))
+            pg.wait_for("document.querySelector('.fp-grid').getAttribute('data-grid') === '1 ft'")
+            saved = self.wait_saved(lambda d: plan(d, "fp-chapel").get("grid") == {"size": 1, "unit": "ft"})
+            cal = plan(saved, "fp-chapel")["calibration"]
+            # 18 m across 94 % of 1000 px -> one foot in plan px
+            step = 0.3048 * (0.94 * 1000) / 18
+            self.assertAlmostEqual(float(pg.js("document.querySelector('.fp-grid pattern').getAttribute('width')")), step, places=2)
+            self.assertEqual(cal["unit"], "m")
+            self.assertEqual(pg.js("document.activeElement && document.activeElement.id"), "fp-grid", "focus stays on the grid control")
+            pg.wait_for("getComputedStyle(document.querySelector('.fp-grid')).display !== 'none'")
+            pg.shot("plan-grid-1ft-d")
+            # zoomed far out, cells under 4 px are hidden on screen (not in the data)
+            for _ in range(12):
+                pg.click("#fp-zoom-out")
+            pg.wait_for("getComputedStyle(document.querySelector('.fp-grid')).display === 'none'")
+            pg.click("#fp-fit")
+            pg.wait_for("getComputedStyle(document.querySelector('.fp-grid')).display !== 'none'")
+            # the export draws it and says so
+            pg.click("#fp-export")
+            pg.wait_for("!!document.querySelector('#fp-export-grid')")
+            self.assertIn("1 ft grid", pg.js("document.querySelector('#fp-export-grid').textContent"))
+            svg = pg.js("fetch('/api/v2/projects/campus-demo/floorplans/fp-chapel.svg').then(function(r){return r.text()})")
+            self.assertIn('data-grid="1 ft"', svg)
+            self.assertIn("Grid: 1 ft", svg)
+            pg.click("#fp-export")
+            pg.reload()
+            pg.wait_for(READY)
+            pg.wait_for("document.querySelector('.fp-grid').getAttribute('data-grid') === '1 ft'")
+            pg.click("#fp-layers")
+            pg.wait_for("!!document.querySelector('#fp-grid')")
+            set_field(pg, "#fp-grid", "", ("change",))
+            self.wait_saved(lambda d: not plan(d, "fp-chapel").get("grid"))
+            self.assertEqual(pg.js("document.querySelector('.fp-grid').getAttribute('data-grid')"), "")
+            self.assertEqual(pg.js("window.__fathomErrors"), [])
+        with self.open("#/campus-demo/main/plan/fp-main-stage", "d") as pg:
+            pg.wait_for(READY)
+            pg.click("#fp-layers")
+            pg.wait_for("!!document.querySelector('#fp-grid')")
+            self.assertTrue(pg.js("document.querySelector('#fp-grid').disabled"), "uncalibrated: no grid")
+            self.assertIn("Calibrate", pg.js("document.querySelector('#fp-grid-hint').textContent"))
+
+    def test_cable_schedule_pdf_link(self) -> None:
+        with self.open("#/campus-demo/main/schedules/cables", "d") as pg:
+            pg.wait_for("!!document.querySelector('#sch-pdf-all') && !!document.querySelector('#sch-pdf-all').getAttribute('href')")
+            href = pg.js("document.querySelector('#sch-pdf-all').getAttribute('href')")
+            self.assertIn("/schedules/cables", href)
+            self.assertIn("format=pdf", href)
+            self.assertTrue(visible(pg, "#sch-pdf-all"))
+            res = pg.js("fetch(%s).then(function(r){return r.arrayBuffer().then(function(b){"
+                        "return [r.status, r.headers.get('content-type'), String.fromCharCode.apply(null, new Uint8Array(b.slice(0, 5)))]})})" % q(href))
+            if res[0] == 400:
+                self.assertEqual(pg.js("document.querySelector('#sch-pdf-all').getAttribute('aria-disabled')"), "true", "no Chrome: the link is disabled")
+            else:
+                self.assertEqual(res, [200, "application/pdf", "%PDF-"])
+                self.assertIsNone(pg.js("document.querySelector('#sch-pdf-all').getAttribute('aria-disabled')"))
+            self.assertEqual(pg.js("window.__fathomErrors"), [])
 
     def test_paste_new_plan_to_server(self) -> None:
         with self.open(APP, "d") as pg:

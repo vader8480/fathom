@@ -16,6 +16,7 @@ import {
   ANNOTATION_LABELS, ANNOTATION_COLORS, MARK_COLOR, NOTE_COLOR, ANNOTATION_COLOR_NAMES, TEXT_SIZES, TEXT_SIZE_LABELS, STROKES, STROKE_LABELS, MIN_ANNOTATION,
   annotationsOf, annotationById, annotationBox, textSizePx, strokePx, inkOn, addAnnotationOps, updateAnnotationOps,
   deleteAnnotationOps, moveAnnotation, moveAnnotationOps, resizeAnnotation, rectFromPoints, simplifyStroke,
+  SHAPE_TYPES, isPointed, shapePath, GRID_PRESETS, gridOf, gridKey, parseGridKey, gridGeometry, gridOps,
 } from './floorplan-core.js';
 import { h, on as listen } from './dom.js';
 import { layoutFor } from './router-core.js';
@@ -40,8 +41,11 @@ const DRAG_SLOP = 5;
 const EXPLORER_KEY = 'plan-unplaced';
 const RUNS_KEY = 'fathom.ui.plan.runs';
 const ANNOS_KEY = 'fathom.ui.plan.annotations';
-const ANNO_TOOLS = [['an-text', 'Text'], ['an-note', 'Note'], ['an-image', 'Image'], ['an-box', 'Box'], ['an-circle', 'Circle'], ['an-draw', 'Draw']];
-const DRAG_TOOLS = ['an-box', 'an-circle', 'an-draw'];
+const ANNO_TOOLS = [['an-text', 'Text'], ['an-note', 'Note'], ['an-image', 'Image'], ['an-box', 'Box'], ['an-circle', 'Circle'],
+  ['an-triangle', 'Triangle'], ['an-halfcircle', 'Half circle'], ['an-polygon', 'Polygon'], ['an-draw', 'Draw']];
+const DRAG_TOOLS = ['an-box', 'an-circle', 'an-triangle', 'an-halfcircle', 'an-draw'];
+const CLOSE_PX = 14;
+let gridSeq = 0;
 const SNAP_PX = 20;
 const LONG_PRESS_MS = 500;
 const CHROME_HINT = 'Needs Chrome on the server';
@@ -185,7 +189,7 @@ export function mount(el, ctx) {
   const btnPaste = h('button', {id: 'fp-paste', type: 'button', class: 'fp-btn', text: 'Paste plan',
     title: 'Paste a floor plan image or SVG from the clipboard (or press Ctrl+V / \u2318V on the plan)'});
   const btnAnnotate = h('button', {id: 'fp-annotate', type: 'button', class: 'fp-btn', 'aria-pressed': 'false', 'aria-controls': 'fp-anbar', text: 'Annotate',
-    title: 'Add text, sticky notes, images, boxes, circles and drawings'});
+    title: 'Add text, sticky notes, images, shapes and drawings'});
   const devSelect = h('select', {id: 'fp-dev-plan', 'aria-label': 'Sample plan'});
   const devAdd = h('button', {type: 'button', class: 'fp-btn', text: 'Add plan'});
   const btnCal = h('button', {id: 'fp-calibrate', type: 'button', class: 'fp-btn', 'aria-pressed': 'false', text: 'Calibrate'});
@@ -234,7 +238,9 @@ export function mount(el, ctx) {
   const annoTexts = h('div', {class: 'fp-an-texts'});
   const annoEl = h('div', {class: 'fp-annos'}, [annoImgs, annoSvg, annoTexts]);
   const anSelEl = h('div', {class: 'fp-ansel'});
-  const world = h('div', {class: 'fp-world'}, [img, annoEl, runsSvg, overlay, labelsEl, markersEl, handlesEl, anSelEl]);
+  const gridSvg = svgEl('svg', {class: 'fp-grid', 'aria-hidden': 'true'});
+  const gridPat = 'fp-grid-pat-' + (++gridSeq);
+  const world = h('div', {class: 'fp-world'}, [img, gridSvg, annoEl, runsSvg, overlay, labelsEl, markersEl, handlesEl, anSelEl]);
   const empty = h('div', {class: 'fp-empty', hidden: true});
   // Plan image state: a skeleton under the (hidden) image while it loads, an inline error with
   // Retry over the canvas when it fails. Markers stay usable in both.
@@ -270,7 +276,9 @@ export function mount(el, ctx) {
     ANNO_TOOLS.map(function (t) {
       if (t[0] === 'an-image') return h('label', {for: 'fp-anno-file', class: 'fp-btn fp-antool', 'data-tool': t[0], title: 'Place an image or photo', text: t[1]});
       return h('button', {type: 'button', class: 'fp-btn fp-antool', 'data-tool': t[0], 'aria-pressed': 'false', text: t[1]});
-    }).concat([annoFile, h('button', {type: 'button', class: 'fp-btn fp-icon', 'data-act': 'close-anbar', 'aria-label': 'Close annotation tools', text: '\u00d7'})]));
+    }).concat([annoFile,
+      h('button', {type: 'button', id: 'fp-anno-finish', class: 'fp-btn fp-primary', 'data-act': 'finish-polygon', hidden: true, text: 'Finish'}),
+      h('button', {type: 'button', class: 'fp-btn fp-icon', 'data-act': 'close-anbar', 'aria-label': 'Close annotation tools', text: '\u00d7'})]));
   const annoPanel = h('div', {class: 'fp-pop fp-runpanel fp-annopanel', id: 'fp-annopanel', hidden: true, role: 'region', 'aria-label': 'Annotation'});
   const pastePop = h('div', {class: 'fp-pop fp-pastepop', hidden: true, role: 'dialog', 'aria-label': 'Paste'});
   const viewport = h('div', {class: 'fp-viewport', role: 'application', tabindex: '0',
@@ -432,7 +440,7 @@ export function mount(el, ctx) {
     btnAnnotate.hidden = ro;
     btnAnnotate.disabled = ro || !fp;
     if ((ro || !fp) && (S.anBar || isAnnoTool(S.tool))) closeAnBar();
-    btnLayers.disabled = !fp || !((fp.layers && fp.layers.length) || annotationsOf(fp).length);
+    btnLayers.disabled = !fp;
     btnZoomIn.disabled = btnZoomOut.disabled = btnFit.disabled = !fp;
     // image
     empty.hidden = !!fp;
@@ -456,6 +464,9 @@ export function mount(el, ctx) {
       annoSvg.setAttribute('width', sz.w);
       annoSvg.setAttribute('height', sz.h);
       annoSvg.setAttribute('viewBox', '0 0 ' + sz.w + ' ' + sz.h);
+      gridSvg.setAttribute('width', sz.w);
+      gridSvg.setAttribute('height', sz.h);
+      gridSvg.setAttribute('viewBox', '0 0 ' + sz.w + ' ' + sz.h);
       markersEl.style.width = sz.w + 'px';
       markersEl.style.height = sz.h + 'px';
       img.alt = 'Floor plan: ' + fp.name;
@@ -467,6 +478,7 @@ export function mount(el, ctx) {
     renderMarkers();
     renderDevList();
     renderLayers();
+    renderGrid();
     renderAnnos();
     renderOverlay();
     renderRuns();
@@ -611,7 +623,17 @@ export function mount(el, ctx) {
     const fp = plan();
     const nAnnos = fp ? annotationsOf(fp).length : 0;
     const layers = (fp && fp.layers) || [];
-    if (!fp || (!layers.length && !nAnnos)) { layersPop.hidden = true; btnLayers.setAttribute('aria-expanded', 'false'); return; }
+    if (!fp) { layersPop.hidden = true; btnLayers.setAttribute('aria-expanded', 'false'); return; }
+    // The grid is part of the plan (shared, exported), so only editors change it, on a calibrated plan.
+    const g = gridOf(fp);
+    const calibrated = metersPerPx(fp) != null;
+    const opts = [h('option', {value: '', text: 'Off', selected: !g})];
+    const presets = GRID_PRESETS.slice();
+    if (g && !presets.some(function (p) { return gridKey(p) === gridKey(g); })) presets.push(g);
+    presets.forEach(function (p) { opts.push(h('option', {value: gridKey(p), text: gridKey(p), selected: !!g && gridKey(p) === gridKey(g)})); });
+    layersPop.appendChild(h('div', {class: 'fp-layer fp-gridrow'}, [h('label', {for: 'fp-grid', text: 'Grid'}),
+      h('select', {id: 'fp-grid', 'data-grid': '1', disabled: readOnly() || (!calibrated && !g)}, opts)]));
+    if (!calibrated) layersPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-grid-hint', text: 'Calibrate the plan to draw a grid.'}));
     // Annotations are a view preference (remembered per browser), so viewers can toggle them too.
     if (nAnnos) {
       const cb = h('input', {type: 'checkbox', id: 'fp-layer-annos', 'data-annos': '1', checked: S.annos});
@@ -623,6 +645,39 @@ export function mount(el, ctx) {
       layersPop.appendChild(h('div', {class: 'fp-layer'}, [cb, h('label', {for: id, text: l.name + (l.count != null ? ' (' + l.count + ')' : '')})]));
     });
     if (harness && layers.length) layersPop.appendChild(h('p', {class: 'fp-hint', text: 'Harness: layer rendering needs the server.'}));
+  }
+
+  // Grid lines every cell through the calibration's first point; hidden while a cell is under
+  // 4 screen px (zoomed far out) so the plan stays readable.
+  function renderGrid() {
+    while (gridSvg.firstChild) gridSvg.removeChild(gridSvg.firstChild);
+    const fp = plan();
+    const geo = fp ? gridGeometry(fp) : null;
+    S.gridStep = geo ? geo.step : 0;
+    gridSvg.setAttribute('data-grid', geo ? gridKey(gridOf(fp)) : '');
+    if (!geo) { gridSvg.style.display = 'none'; return; }
+    const sz = planSize(fp);
+    const sw = Math.max(0.5, Math.min(sz.w, sz.h) * 0.0008);
+    const pat = svgEl('pattern', {id: gridPat, patternUnits: 'userSpaceOnUse', x: geo.x0 % geo.step, y: geo.y0 % geo.step, width: geo.step, height: geo.step});
+    pat.appendChild(svgEl('path', {d: 'M ' + geo.step + ' 0 L 0 0 0 ' + geo.step, class: 'fp-gridline', 'stroke-width': sw}));
+    const defs = svgEl('defs', {});
+    defs.appendChild(pat);
+    gridSvg.appendChild(defs);
+    gridSvg.appendChild(svgEl('rect', {width: sz.w, height: sz.h, fill: 'url(#' + gridPat + ')'}));
+    gridZoom();
+  }
+
+  function gridZoom() {
+    gridSvg.style.display = S.gridStep && S.gridStep * (S.view.k || 1) >= 4 ? '' : 'none';
+  }
+
+  function setGrid(key) {
+    const fp = plan();
+    if (!fp || readOnly()) return;
+    const g = key ? parseGridKey(key) : null;
+    commit(gridOps(doc(), fp.id, g), g ? 'Set the grid to ' + gridKey(g) + ' on ' + fp.name : 'Turned the grid off on ' + fp.name);
+    const sel = layersPop.querySelector('#fp-grid');
+    if (sel) sel.focus();
   }
 
   function renderOverlay() {
@@ -651,10 +706,16 @@ export function mount(el, ctx) {
       }
       S.points.forEach(function (p) { dot(p, 'fp-pathdraft-pt'); });
     } else if (isAnnoTool(S.tool)) {
-      const d = S.anDraft;
-      if (!d || d.pts.length < 2) return;
       const color = S.anColor;
       const sw = strokePx(fp, 'medium');
+      if (S.tool === 'an-polygon') {
+        const pts = S.points.map(function (p) { const q = normToImage(fp, p); return q.x + ',' + q.y; });
+        if (pts.length > 1) overlay.appendChild(svgEl('polyline', {class: 'fp-andraft', points: pts.join(' '), style: 'stroke:' + color + ';stroke-width:' + sw + 'px'}));
+        S.points.forEach(function (p, i) { dot(p, i === 0 && S.points.length >= 3 ? 'fp-pathdraft-pt fp-anclose' : 'fp-pathdraft-pt'); });
+        return;
+      }
+      const d = S.anDraft;
+      if (!d || d.pts.length < 2) return;
       if (d.tool === 'an-draw') {
         overlay.appendChild(svgEl('polyline', {class: 'fp-andraft', points: d.pts.map(function (p) { const q = normToImage(fp, p); return q.x + ',' + q.y; }).join(' '),
           style: 'stroke:' + color + ';stroke-width:' + sw + 'px'}));
@@ -663,9 +724,12 @@ export function mount(el, ctx) {
         const a = normToImage(fp, r);
         const b = normToImage(fp, {x: r.x + r.w, y: r.y + r.h});
         const attrs = {class: 'fp-andraft', style: 'stroke:' + color + ';stroke-width:' + sw + 'px'};
+        const sz = planSize(fp);
         overlay.appendChild(d.tool === 'an-box'
           ? svgEl('rect', Object.assign({x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y}, attrs))
-          : svgEl('ellipse', Object.assign({cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, rx: (b.x - a.x) / 2, ry: (b.y - a.y) / 2}, attrs)));
+          : d.tool === 'an-circle'
+            ? svgEl('ellipse', Object.assign({cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, rx: (b.x - a.x) / 2, ry: (b.y - a.y) / 2}, attrs))
+            : svgEl('path', Object.assign({d: shapePath({type: d.tool.slice(3), x: r.x, y: r.y, w: r.w, h: r.h}, sz.w, sz.h)}, attrs)));
       }
     } else if (S.tool) {
       const cls = S.tool === 'calibrate' ? 'fp-calline' : 'fp-mline';
@@ -691,6 +755,7 @@ export function mount(el, ctx) {
     Array.prototype.forEach.call(anBar.querySelectorAll('button.fp-antool'), function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-tool') === S.tool ? 'true' : 'false');
     });
+    anBar.querySelector('#fp-anno-finish').hidden = !(S.tool === 'an-polygon' && S.points.length >= 3);
     viewport.classList.toggle('fp-tool', !!S.tool);
     viewport.classList.toggle('fp-anbar-open', S.anBar);
     crosshair.hidden = !S.tool || !pathForm.hidden || S.tool === 'an-draw';
@@ -710,8 +775,10 @@ export function mount(el, ctx) {
         : 'Path: click to add corners (' + S.points.length + '), double-click or Enter to finish, Esc cancels (Space adds the crosshair point)';
     } else if (S.tool === 'an-text' || S.tool === 'an-note') {
       txt = (S.tool === 'an-text' ? 'Text' : 'Sticky note') + ': tap where it goes (Enter places it at the crosshair), Esc cancels';
-    } else if (S.tool === 'an-box' || S.tool === 'an-circle') {
-      txt = (S.tool === 'an-box' ? 'Box' : 'Circle') + ': drag from corner to corner (a tap makes a small one), Esc cancels';
+    } else if (S.tool === 'an-polygon') {
+      txt = 'Polygon: tap each corner (' + S.points.length + '); tap the first corner, double-click, Enter or Finish to close; Esc cancels';
+    } else if (DRAG_TOOLS.indexOf(S.tool) >= 0 && S.tool !== 'an-draw') {
+      txt = ANNOTATION_LABELS[S.tool.slice(3)] + ': drag from corner to corner (a tap makes a small one), Esc cancels';
     } else if (S.tool === 'an-draw') {
       txt = 'Draw: drag to draw, two fingers pan and zoom; Esc or Draw again when done';
     } else if (fp) {
@@ -1381,6 +1448,8 @@ export function mount(el, ctx) {
       exportPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-export-annos',
         text: S.annos ? 'Includes the annotations.' : 'Without the annotations (show them under Layers to include them).'}));
     }
+    const g = gridOf(fp);
+    if (!missing && g && metersPerPx(fp) != null) exportPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-export-grid', text: 'Includes the ' + gridKey(g) + ' grid.'}));
   }
 
   // One HEAD on the PNG route tells whether the server can rasterise (400 chrome_missing) or lacks the
@@ -1428,6 +1497,7 @@ export function mount(el, ctx) {
   function setView(v, redrawOverlay) {
     S.view = v;
     applyView();
+    gridZoom();
     if (redrawOverlay && S.tool) renderOverlay();
   }
 
@@ -1583,7 +1653,7 @@ export function mount(el, ctx) {
     if (withHeight) el.style.height = (b.h * sz.h) + 'px';
   }
 
-  // A box, circle or drawing plus a wide transparent twin that takes the taps.
+  // A shape or drawing plus a wide transparent twin that takes the taps.
   function shapeEl(fp, a, attrs) {
     const sz = planSize(fp);
     const g = svgEl('g', {class: 'fp-anno fp-an-shape' + (a.fill ? ' fp-an-filled' : '')});
@@ -1596,6 +1666,8 @@ export function mount(el, ctx) {
     }
     if (a.type === 'draw') {
       both('polyline', {points: (a.points || []).map(function (p) { return (p[0] * sz.w) + ',' + (p[1] * sz.h); }).join(' ')});
+    } else if (a.type === 'triangle' || a.type === 'halfcircle' || a.type === 'polygon') {
+      both('path', {d: shapePath(a, sz.w, sz.h)});
     } else {
       const b = annotationBox(a);
       const x = b.x * sz.w, y = b.y * sz.h, w = b.w * sz.w, hh = b.h * sz.h;
@@ -1698,6 +1770,7 @@ export function mount(el, ctx) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.getAttribute('data-act') === 'close-anbar') { closeAnBar(); btnAnnotate.focus(); return; }
+    if (b.getAttribute('data-act') === 'finish-polygon') { finishPolygon(); return; }
     const t = b.getAttribute('data-tool');
     if (t) setTool(t);
   }
@@ -1728,10 +1801,11 @@ export function mount(el, ctx) {
     return res.id;
   }
 
-  // A tap with Text, Note, Box or Circle (Box and Circle: a tap makes a default-size one).
+  // A tap with a tool: Text and Note place one, shapes make a default-size one, Polygon adds a corner.
   function placeAnno(tool, n) {
     const fp = plan();
     if (!fp || readOnly()) return;
+    if (tool === 'an-polygon') { addPolygonPoint(n); return; }
     const one = tool !== 'an-draw';
     if (one) S.tool = '';
     if (tool === 'an-text') {
@@ -1742,17 +1816,46 @@ export function mount(el, ctx) {
       const s = squareish(fp, 0.16, 0.12);
       const at = clampedAt(n, s.w, s.h);
       addAnno({type: 'note', x: at.x, y: at.y, w: s.w, h: s.h, text: '', size: 'm', color: NOTE_COLOR}, 'Added sticky note', {focusText: true});
-    } else if (tool === 'an-box' || tool === 'an-circle') {
+    } else if (DRAG_TOOLS.indexOf(tool) >= 0 && tool !== 'an-draw') {
       const s = squareish(fp, 0.1, 0.1);
       const at = clampedAt({x: n.x - s.w / 2, y: n.y - s.h / 2}, s.w, s.h);
-      addAnno({type: tool.slice(3), x: at.x, y: at.y, w: s.w, h: s.h, color: S.anColor, stroke: 'medium'}, tool === 'an-box' ? 'Added box' : 'Added circle');
+      addAnno({type: tool.slice(3), x: at.x, y: at.y, w: s.w, h: s.h, color: S.anColor, stroke: 'medium'}, 'Added ' + ANNOTATION_LABELS[tool.slice(3)].toLowerCase());
     }
     renderTool();
   }
 
+  // A polygon corner; tapping near the first corner (3+ corners) closes the shape.
+  function addPolygonPoint(n) {
+    const fp = plan();
+    const k = S.view.k || 1;
+    const near = function (p, q) { const a = normToImage(fp, p), b = normToImage(fp, q); return Math.hypot(a.x - b.x, a.y - b.y) * k; };
+    const reach = coarsePointer() ? CLOSE_PX * 1.6 : CLOSE_PX;
+    if (S.points.length >= 3 && near(n, S.points[0]) <= reach) { finishPolygon(); return; }
+    // The second click of a double-click lands on the last corner.
+    if (S.points.length && near(n, S.points[S.points.length - 1]) <= 2) return;
+    S.points.push(n);
+    renderOverlay();
+    renderTool();
+  }
+
+  function finishPolygon() {
+    if (S.tool !== 'an-polygon') return;
+    const pts = S.points.map(function (p) { return [p.x, p.y]; });
+    if (pts.length < 3) { ctx.toast('A polygon needs at least three corners.', 'warn'); return; }
+    S.points = [];
+    S.tool = '';
+    renderOverlay();
+    addAnno({type: 'polygon', points: pts, color: S.anColor, stroke: 'medium'}, 'Added polygon');
+    renderTool();
+  }
+
+  function coarsePointer() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  }
+
   function clampN(n) { return {x: Math.max(0, Math.min(1, n.x)), y: Math.max(0, Math.min(1, n.y))}; }
 
-  // End of a Box / Circle / Draw drag. Drawing stays on for the next stroke.
+  // End of a shape or Draw drag. Drawing stays on for the next stroke.
   function finishDraft(moved, endN) {
     const d = S.anDraft;
     S.anDraft = null;
@@ -1770,7 +1873,7 @@ export function mount(el, ctx) {
     const r = rectFromPoints(d.pts[0], d.pts[d.pts.length - 1]);
     if (r.w < MIN_ANNOTATION || r.h < MIN_ANNOTATION) { placeAnno(d.tool, endN); return; }
     S.tool = '';
-    addAnno({type: d.tool.slice(3), x: r.x, y: r.y, w: r.w, h: r.h, color: S.anColor, stroke: 'medium'}, d.tool === 'an-box' ? 'Added box' : 'Added circle');
+    addAnno({type: d.tool.slice(3), x: r.x, y: r.y, w: r.w, h: r.h, color: S.anColor, stroke: 'medium'}, 'Added ' + ANNOTATION_LABELS[d.tool.slice(3)].toLowerCase());
     renderTool();
   }
 
@@ -1823,15 +1926,19 @@ export function mount(el, ctx) {
           return sw;
         }))]));
     }
-    if (a.type === 'box' || a.type === 'circle' || a.type === 'draw') {
+    if (SHAPE_TYPES.indexOf(a.type) >= 0 || a.type === 'draw') {
       annoPanel.appendChild(h('label', {class: 'fp-runfield'}, [h('span', {text: 'Line'}),
         h('select', {id: 'fp-anno-stroke', 'data-field': 'stroke', 'aria-label': 'Line width'}, Object.keys(STROKES).map(function (k) {
           return h('option', {value: k, text: STROKE_LABELS[k], selected: k === a.stroke});
         }))]));
     }
-    if (a.type === 'box' || a.type === 'circle') {
+    if (SHAPE_TYPES.indexOf(a.type) >= 0) {
       annoPanel.appendChild(h('div', {class: 'fp-checkrow'}, [h('input', {type: 'checkbox', id: 'fp-anno-fill', 'data-field': 'fill', checked: !!a.fill}),
         h('label', {for: 'fp-anno-fill', class: 'fp-check', text: 'Filled'})]));
+    }
+    if (a.type === 'triangle' || a.type === 'halfcircle') {
+      annoPanel.appendChild(h('div', {class: 'fp-poprow'}, [h('button', {type: 'button', class: 'fp-btn', id: 'fp-anno-rotate', 'data-act': 'anno-rotate',
+        'aria-label': 'Rotate a quarter turn clockwise', text: 'Rotate 90\u00b0'})]));
     }
     if (a.type === 'image') {
       const att = attachmentById(a.attachment);
@@ -1872,6 +1979,13 @@ export function mount(el, ctx) {
     const act = b.getAttribute('data-act');
     if (act === 'anno-close') closeAnnoPanel();
     else if (act === 'anno-delete') deleteAnno(id);
+    else if (act === 'anno-rotate') {
+      const a = annotationById(fp, id);
+      if (!a) return;
+      commitAnno(updateAnnotationOps(doc(), fp.id, id, {rotation: ((Number(a.rotation) || 0) + 90) % 360}), 'Rotated ' + ANNOTATION_LABELS[a.type].toLowerCase());
+      const again = annoPanel.querySelector('#fp-anno-rotate');
+      if (again) again.focus();
+    }
   }
 
   function onAnnoPanelInput(e) {
@@ -2274,7 +2388,7 @@ export function mount(el, ctx) {
       if (g.moved && S.anDrag && fp) {
         const v = S.anDrag.value;
         const what = (ANNOTATION_LABELS[g.orig.type] || 'annotation').toLowerCase();
-        commitAnno(updateAnnotationOps(doc(), fp.id, g.id, v.type === 'draw' ? {points: v.points} : {x: v.x, y: v.y, w: v.w, h: v.h}),
+        commitAnno(updateAnnotationOps(doc(), fp.id, g.id, isPointed(v) ? {points: v.points} : {x: v.x, y: v.y, w: v.w, h: v.h}),
           (g.type === 'anmove' ? 'Moved ' : 'Resized ') + what + ' on ' + fp.name);
         if (S.anSel !== g.id) selectAnno(g.id, false); else renderAnnoSel();
       } else {
@@ -2304,6 +2418,7 @@ export function mount(el, ctx) {
 
   function onDblClick(e) {
     if (S.tool === 'paths') { e.preventDefault(); finishPath(); return; }
+    if (S.tool === 'an-polygon') { e.preventDefault(); if (S.points.length >= 3) finishPolygon(); return; }
     const an = !S.tool && !readOnly() ? e.target.closest('.fp-an-text, .fp-an-note') : null;
     if (an) { e.preventDefault(); S.anFocusText = true; selectAnno(an.getAttribute('data-anno'), true); focusAnnoText(); return; }
     const hd = e.target.closest('.fp-handle.fp-corner');
@@ -2464,6 +2579,10 @@ export function mount(el, ctx) {
     }
     if (S.tool === 'paths') {
       if (e.key === 'Enter') { e.preventDefault(); if (S.points.length >= 2) finishPath(); else addPoint(centerNorm()); return; }
+      if (e.key === ' ') { e.preventDefault(); addPoint(centerNorm()); return; }
+    }
+    if (S.tool === 'an-polygon') {
+      if (e.key === 'Enter') { e.preventDefault(); if (S.points.length >= 3) finishPolygon(); else addPoint(centerNorm()); return; }
       if (e.key === ' ') { e.preventDefault(); addPoint(centerNorm()); return; }
     }
     const mk = e.target.closest('.fp-marker');
@@ -2853,6 +2972,7 @@ export function mount(el, ctx) {
 
   function onLayerChange(e) {
     if (e.target.closest('input[data-annos]')) { toggleAnnos(e.target.checked); return; }
+    if (e.target.closest('select[data-grid]')) { setGrid(e.target.value); return; }
     const cb = e.target.closest('input[data-layer]');
     if (!cb) return;
     const name = cb.getAttribute('data-layer');

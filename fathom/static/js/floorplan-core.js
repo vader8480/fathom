@@ -659,13 +659,17 @@ export function clearRouteOps(doc, cableId) {
 }
 
 // ------------------------------------------------------------ annotations
-// `floorplan.annotations[]` (§4.3.11): text, sticky notes, images, boxes, circles and
-// free drawings in normalised plan coordinates. Mirrored by fathom/floorplan.py
+// `floorplan.annotations[]` (§4.3.11): text, sticky notes, images, shapes (box, circle,
+// triangle, half circle, polygon) and free drawings in normalised plan coordinates. Mirrored by fathom/floorplan.py
 // (plan_svg) and fathom/schema.py; the shared numbers are pinned by
 // tests/fixtures/annotation_contract.json.
 
-export const ANNOTATION_TYPES = ['text', 'note', 'image', 'box', 'circle', 'draw'];
-export const ANNOTATION_LABELS = {text: 'Text', note: 'Sticky note', image: 'Image', box: 'Box', circle: 'Circle', draw: 'Drawing'};
+export const ANNOTATION_TYPES = ['text', 'note', 'image', 'box', 'circle', 'triangle', 'halfcircle', 'polygon', 'draw'];
+export const ANNOTATION_LABELS = {text: 'Text', note: 'Sticky note', image: 'Image', box: 'Box', circle: 'Circle',
+  triangle: 'Triangle', halfcircle: 'Half circle', polygon: 'Polygon', draw: 'Drawing'};
+// Outlined shapes (line width, optional fill); triangles and half circles also turn in quarter turns.
+export const SHAPE_TYPES = ['box', 'circle', 'triangle', 'halfcircle', 'polygon'];
+export const ROTATIONS = [0, 90, 180, 270];
 export const ANNOTATION_COLORS = ['#e5484d', '#f5a524', '#f7d154', '#30a46c', '#3e8ef7', '#8e4ec6', '#1b1f2a', '#ffffff'];
 export const ANNOTATION_COLOR_NAMES = {
   '#e5484d': 'Red', '#f5a524': 'Orange', '#f7d154': 'Yellow', '#30a46c': 'Green',
@@ -684,7 +688,14 @@ export const MAX_TEXT = 2000;
 export const MAX_STROKE_POINTS = 600;
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-const BOXED = ['note', 'image', 'box', 'circle'];
+const BOXED = ['note', 'image', 'box', 'circle', 'triangle', 'halfcircle'];
+const POINTED = ['draw', 'polygon'];
+const TURNING = ['triangle', 'halfcircle'];
+
+// Drawings and polygons are point lists; everything else is a box (x, y, w[, h]).
+export function isPointed(a) {
+  return !!a && POINTED.indexOf(a.type) >= 0;
+}
 
 export function annotationsOf(fp) {
   return list(fp && fp.annotations);
@@ -718,7 +729,7 @@ export function inkOn(color) {
 // Bounding box {x, y, w, h} (normalised). Text has no stored height: h is 0.
 export function annotationBox(a) {
   if (!a) return {x: 0, y: 0, w: 0, h: 0};
-  if (a.type === 'draw') {
+  if (isPointed(a)) {
     const pts = list(a.points).map(xy);
     if (!pts.length) return {x: 0, y: 0, w: 0, h: 0};
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -743,9 +754,9 @@ export function cleanAnnotation(a) {
   const type = ANNOTATION_TYPES.indexOf(a.type) >= 0 ? a.type : null;
   if (!type) return null;
   const out = {id: String(a.id || ''), type: type};
-  if (type === 'draw') {
+  if (POINTED.indexOf(type) >= 0) {
     const pts = normPoints(a.points);
-    if (pts.length < 2) return null;
+    if (pts.length < (type === 'polygon' ? 3 : 2)) return null;
     out.points = pts.length > MAX_STROKE_POINTS ? simplifyStroke(pts, 0.0005).slice(0, MAX_STROKE_POINTS) : pts;
   } else {
     out.x = round(clamp01(num(a.x)), 5);
@@ -763,8 +774,13 @@ export function cleanAnnotation(a) {
   } else {
     out.color = HEX_RE.test(String(a.color || '')) ? String(a.color).toLowerCase() : defaultColor(type);
   }
-  if (type === 'box' || type === 'circle' || type === 'draw') out.stroke = STROKES[a.stroke] ? a.stroke : 'medium';
-  if ((type === 'box' || type === 'circle') && a.fill === true) out.fill = true;
+  const shape = SHAPE_TYPES.indexOf(type) >= 0;
+  if (shape || type === 'draw') out.stroke = STROKES[a.stroke] ? a.stroke : 'medium';
+  if (shape && a.fill === true) out.fill = true;
+  if (TURNING.indexOf(type) >= 0) {
+    const r = Number(a.rotation);
+    if (ROTATIONS.indexOf(r) > 0) out.rotation = r;
+  }
   return out;
 }
 
@@ -781,9 +797,9 @@ function annotationsOp(fpId, list_) {
   return {op: 'merge', coll: 'floorplans', id: fpId, value: {annotations: list_}};
 }
 
-// spec {type, x, y, w, h | points, text, size, color, stroke, fill, attachment} -> {ops, id}.
-// A text with no text, a drawing with fewer than two points or an image without an
-// attachment adds nothing.
+// spec {type, x, y, w, h | points, text, size, color, stroke, fill, rotation, attachment} -> {ops, id}.
+// A text with no text, a drawing with fewer than two points, a polygon with fewer than
+// three or an image without an attachment adds nothing.
 export function addAnnotationOps(doc, fpId, spec) {
   const fp = findPlan(doc, fpId);
   if (!fp || !spec) return {ops: [], id: ''};
@@ -817,7 +833,7 @@ export function moveAnnotation(a, dx, dy) {
   const ddx = Math.max(-b.x, Math.min(1 - b.x - b.w, Number(dx) || 0));
   const ddy = Math.max(-b.y, Math.min(1 - b.y - b.h, Number(dy) || 0));
   const out = Object.assign({}, a);
-  if (a.type === 'draw') {
+  if (isPointed(a)) {
     out.points = list(a.points).map(xy).map(function (p) { return [round(p[0] + ddx, 5), round(p[1] + ddy, 5)]; });
   } else {
     out.x = round(b.x + ddx, 5);
@@ -831,10 +847,10 @@ export function moveAnnotationOps(doc, fpId, id, dx, dy) {
   const cur = fp && annotationById(fp, id);
   if (!cur) return [];
   const m = moveAnnotation(cur, dx, dy);
-  return updateAnnotationOps(doc, fpId, id, m.type === 'draw' ? {points: m.points} : {x: m.x, y: m.y});
+  return updateAnnotationOps(doc, fpId, id, isPointed(m) ? {points: m.points} : {x: m.x, y: m.y});
 }
 
-// The annotation fitted to box {x, y, w, h} (normalised): drawings scale their points,
+// The annotation fitted to box {x, y, w, h} (normalised): drawings and polygons scale their points,
 // text keeps its height (only w changes), `aspect` (w/h in normalised units) keeps images in shape.
 export function resizeAnnotation(a, box, aspect) {
   const x = clamp01(num(box.x));
@@ -846,7 +862,7 @@ export function resizeAnnotation(a, box, aspect) {
     if (y + h > 1) { h = 1 - y; w = h * aspect; }
   }
   const out = Object.assign({}, a);
-  if (a.type === 'draw') {
+  if (isPointed(a)) {
     const b = annotationBox(a);
     const sx = b.w > 0 ? w / b.w : 1;
     const sy = b.h > 0 ? h / b.h : 1;
@@ -860,6 +876,93 @@ export function resizeAnnotation(a, box, aspect) {
   out.w = round(w, 5);
   if (a.type !== 'text') out.h = round(h, 5);
   return out;
+}
+
+function pathNum(v) {
+  const r = round(v, 2);
+  return String(r === 0 ? 0 : r);
+}
+
+function pathPt(p) {
+  return pathNum(p[0]) + ' ' + pathNum(p[1]);
+}
+
+// SVG path data, in plan px (plan w x h), of a triangle, half circle or polygon; '' for
+// other types. Rotation 0 points the triangle's apex and the half circle's dome up; each
+// quarter turn is clockwise inside the same box. fathom/floorplan.py draws the same paths.
+export function shapePath(a, w, h) {
+  if (!a) return '';
+  if (a.type === 'polygon') {
+    const pts = list(a.points).map(xy);
+    if (pts.length < 3) return '';
+    return pts.map(function (p, i) { return (i ? 'L ' : 'M ') + pathPt([p[0] * w, p[1] * h]); }).join(' ') + ' Z';
+  }
+  if (TURNING.indexOf(a.type) < 0) return '';
+  const x = num(a.x) * w, y = num(a.y) * h, bw = num(a.w) * w, bh = num(a.h) * h;
+  const r = ROTATIONS.indexOf(Number(a.rotation)) >= 0 ? Number(a.rotation) : 0;
+  if (a.type === 'triangle') {
+    const turn = {
+      0: function (u, v) { return [u, v]; },
+      90: function (u, v) { return [1 - v, u]; },
+      180: function (u, v) { return [1 - u, 1 - v]; },
+      270: function (u, v) { return [v, 1 - u]; },
+    }[r];
+    const pts = [[0.5, 0], [1, 1], [0, 1]].map(function (p) { const q = turn(p[0], p[1]); return [x + q[0] * bw, y + q[1] * bh]; });
+    return 'M ' + pathPt(pts[0]) + ' L ' + pathPt(pts[1]) + ' L ' + pathPt(pts[2]) + ' Z';
+  }
+  const arc = {
+    0: [[x, y + bh], bw / 2, bh, [x + bw, y + bh]],
+    90: [[x, y], bw, bh / 2, [x, y + bh]],
+    180: [[x + bw, y], bw / 2, bh, [x, y]],
+    270: [[x + bw, y + bh], bw, bh / 2, [x + bw, y]],
+  }[r];
+  return 'M ' + pathPt(arc[0]) + ' A ' + pathNum(arc[1]) + ' ' + pathNum(arc[2]) + ' 0 0 1 ' + pathPt(arc[3]) + ' Z';
+}
+
+// --------------------------------------------------------------------- grid
+// `floorplan.grid` {size, unit: m|ft} (§4.3.11): square grid lines every `size` units,
+// through the calibration's first point. Drawn only on a calibrated plan.
+
+export const GRID_PRESETS = [{size: 1, unit: 'ft'}, {size: 2, unit: 'ft'}, {size: 5, unit: 'ft'}, {size: 10, unit: 'ft'},
+  {size: 0.5, unit: 'm'}, {size: 1, unit: 'm'}, {size: 2, unit: 'm'}, {size: 5, unit: 'm'}];
+export const GRID_MIN = 0.01;
+export const GRID_MAX = 1000;
+
+export function gridOf(fp) {
+  const g = fp && fp.grid;
+  if (!g || typeof g !== 'object') return null;
+  const size = Number(g.size);
+  if (!(size >= GRID_MIN && size <= GRID_MAX) || (g.unit !== 'm' && g.unit !== 'ft')) return null;
+  return {size: size, unit: g.unit};
+}
+
+export function gridKey(g) {
+  return g ? g.size + ' ' + g.unit : '';
+}
+
+export function parseGridKey(key) {
+  const m = /^\s*([0-9]*\.?[0-9]+)\s*(m|ft)\s*$/.exec(String(key || ''));
+  return m ? gridOf({grid: {size: Number(m[1]), unit: m[2]}}) : null;
+}
+
+// {step, x0, y0} in plan px (one cell, the origin) or null (no grid, not calibrated).
+export function gridGeometry(fp) {
+  const g = gridOf(fp);
+  const mpp = metersPerPx(fp);
+  if (!g || mpp == null) return null;
+  const step = unitToMeters(g.size, g.unit) / mpp;
+  if (!(step > 0) || !isFinite(step)) return null;
+  const o = normToImage(fp, fp.calibration.p1);
+  return {step: step, x0: o.x, y0: o.y};
+}
+
+export function gridOps(doc, fpId, grid) {
+  const fp = findPlan(doc, fpId);
+  if (!fp) return [];
+  const next = grid ? gridOf({grid: grid}) : null;
+  if (grid && !next) return [];
+  if (JSON.stringify(gridOf(fp)) === JSON.stringify(next) && (next || !fp.grid)) return [];
+  return [{op: 'merge', coll: 'floorplans', id: fpId, value: {grid: next}}];
 }
 
 // Normalised box spanned by two points (drag from one corner to the other).
