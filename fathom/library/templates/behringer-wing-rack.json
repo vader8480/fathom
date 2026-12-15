@@ -1,0 +1,116 @@
+{
+  "id": "behringer-wing-rack",
+  "manufacturer": "Behringer",
+  "model": "WING Rack",
+  "name": "WING Rack",
+  "kind": "console",
+  "brand": "behringer",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR/TRS combo",
+      "count": 24
+    },
+    {
+      "group": "XLR Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 8
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\"",
+      "count": 5
+    },
+    {
+      "group": "AES In",
+      "dir": "in",
+      "medium": "aes3",
+      "connector": "XLR3F",
+      "channels": 2
+    },
+    {
+      "group": "AES Out",
+      "dir": "out",
+      "medium": "aes3",
+      "connector": "XLR3M",
+      "channels": 2
+    },
+    {
+      "group": "AES50",
+      "dir": "io",
+      "medium": "aes50",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B",
+        "C"
+      ],
+      "channels": 48
+    },
+    {
+      "group": "StageConnect",
+      "dir": "io",
+      "medium": "other",
+      "connector": "XLR3F",
+      "channels": 32
+    },
+    {
+      "group": "Expansion Card",
+      "dir": "io",
+      "medium": "other",
+      "channels": 64
+    },
+    {
+      "group": "MIDI",
+      "dir": "io",
+      "medium": "midi",
+      "connector": "DIN5",
+      "names": [
+        "In",
+        "Out"
+      ]
+    },
+    {
+      "group": "GPIO",
+      "dir": "io",
+      "medium": "gpio",
+      "connector": "TRS 1/4\"",
+      "count": 2
+    },
+    {
+      "group": "USB Audio",
+      "dir": "io",
+      "medium": "usb",
+      "connector": "USB-B",
+      "channels": 48
+    },
+    {
+      "group": "USB Host",
+      "dir": "io",
+      "medium": "usb",
+      "connector": "USB-A"
+    },
+    {
+      "group": "Ethernet",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45",
+      "count": 2
+    }
+  ],
+  "tags": [
+    "console",
+    "aes50"
+  ],
+  "source_url": "https://www.behringer.com/en/products/0604-AAE",
+  "notes": "Rack height is not stated on the product page, so no RU is set; set it on the device. Each GPIO TRS jack carries two GPIOs. StageConnect is Behringer's 32-channel digital link over a balanced XLR cable (12 V supplied); Fathom has no StageConnect medium, so it is 'other'."
+}

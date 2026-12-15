@@ -22,6 +22,9 @@ volunteers.
 - **Viewer** (`/p/<project>`): the rendered map per room, device pages (the
   QR target), read-only patch tables. Hover or tap a card for details, click
   to light every path it is part of.
+- **Device labels**: QR labels at true size for the Brady M511 (seven
+  cartridge sizes) or on Avery 5160 / 8160 Letter sheets (30 per page, with a
+  start position to reuse a partly used sheet), from Schedules › Labels.
 - **Builds**: dated packages (maps, schedules as CSV, label sheet, rack and
   floor-plan SVGs, device pages, QR codes, report, zip) for handing out.
 - **CLI**: everything from the terminal (`fathom build`, `fathom trace
@@ -196,9 +199,13 @@ shows what changes.
   each with a colour and line style: `fathom vocab`.
 - Status `installed`, `planned`, `spare`, `retired`; builds and schedules
   can be cut to *as built* or *planned*.
-- **Equipment library**: 57 starter templates (consoles, stage boxes,
+- **Equipment library**: 76 built-in templates (consoles, stage boxes,
   wireless, amps, switchers, routers, cameras, projectors, lighting desks and
-  fixtures, switches, control processors …) with real port lists. Add your
+  fixtures, switches, control processors …) with real port lists, including
+  church staples checked against the manufacturer's published specs
+  (Behringer X32 Rack / Compact, S16, WING Rack; Allen & Heath SQ-6 / SQ-7;
+  Shure QLXD4 / SLXD4; ChamSys QuickQ 10 / 20 / 30; QSC K8.2 / K10.2 / K12.2;
+  PTZOptics Move 4K). Add your
   own globally (`<data>/library/*.json`), per project, or from a directory
   (`FATHOM_LIBRARY`). `fathom library list -q rio`.
 - **Device type presets**: *Add gear* opens on a searchable, grouped list of

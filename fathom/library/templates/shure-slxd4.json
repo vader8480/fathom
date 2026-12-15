@@ -1,0 +1,47 @@
+{
+  "id": "shure-slxd4",
+  "manufacturer": "Shure",
+  "model": "SLXD4",
+  "name": "SLXD4",
+  "kind": "wireless_rx",
+  "brand": "shure",
+  "ru": 1,
+  "width": "half",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Antenna",
+      "dir": "in",
+      "medium": "rf",
+      "connector": "BNC",
+      "names": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "group": "XLR Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M"
+    },
+    {
+      "group": "1/4\" Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    },
+    {
+      "group": "Network",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45"
+    }
+  ],
+  "tags": [
+    "wireless"
+  ],
+  "source_url": "https://pubs.shure.com/view/guide/SLXD/en-US.pdf"
+}
