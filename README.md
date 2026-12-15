@@ -268,16 +268,27 @@ shows what changes.
   duplicate one.
 - **Project gallery**: Home › Projects groups projects into folders (shared
   by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
-  signed-in only…* and *Who has access…*. Folders never change access and deleting
+  signed-in only…*, *Members only…* (admins) and *Who has access…*. Folders never change access and deleting
   one never deletes a project. *Who has access* spells out the real access:
   admins always have full access, every signed-in account can view every
-  project (per-project roles under Settings › Users only raise or lower
-  editing), and share links or the server-wide public viewer
+  project unless it is members only (per-project roles under Settings ›
+  Users otherwise only raise or lower editing), and share links or the server-wide public viewer
   (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make signed-in
   only* (API: `make-private`) revokes the project's share links (Undo brings
   them back). It does not hide the project from signed-in accounts and does
-  not change who can edit: Fathom has no per-project "no access" role. It is
-  not available with sign-in off or with the public viewer on.
+  not change who can edit. It is not available with sign-in off or with
+  the public viewer on.
+- **Members only** (admins, card ⋯ *Members only…*; API
+  `/api/v2/projects/<n>/members-only`): off by default. When on, only admins
+  and the accounts with a role set for that project (Settings › Users ›
+  Access) can find or open it; everyone else, signed in or not, gets "not
+  found" in the app, the API, listings, search, exports, label codes,
+  inventory and the public viewer. It needs sign-in on and no active share
+  link (revoke them first), and no link can be created or brought back while
+  it is on. Turning it on asks for the project name. Browsers drop their
+  cached pages and stored data for projects that leave the list and on Log
+  out, and members-only projects are never kept for offline use; copies
+  already downloaded or exported cannot be recalled.
   *Undo* / *Redo* (or Ctrl/⌘+Z) step back through folder changes, moves,
   Move to trash and Restore made in this tab; a step someone else's change
   overtook is refused, never forced. Admins also get *Move to trash…* on
@@ -411,6 +422,7 @@ $FATHOM_DATA/
   projects/<name>/history/                   index.jsonl, ops/<rev>.json, snap/<rev>.json
   projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make signed-in only revoked
   projects/<name>/folder.json                the gallery folder the project is in
+  projects/<name>/access.json                present when the project is members only
   builds/<name>/<YYYY-MM-DD_HHMMSS>_<slug>/  build packages (below)
 ```
 
@@ -572,5 +584,8 @@ Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.
   SCP, Videohub, Q-SYS QRC) are opt-in, read-only and limited to the hosts
   you list. There is no monitoring, no scheduled scan, no subnet sweep and
   no sACN / Art-Net polling; lighting data is still an import-from-dump path.
+- Members only is enforced by Fathom only: copies already downloaded,
+  exported or backed up stay readable, admins always see every project, and
+  with sign-in off it cannot be turned on.
 - Port counts of templates marked "not verified" come from general
   knowledge; check them against the datasheet.
