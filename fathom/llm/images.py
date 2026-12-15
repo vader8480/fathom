@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import ipaddress
 import json
+import os
 import re
-import threading
 import time
 import urllib.parse
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..project import data_root
 from . import config as llm_config
 from .base import ImagePart, LLMError
 from .providers import PROVIDERS
@@ -98,28 +101,36 @@ def check_consent(consent: Any, dest: Dict[str, Any], what: str = "the photos", 
                          {"scope": scope})
 
 
-_USED: Dict[str, float] = {}
-_USED_LOCK = threading.Lock()
 CONSENT_TTL = 6 * 3600.0
+
+
+def _consent_dir() -> Path:
+    return data_root() / "tmp" / "consents"
 
 
 def claim_consent(consent: Any) -> None:
     """One provider request per consent: the consent carries a one-time ``nonce``; a reused one is 409 ``consent_used``.
 
-    Kept in memory only (a restart forgets the nonces, which at worst allows one more request for a consent the user gave).
+    Claimed by creating ``<FATHOM_DATA>/tmp/consents/<sha256>`` exclusively, so every worker process sees it; markers
+    older than ``CONSENT_TTL`` are swept on the next claim.
     """
     nonce = consent.get("nonce") if isinstance(consent, dict) else None
     if not isinstance(nonce, str) or not re.match(r"^[A-Za-z0-9_-]{8,80}$", nonce):
         raise SendError(400, "the consent has no one-time id; confirm again", "consent_required")
-    now = time.monotonic()
-    with _USED_LOCK:
-        for k in [k for k, t in _USED.items() if now - t > CONSENT_TTL]:
-            _USED.pop(k, None)
-        if nonce in _USED:
-            raise SendError(409, "this consent was already used for one request; confirm again to send again", "consent_used")
-        if len(_USED) >= 10000:
-            _USED.pop(next(iter(_USED)))
-        _USED[nonce] = now
+    root = _consent_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for old in root.iterdir():
+        try:
+            if now - old.stat().st_mtime > CONSENT_TTL:
+                old.unlink()
+        except OSError:
+            pass
+    try:
+        fd = os.open(str(root / hashlib.sha256(nonce.encode("ascii")).hexdigest()), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        raise SendError(409, "this consent was already used for one request; confirm again to send again", "consent_used") from None
+    os.close(fd)
 
 
 def sniff(data: bytes) -> str:

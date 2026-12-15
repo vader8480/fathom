@@ -514,6 +514,9 @@ class Helper(unittest.TestCase):
                 st, _, b = self.read(self.FILES, cons, hint="sanctuary")
                 self.assertEqual((st, jbody(b)["code"]), (409, "consent_used"), "the same consent never sends twice")
                 self.assertEqual(rec.calls, [])
+            markers = list((data / "tmp" / "consents").iterdir())
+            self.assertEqual(len(markers), 1, "the claim is on disk, so every worker process sees it")
+            self.assertEqual(markers[0].read_bytes(), b"")
 
     def test_failures_are_not_retried_and_need_a_new_consent(self):
         with temp_data_dir() as data:
