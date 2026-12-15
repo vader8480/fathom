@@ -234,7 +234,7 @@ def access_summary(project: str, *, users: List[Dict[str, Any]], env_admins: Lis
                    shares: Dict[str, Dict[str, Any]], revoked: Dict[str, Any], now: str, show_names: bool,
                    effective_role: Any) -> Dict[str, Any]:
     """Who can open ``project`` right now, from the existing role model (no new access rules)."""
-    groups: Dict[str, List[str]] = {"admin": [], "editor": [], "viewer": []}
+    groups: Dict[str, List[str]] = {"admin": [], "editor": [], "viewer": [], "none": []}
     disabled = 0
     for u in users:
         if u.get("disabled"):
@@ -261,7 +261,8 @@ def access_summary(project: str, *, users: List[Dict[str, Any]], env_admins: Lis
     private = auth_enabled and not public_view and not active
     return {
         "project": project, "auth_enabled": auth_enabled, "public_view": public_view, "private": private,
-        "admin": group("admin"), "editor": group("editor"), "viewer": group("viewer"), "disabled": disabled, "overrides": overrides,
+        "admin": group("admin"), "editor": group("editor"), "viewer": group("viewer"), "no_access": len(groups["none"]),
+        "disabled": disabled, "overrides": overrides,
         "share_links": links, "active_links": len(active),
         "make_private": support,
         "revoked": {"count": len(revoked.get("shares") or {}), "at": revoked.get("at") or "", "by": revoked.get("by") or ""},

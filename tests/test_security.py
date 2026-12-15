@@ -68,6 +68,8 @@ SPEC_ROLES = {
     ("DELETE", "/api/v2/folders/{}"): "editor", ("PUT", "/api/v2/projects/{}/folder"): "editor",
     ("GET", "/api/v2/projects/{}/access"): "editor", ("POST", "/api/v2/projects/{}/make-private"): "editor",
     ("POST", "/api/v2/projects/{}/make-private/undo"): "editor",
+    ("GET", "/api/v2/projects/{}/members-only"): "admin",
+    ("PUT", "/api/v2/projects/{}/members-only"): "admin",
     ("POST", "/api/v2/projects/{}/imports"): "editor", ("DELETE", "/api/v2/projects/{}/imports/{}"): "editor",
     ("GET", "/api/v2/projects/{}/imports/{}/inspect"): "viewer", ("POST", "/api/v2/projects/{}/imports/preview"): "editor",
     ("GET", "/api/v2/projects/{}/imports/templates/{}/{}.csv"): "viewer",

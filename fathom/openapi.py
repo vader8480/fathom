@@ -184,6 +184,17 @@ def _components() -> Dict[str, Any]:
         "Folder": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 60, "description": "unique (case-insensitive)"},
                                                      "id": {"type": "string", "description": "create only: recreate a deleted folder under this id (f-xxxxxxxx)"}}},
         "ProjectFolder": {"type": "object", "properties": {"folder": {"type": "string", "description": "folder id (f-xxxxxxxx); '' = No folder"}}},
+        "MembersOnlySet": {"type": "object", "required": ["enabled", "confirm"], "properties": {
+            "enabled": {"type": "boolean"}, "confirm": {"type": "string", "description": "the project name"}}},
+        "MembersOnly": {"type": "object", "required": ["project", "members_only", "supported", "blockers", "members"], "properties": {
+            "project": {"type": "string"}, "members_only": {"type": "boolean"}, "at": {"type": "string"}, "by": {"type": "string"},
+            "supported": {"type": "boolean", "description": "true when nothing blocks turning it on"},
+            "blockers": {"type": "array", "items": {"type": "object", "description": "{code: auth_off | active_links, reason}"}},
+            "members": {"type": "array", "items": {"type": "object", "description": "{username, role (viewer | editor), disabled}: explicit per-project roles"}},
+            "admins": {"type": "object", "description": "{count, names}: always full access"},
+            "non_members": {"type": "integer", "description": "enabled non-admin accounts without a role on this project (no access while on)"},
+            "active_links": {"type": "array", "items": {"type": "object"}}, "auth_enabled": {"type": "boolean"}, "public_view": {"type": "boolean"},
+            "offline_note": {"type": "string"}}},
         "Access": {"type": "object", "required": ["project", "auth_enabled", "public_view", "private", "make_private"], "properties": {
             "project": {"type": "string"}, "auth_enabled": {"type": "boolean"}, "public_view": {"type": "boolean"},
             "private": {"type": "boolean", "description": "sign-in on, public viewer off and no active share link"},

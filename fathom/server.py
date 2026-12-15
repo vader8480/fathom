@@ -336,11 +336,17 @@ class Request:
         return str((self.user or {}).get("username") or "")
 
     def role_for(self, project: str = "") -> str:
+        """Role on ``project``; ``"none"`` on a members-only project the caller is not a member of (FR-ACC-02)."""
+        from .access import members_only
         from .users import effective_role
 
+        restricted = bool(project) and members_only(project)
         if self.user is None:
-            return "viewer"
-        return effective_role(self.user, project)
+            return "none" if restricted else "viewer"
+        return effective_role(self.user, project, restricted)
+
+    def can_see(self, project: str) -> bool:
+        return self.role_for(project) != "none"
 
 
 class Response:
@@ -1167,6 +1173,8 @@ def _doc_for_query(req: Request) -> Optional[Dict[str, Any]]:
     name = req.query.get("project") or ""
     if not name:
         return None
+    if not req.can_see(name):
+        raise ApiError(404, "project not found", "not_found")
     return _load(_project_dir(name))[0]
 
 
@@ -1267,11 +1275,14 @@ def r_projects_v2(req: Request) -> Response:
     from .users import role_at_least
 
     rows = []
-    names = list_projects()
+    from .access import members_only
+
+    names = [n for n in list_projects() if req.can_see(n)]
     folders = folder_map(names)
     for n in names:
         info = project_info_v2(n)
         info["role"] = req.role_for(n)
+        info["members_only"] = members_only(n)
         info.update(_lock_flags(n))
         info["folder"] = folders.get(n, "")
         if role_at_least(info["role"], "editor"):
@@ -1332,6 +1343,7 @@ def r_room_save_starter(req: Request) -> Response:
     from .starters import StarterError, save_starter
 
     pdir = _project_dir(req.params["name"])
+    _guard_open(pdir)
     doc, _ = _load(pdir)
     room = _room_or_404(doc, req.params["room"])
     body = req.json()
@@ -1606,9 +1618,13 @@ def r_code_lookup(req: Request) -> Response:
     from .project import find_by_short_code
     from .users import role_at_least
 
-    hit = find_by_short_code(req.params["code"])
+    from .access import members_only
+
+    hit = find_by_short_code(req.params["code"], visible=req.can_see)
     if hit is None or not role_at_least(req.role_for(hit["project"]), "viewer"):
         raise ApiError(404, "not_found", "not_found")
+    if members_only(hit["project"]):
+        return Response.json(hit, headers={"Cache-Control": "private, no-store", "X-Fathom-Restricted": "1"})
     return Response.json(hit)
 
 
@@ -1835,7 +1851,7 @@ def r_code_redirect(req: Request) -> Response:
     from .project import find_by_short_code
     from .users import role_at_least
 
-    hit = find_by_short_code(req.params["code"])
+    hit = find_by_short_code(req.params["code"], visible=req.can_see)
     if hit is None or not role_at_least(req.role_for(hit["project"]), "viewer"):
         return _not_found_page(req, "No device has that code", "The label may belong to another Fathom server, or the device was removed.")
     root = req.script_root or ""
@@ -1960,6 +1976,23 @@ def _read_shares(pdir: Path) -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def _guard_open(pdir: Path) -> None:
+    """409 ``members_only`` for writes that would let outsiders in. Call under ``project_lock`` (FR-ACC-04)."""
+    from .access import AccessError, guard_open
+
+    try:
+        guard_open(pdir.name)
+    except AccessError as exc:
+        raise ApiError(exc.status, str(exc), exc.code)
+
+
+def _active_shares(pdir: Path) -> Dict[str, Dict[str, Any]]:
+    from .history import utc_now
+
+    now = utc_now()
+    return {k: v for k, v in _read_shares(pdir).items() if not (str(v.get("expires") or "") and str(v.get("expires")) < now)}
+
+
 def _write_shares(pdir: Path, data: Dict[str, Dict[str, Any]]) -> None:
     tmp = pdir / ".shares.json.tmp"
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -1985,6 +2018,7 @@ def r_shares_create(req: Request) -> Response:
         raise ApiError(400, f"scope must be one of {', '.join(SHARE_SCOPES)}", "bad_enum")
     share = {"label": str(body.get("label") or ""), "created": utc_now(), "expires": str(body.get("expires") or ""), "by": req.username, "scope": scope}
     with project_lock(pdir):
+        _guard_open(pdir)
         data = _read_shares(pdir)
         data[token] = share
         _write_shares(pdir, data)
@@ -2012,11 +2046,14 @@ _SHARE_SOP_OK = re.compile(r"^(sop(/.*)?|files/.*)$")
 
 
 def _share_lookup(token: str) -> Tuple[str, Dict[str, Any]]:
+    from .access import members_only
     from .history import utc_now
 
     for n in list_projects():
         s = _read_shares(projects_root() / n).get(token)
         if s is not None:
+            if members_only(n):
+                return "", {}
             exp = str(s.get("expires") or "")
             if exp and exp < utc_now():
                 return "", {}
@@ -2050,7 +2087,7 @@ def _gallery_error(exc: Any) -> ApiError:
 def r_folders(req: Request) -> Response:
     from .gallery import list_folders
 
-    return Response.json({"folders": list_folders(list_projects())})
+    return Response.json({"folders": list_folders([n for n in list_projects() if req.can_see(n)])})
 
 
 @route("POST", "/api/v2/folders", role="editor", summary="Create a gallery folder ({name}; {id} recreates a deleted folder under its old id)",
@@ -2087,7 +2124,10 @@ def r_folder_delete(req: Request) -> Response:
     if get_folder(fid) is None:
         raise ApiError(404, "folder not found", "not_found")
     names = list_projects()
-    blocked = [n for n in members(fid, names) if not role_at_least(req.role_for(n), "editor")]
+    inside = members(fid, names)
+    if any(not req.can_see(n) for n in inside):
+        raise ApiError(403, "this folder holds a members-only project you are not a member of; an admin can delete it", "forbidden")
+    blocked = [n for n in inside if not role_at_least(req.role_for(n), "editor")]
     if blocked:
         raise ApiError(403, "you are a viewer on " + ", ".join(blocked) + "; an admin or an editor of those projects can delete this folder", "forbidden")
     try:
@@ -2115,13 +2155,18 @@ def r_project_folder(req: Request) -> Response:
 
 
 def _access(req: Request, pdir: Path) -> Dict[str, Any]:
+    from .access import members_only
     from .gallery import access_summary, read_revoked
     from .history import utc_now
     from .users import auth_enabled, effective_role, env_users, list_users, public_view
 
-    return access_summary(pdir.name, users=list_users(), env_admins=[u for u, _ in env_users()], auth_enabled=auth_enabled(),
-                          public_view=public_view(), shares=_read_shares(pdir), revoked=read_revoked(pdir), now=utc_now(),
-                          show_names=req.role_for(pdir.name) == "admin", effective_role=effective_role)
+    restricted = members_only(pdir.name)
+    out = access_summary(pdir.name, users=list_users(), env_admins=[u for u, _ in env_users()], auth_enabled=auth_enabled(),
+                         public_view=public_view(), shares=_read_shares(pdir), revoked=read_revoked(pdir), now=utc_now(),
+                         show_names=req.role_for(pdir.name) == "admin",
+                         effective_role=lambda u, p: effective_role(u, p, restricted))
+    out["members_only"] = restricted
+    return out
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + "/access", role="editor",
@@ -2160,6 +2205,7 @@ def r_make_private_undo(req: Request) -> Response:
 
     pdir = _project_dir(req.params["name"])
     with project_lock(pdir):
+        _guard_open(pdir)
         kept = read_revoked(pdir)["shares"]
         if not kept:
             raise ApiError(409, "no revoked share links to bring back", "nothing_to_undo")
@@ -2170,6 +2216,77 @@ def r_make_private_undo(req: Request) -> Response:
         _write_shares(pdir, shares)
         clear_revoked(pdir)
     return Response.json({"restored": restored, "access": _access(req, pdir)})
+
+
+# ---- members only (FR-ACC-01..06, §5.18): opt-in, admin-managed per-project restriction
+
+OFFLINE_NOTE = ("Copies people already downloaded or exported (PDFs, CSVs, label sheets, project.json, backups) and pages a "
+                "browser saved for offline use before this change cannot be recalled; Fathom stops serving the project to "
+                "non-members from now on and asks their browsers to drop cached pages.")
+
+
+def _members_state(pdir: Path) -> Dict[str, Any]:
+    from .access import members_only, read_access
+    from .users import auth_enabled, env_users, list_users, public_view
+
+    name = pdir.name
+    users = list_users()
+    members = sorted(({"username": str(u["username"]), "role": str((u.get("projects") or {})[name]), "disabled": bool(u.get("disabled"))}
+                      for u in users if u.get("role") != "admin" and name in (u.get("projects") or {})), key=lambda m: m["username"].casefold())
+    admins = sorted([str(u["username"]) for u in users if u.get("role") == "admin" and not u.get("disabled")] + [n for n, _ in env_users()],
+                    key=str.casefold)
+    others = sum(1 for u in users if u.get("role") != "admin" and not u.get("disabled") and name not in (u.get("projects") or {}))
+    active = _active_shares(pdir)
+    blockers = []
+    if not auth_enabled():
+        blockers.append({"code": "auth_off", "reason": "Sign-in is off on this server, so everyone is an admin and nobody can be kept out. "
+                                                       "Add a user (Settings \u203a Users) to turn sign-in on first."})
+    if active:
+        blockers.append({"code": "active_links", "reason": f"{len(active)} share link{'' if len(active) == 1 else 's'} still let people in without "
+                                                           "signing in. Revoke them first (Make signed-in only, or Settings \u203a Sharing)."})
+    data = read_access(name)
+    return {
+        "project": name, "members_only": members_only(name), "at": str(data.get("at") or ""), "by": str(data.get("by") or ""),
+        "supported": not blockers, "blockers": blockers, "members": members, "admins": {"count": len(admins), "names": admins},
+        "non_members": others, "active_links": [dict(v, token=k) for k, v in sorted(active.items())],
+        "auth_enabled": auth_enabled(), "public_view": public_view(), "offline_note": OFFLINE_NOTE,
+    }
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/members-only", role="admin",
+       summary="Members only: state, members (explicit per-project roles), admins and what blocks turning it on", tags=["access"], response="MembersOnly")
+def r_members_only(req: Request) -> Response:
+    return Response.json(_members_state(_project_dir(req.params["name"])))
+
+
+@route("PUT", r"/api/v2/projects/" + _NAME + "/members-only", role="admin",
+       summary="Turn Members only on or off ({enabled, confirm: <project name>}); 409 auth_off / active_links", tags=["access"],
+       body="MembersOnlySet", response="MembersOnly")
+def r_members_only_set(req: Request) -> Response:
+    from .access import AccessError, set_members_only
+    from .users import auth_enabled
+
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ApiError(400, "enabled must be true or false", "bad_type")
+    if body.get("confirm") != pdir.name:
+        raise ApiError(400, f"pass confirm: \"{pdir.name}\" (the project name) to change Members only", "confirm")
+
+    def precheck(d: Path) -> None:
+        if not auth_enabled():
+            raise AccessError("sign-in is off on this server, so nobody can be kept out", "auth_off")
+        active = _active_shares(d)
+        if active:
+            raise AccessError(f"revoke the {len(active)} active share link(s) first", "active_links",
+                              extra={"active_links": [dict(v, token=k) for k, v in sorted(active.items())]})
+
+    try:
+        set_members_only(pdir.name, enabled, by=req.username, precheck=precheck if enabled else None)
+    except AccessError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, details=exc.extra or None)
+    return Response.json(_members_state(pdir))
 
 
 # ---- SOP pages (§4.3.15, §5.15)
@@ -4324,7 +4441,7 @@ def r_meta(req: Request) -> Response:
 
 @route("GET", "/api/projects", role="viewer", summary="v1 project list", tags=["v1"])
 def r_projects(req: Request) -> Response:
-    return Response.json({"projects": [project_info(n) for n in list_projects()]})
+    return Response.json({"projects": [project_info(n) for n in list_projects() if req.can_see(n)]})
 
 
 @route("POST", "/api/projects", role="editor", summary="v1 create project", tags=["v1"], body="ProjectCreate")
@@ -4941,7 +5058,8 @@ def dispatch(req: Request) -> Response:
 
     needed = rt.role
     if needed != "public":
-        anonymous_ok = needed == "viewer" and public_view() and req.path.startswith(_PUBLIC_VIEW_PREFIXES)
+        project = req.params.get("name", "")
+        anonymous_ok = needed == "viewer" and public_view() and req.path.startswith(_PUBLIC_VIEW_PREFIXES) and req.role_for(project) != "none"
         if req.user is None and not anonymous_ok:
             if req.method == "GET" and rt.page == "app" and req.wants_html():
                 nxt = quote(req.script_root + req.path, safe="")
@@ -4951,13 +5069,23 @@ def dispatch(req: Request) -> Response:
                 hdrs["WWW-Authenticate"] = 'Basic realm="Fathom"'
             raise ApiError(401, "authentication required", "auth_required", headers=hdrs)
         if req.user is not None and needed in ("viewer", "editor", "admin"):
-            if not role_at_least(req.role_for(req.params.get("name", "")), needed):
+            role = req.role_for(project)
+            if role == "none":
+                raise ApiError(404, "project not found", "not_found")
+            if not role_at_least(role, needed):
                 raise ApiError(403, f"needs the {needed} role", "forbidden")
     return rt.handler(req)
 
 
 def _finish(req: Request, resp: Response) -> Response:
+    from .access import members_only
+
     h = resp.headers
+    project = (req.params or {}).get("name") if req.route is not None else None
+    if project and members_only(str(project)):
+        # FR-ACC-05: never kept by browsers, proxies or the service worker.
+        h["Cache-Control"] = "private, no-store"
+        h["X-Fathom-Restricted"] = "1"
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("Referrer-Policy", "same-origin")
     h.setdefault("X-Frame-Options", "SAMEORIGIN")

@@ -32,9 +32,10 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from .model import Project, project_from_dict, slug
+from .users import drop_project_roles
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 SAMPLES_DIR = PACKAGE_DIR / "samples"
@@ -507,14 +508,16 @@ def _parse_utc(text: str) -> Optional[float]:
 # ------------------------------------------------------------- short codes
 
 
-def find_by_short_code(code: str) -> Optional[Dict[str, Any]]:
-    """Scan every live project for a device with ``short_code`` (any case, with or without the dash)."""
+def find_by_short_code(code: str, visible: Optional[Callable[[str], bool]] = None) -> Optional[Dict[str, Any]]:
+    """Scan every live project (only those ``visible(name)`` accepts) for a device with ``short_code`` (any case, with or without the dash)."""
     from . import schema
 
     want = schema.parse_short_code(code)
     if not want:
         return None
     for name in list_projects():
+        if visible is not None and not visible(name):
+            continue
         pf = find_project_file(projects_root() / name)
         if pf is None:
             continue
@@ -609,7 +612,10 @@ def new_project(name_or_path: str, template: str = "blank", org: str = "", force
         project_dir = projects_root() / raw
     if project_dir.exists() and any(project_dir.iterdir()) and not force:
         raise SystemExit(f"error: {project_dir} exists and is not empty (use --force to overwrite project.json)")
+    fresh = not (project_dir.exists() and any(project_dir.iterdir()))
     project_dir.mkdir(parents=True, exist_ok=True)
+    if fresh and project_dir.parent == projects_root():
+        drop_project_roles(project_dir.name)
     (project_dir / "exports").mkdir(exist_ok=True)
     if template == "blank":
         from .schema import new_doc
