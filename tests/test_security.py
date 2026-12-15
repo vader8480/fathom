@@ -107,6 +107,9 @@ SPEC_ROLES = {
     # inventory photo import (FR-INV-14..16)
     ("GET", "/api/v2/projects/{}/inventory/photo-import"): "viewer", ("POST", "/api/v2/projects/{}/inventory/photo-import"): "editor",
     ("POST", "/api/v2/projects/{}/inventory/photo-import/apply"): "editor",
+    # documentation import (FR-IMP-14..18)
+    ("GET", "/api/v2/projects/{}/doc-import"): "viewer", ("POST", "/api/v2/projects/{}/doc-import/inspect"): "editor",
+    ("POST", "/api/v2/projects/{}/doc-import/read"): "editor", ("POST", "/api/v2/projects/{}/doc-import/apply"): "editor",
     ("GET", "/api/v2/projects/{}/pages"): "viewer", ("POST", "/api/v2/projects/{}/pages/preview"): "editor",
     ("GET", "/api/v2/projects/{}/pages/{}"): "viewer", ("PUT", "/api/v2/projects/{}/pages/{}"): "editor",
     ("DELETE", "/api/v2/projects/{}/pages/{}"): "editor", ("POST", "/api/v2/projects/{}/pages/{}/move"): "editor",

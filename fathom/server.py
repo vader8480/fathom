@@ -96,6 +96,8 @@ SHELL_ASSETS = [
     "static/js/views-sop.js", "static/css/sop.css", "static/icons/icon-192.png", "manifest.webmanifest",
     "static/js/speech.js", "static/js/assistant-core.js", "static/css/assistant.css",
     "static/js/photo-import.js", "static/js/photo-import-core.js", "static/css/photo-import.css",
+    "static/js/doc-import.js", "static/js/doc-import-core.js", "static/css/doc-import.css",
+    "static/js/image-consent.js", "static/js/image-consent-core.js",
 ]
 SCHEDULE_KINDS = ("patch", "cables", "ip", "dmx", "bom", "inventory", "racks", "labels")
 _STATUS_TEXT = {
@@ -4758,6 +4760,105 @@ def r_photo_import_apply(req: Request) -> Response:
     return Response.json({"revision": res["revision"], "applied": len(ops), "devices": [op["id"] for op in ops], "units": plan["units"],
                           "summary": plan["summary"], "ops": ops, "rebased": res["rebased"], "problems": res["problems"]},
                          headers={"ETag": f'"r{res["revision"]}"'})
+
+
+# ---- documentation import (FR-IMP-14..18, §5.10.3)
+
+
+def _doc_import_room(doc: Dict[str, Any], room: Any) -> str:
+    """Room id for the import (default room when empty); 404 for an unknown room."""
+    from .assistant_draft import resolve_room
+    from .schema import default_room_id
+
+    if room in (None, ""):
+        return default_room_id(doc) or ""
+    rid = resolve_room(doc, room) if isinstance(room, str) else None
+    if not rid:
+        raise ApiError(404, "unknown room", "not_found", {"room": room})
+    return rid
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/doc-import", role="viewer",
+       summary="Documentation import: local reading, the Helper's availability and where documents would be sent", tags=["imports"])
+def r_doc_import_status(req: Request) -> Response:
+    from .doc_import import status
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    return Response.json(status(doc, req.role_for(pdir.name)))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/inspect", role="editor",
+       summary="What the files hold (kinds, PDF pages with thumbnails, sheets, unsupported formats); no model, no write",
+       tags=["imports"], body="DocImportFiles")
+def r_doc_import_inspect(req: Request) -> Response:
+    from .doc_import import DocImportError, decode_files, inspect
+
+    body = req.json()
+    try:
+        out = inspect(decode_files(body.get("files")), thumbs=body.get("thumbs", True) is not False)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("files", None)
+    return Response.json(out)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/read", role="editor",
+       summary="Read documents into device and connection candidates (local, or the Helper after a one-time consent); nothing is saved",
+       tags=["imports"], body="DocImportRead")
+def r_doc_import_read(req: Request) -> Response:
+    from .doc_import import DocImportError, decode_files, read_assistant, read_local
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    mode = str(body.get("mode") or "local")
+    if mode not in ("local", "assistant"):
+        raise ApiError(400, "mode must be local or assistant", "bad_enum")
+    try:
+        room = _doc_import_room(doc, body.get("room"))
+        room_name = next((str(r.get("name") or r.get("id")) for r in doc.get("rooms") or [] if isinstance(r, dict) and r.get("id") == room), "")
+        files = decode_files(body.get("files"))
+        if mode == "local":
+            res = read_local(doc, files, room)
+        else:
+            res = read_assistant(doc, files, role=req.role_for(pdir.name), consent=body.get("consent"), hint=str(body.get("hint") or ""),
+                                 room=room, room_name=room_name)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("files", None)
+    res["room"] = room
+    res["base_revision"] = _rev(doc)
+    return Response.json(res)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/apply", role="editor",
+       summary="Add the selected documentation-import devices and connections (one revision, history source import)",
+       tags=["imports"], body="DocImportApply")
+def r_doc_import_apply(req: Request) -> Response:
+    from .doc_import import DocImportError, build_ops
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _doc_import_room(doc, body.get("room"))
+    names = [str(n)[:80] for n in body.get("files") or [] if isinstance(n, str)][:8]
+    source_note = ("Imported from " + ", ".join(names)) if names else ""
+    try:
+        plan = build_ops(doc, body.get("devices"), body.get("connections"), room, str(body.get("status") or ""), source_note)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    base = body.get("base_revision")
+    base = _rev(doc) if base is None else _int(base, -1)
+    ops = _lock_guard_ops(req, doc, plan["ops"])
+    nd, nc = len(plan["devices"]), len(plan["cables"])
+    what = f"{nd} device{'s' if nd != 1 else ''}, {nc} connection{'s' if nc != 1 else ''}"
+    res = _changes(req, pdir, ops, base, f"Import documentation{': ' + ', '.join(names) if names else ''} ({what})", "import")
+    return Response.json({"revision": res["revision"], "applied": len(ops), "devices": plan["devices"], "cables": plan["cables"],
+                          "skipped": plan["skipped"], "summary": plan["summary"], "ops": ops, "rebased": res["rebased"],
+                          "problems": res["problems"]}, headers={"ETag": f'"r{res["revision"]}"'})
 
 
 # ---- builds
