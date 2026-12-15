@@ -514,7 +514,7 @@ export function mount(el, ctx) {
     const list = e.model_suggestions || [];
     if (!list.length || e.status === 'unresolved' || e.status === 'ignored') return null;
     return memo('model:' + e.id, function () {
-      const c = suggestionControl(list, { label: e.label, readOnly: ro(), pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({}); } : null });
+      const c = suggestionControl(list, { label: e.label, readOnly: ro(), pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({ ledWall: false }); } : null });
       S.models[e.id] = c;
       return c.el;
     });

@@ -99,7 +99,7 @@ export const VIEWS = {
   rooms: { label: 'Rooms', module: './page-room.js', export: 'mount', css: PAGE_CSS.concat(['page-room.css']) },
   plan: { label: 'Plan', module: './floorplan.js', export: 'mount', css: ['plan.css', 'explorer.css'] },
   racks: { label: 'Racks', module: './rack.js', export: 'mount', css: ['plan.css', 'explorer.css', 'entity-header.css', 'datatable.css', 'rack.css'] },
-  devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css']) },
+  devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css', 'ledwall.css']) },
   inventory: { label: 'Inventory', module: './inventory.js', export: 'mount', css: ['plan.css', 'datatable.css', 'inventory.css'] },
   files: { label: 'Files', module: './files.js', export: 'mount', css: ['plan.css', 'datatable.css', 'files.css'] },
   schedules: { label: 'Schedules', module: './schedules.js', export: 'mount', css: ['plan.css', 'datatable.css', 'schedules.css'] },
@@ -461,6 +461,27 @@ function presetsPanel(ctx, opts, onReady) {
   };
 }
 
+// LED wall tab of the Add gear dialog: the ledwall.js form (loaded on first use) → template.
+function ledWallPanel(ctx) {
+  const root = h('div', { class: 'lw-panel' }, h('p', { class: 'muted' }, 'Loading\u2026'));
+  let mod = null;
+  let form = null;
+  const doc = ctx.store ? ctx.store.doc : null;
+  const ready = Promise.all([import('./ledwall.js'), ensureCss('ledwall.css')]).then(function (r) {
+    mod = r[0];
+    root.textContent = '';
+    form = mod.mountWallForm(root, { doc: doc, units: doc && doc.settings ? doc.settings.units : 'metric', showName: true });
+  }, function (e) { root.textContent = errMsg(e); });
+  return {
+    el: root,
+    focus: function () { ready.then(function () { if (form) form.focus(); }); },
+    result: function () {
+      const r = form ? form.result() : null;
+      return r ? mod.wallTemplate(r.name, r.wall) : null;
+    },
+  };
+}
+
 function makePickTemplate(getCtx) {
   return function pickTemplate(opts) {
     opts = opts || {};
@@ -476,7 +497,22 @@ function makePickTemplate(getCtx) {
     let dlg = null;
     let createBtn = null;
     const hasPresets = !!(ctx.api && ctx.api.presets);
-    let tab = hasPresets && readTab() !== 'library' ? 'presets' : 'library';
+    const hasWall = opts.ledWall !== false && (!opts.kind || opts.kind === 'display');
+    const saved = readTab();
+    let tab = saved === 'ledwall' && hasWall ? 'ledwall' : (hasPresets && saved !== 'library' ? 'presets' : 'library');
+    let wall = null;
+    const wallHost = h('div', { class: 'pf-panel lw-host' });
+    wallHost.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && createBtn && !createBtn.hidden) { e.preventDefault(); createBtn.click(); }
+    });
+    function wallPanel() {
+      if (!wall && hasWall) { wall = ledWallPanel(ctx); wallHost.appendChild(wall.el); }
+      return wall;
+    }
+    function current() {
+      if (tab === 'ledwall') return wallPanel() ? wall.result() : null;
+      return presets ? presets.result() : null;
+    }
     const presets = hasPresets ? presetsPanel(ctx, opts, {
       step: function (s) { if (createBtn) createBtn.hidden = s !== 'form'; },
       create: function () { if (dlg && createBtn && !createBtn.hidden) createBtn.click(); },
@@ -485,19 +521,23 @@ function makePickTemplate(getCtx) {
     const tabs = h('div', { class: 'pf-tabs', role: 'tablist' });
     function renderTabs() {
       tabs.innerHTML = '';
-      [['presets', 'Presets'], ['library', 'Library']].forEach(function (t) {
+      [['presets', 'Presets'], ['library', 'Library'], ['ledwall', 'LED wall']].forEach(function (t) {
         if (t[0] === 'presets' && !presets) return;
+        if (t[0] === 'ledwall' && !hasWall) return;
         tabs.appendChild(h('button', { type: 'button', role: 'tab', class: 'pf-tab' + (tab === t[0] ? ' on' : ''), 'aria-selected': tab === t[0] ? 'true' : 'false', onclick: function () { setTab(t[0]); } }, t[1]));
       });
       if (presets) presets.el.hidden = tab !== 'presets';
       libraryPanel.hidden = tab !== 'library';
-      if (createBtn) createBtn.hidden = !(tab === 'presets' && presets && !presets.el.querySelector('.pf-form').hidden);
+      wallHost.hidden = tab !== 'ledwall';
+      if (tab === 'ledwall') wallPanel();
+      if (createBtn) createBtn.hidden = !(tab === 'ledwall' || (tab === 'presets' && presets && !presets.el.querySelector('.pf-form').hidden));
     }
     function setTab(t) {
       tab = t;
       writeTab(t);
       renderTabs();
       if (t === 'library') setTimeout(function () { input.focus(); }, 20);
+      else if (t === 'ledwall') wallPanel().focus();
       else if (presets) presets.focus();
     }
     function renderChips() {
@@ -542,17 +582,17 @@ function makePickTemplate(getCtx) {
     load();
     return openDialog({
       title: 'Add gear', wide: true,
-      body: h('div', { class: 'pf-root' }, [presets ? tabs : null, presets ? presets.el : null, libraryPanel]),
+      body: h('div', { class: 'pf-root' }, [presets || hasWall ? tabs : null, presets ? presets.el : null, libraryPanel, hasWall ? wallHost : null]),
       onOpen: function (d) {
         dlg = d;
         createBtn = d.box.querySelector('footer button.primary');
         renderTabs();
-        setTimeout(function () { if (tab === 'library') input.focus(); else if (presets) presets.focus(); }, 25);
+        setTimeout(function () { if (tab === 'library') input.focus(); else if (tab === 'ledwall') wallPanel().focus(); else if (presets) presets.focus(); }, 25);
       },
-      buttons: [{ label: 'Cancel', value: null }].concat(presets ? [{
+      buttons: [{ label: 'Cancel', value: null }].concat(presets || hasWall ? [{
         label: 'Create device', primary: true,
-        validate: function () { return !!presets.result(); },
-        value: function () { return { preset: presets.result() }; },
+        validate: function () { return !!current(); },
+        value: function () { return { preset: current() }; },
       }] : []),
     }).then(function (id) {
       if (!id) return null;

@@ -212,6 +212,15 @@ shows what changes.
   The same presets are `Generic` templates in the library (`generic-ups`,
   `generic-switch-24`, …) and work as a `kind` in device CSV imports
   (`ups`, `pdu`, `network switch`, `access point` …). `GET /api/v2/presets`.
+- **LED walls**: the *LED wall* tab of *Add gear* takes a panel (model,
+  pixels, and optionally size, power and weight from its data sheet — Fathom
+  ships no panel catalogue and leaves blank specs unknown) and columns ×
+  rows, previews the grid with resolution, aspect ratio, size, pixel pitch,
+  power, weight and the fit in a processor canvas, and creates one `display`
+  device whose `count` is the number of panels, so the BOM lists every panel.
+  Panels already used in the project can be picked again. The device page's
+  *LED wall* tab edits the wall and exports a pixel map (SVG, or PNG up to
+  16384 px a side) at one file pixel per output pixel.
 - **Racks**: front and rear elevations in 10, 19, 21 or 23 inch widths with
   a form factor, a starting unit, a row, an empty weight and load and power
   limits. Accessories (blank and vent panels, shelves with up to four cells,
@@ -432,7 +441,7 @@ is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
 settings), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
-`bom.py`, `qr.py`, `racks.py` (occupancy, collisions, accessories and
+`bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
 page), `parsers/rackula.py` (Rackula layouts and share links),
@@ -477,6 +486,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/rack-display.js`, `js/rack-display-core.js` | rack block colours, device images, annotations, airflow glyphs; template info from the library |
 | `js/rack-palette.js`, `js/rack-palette-core.js`, `css/rack-palette.css` | rack library palette (search, categories, favourites, recents; prefix `rpal-`) |
 | `js/rack-export.js`, `js/rack-export-core.js`, `css/rack-export.css` | rack export dialog: SVG, PNG 2×, print (prefix `rx-`) |
+| `js/ledwall.js`, `js/ledwall-core.js`, `css/ledwall.css` | LED wall form, grid / resolution preview, pixel map export (prefix `lw-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Discovery, SOPs |
@@ -494,7 +504,7 @@ suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
 `router` (the helper itself), `explorer`, `entity`, `datatable`, `drawer`,
 `search`, `home`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
 `sch`, `inv`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
-`rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`) and the
+`rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`, `ledwall`) and the
 loading / empty / error states (`states_shell`, `states_entity`,
 `states_lists`, `states_canvas`, `states_admin`). UI suites skip without
 Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.

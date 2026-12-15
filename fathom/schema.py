@@ -15,6 +15,7 @@ import re
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .ledwall import led_wall_problems
 from .model import (
     DEFAULT_COLUMNS,
     DEFAULT_FOOTNOTE,
@@ -1647,6 +1648,7 @@ def validate_doc(doc: Doc) -> List[Problem]:
                 if rk.get(f) not in (None, *allowed):
                     P.append(_prob("error", "bad_enum", ref, f"{ref}/rack/{f}", f"rack {f} must be one of {', '.join(allowed)}"))
         P.extend(_device_rack_field_problems(d, ref))
+        P.extend(led_wall_problems(d, ref))
         rt = d.get("routing")
         if isinstance(rt, dict) and rt.get("mode") not in (None, *ROUTING_MODES):
             P.append(_prob("error", "bad_enum", ref, ref + "/routing/mode", f"routing mode must be one of {', '.join(ROUTING_MODES)}"))
@@ -2468,6 +2470,12 @@ JSON_SCHEMA: Dict[str, Any] = {
                          "protocol": {"type": "string", "enum": ["dmx", "sacn", "artnet"]}, "port": _STR}),
             "channels": _arr(_CHANNEL),
             "channel_links": _arr(_CHANNEL_LINK),
+            "led_wall": _obj({
+                "columns": _INT, "rows": _INT,
+                "panel": _obj({"model": _STR, "manufacturer": _STR, "px_w": _INT, "px_h": _INT, "width_mm": _NUM, "height_mm": _NUM,
+                               "power_max_w": _NUM, "power_typ_w": _NUM, "weight_kg": _NUM}, ("px_w", "px_h")),
+                "canvas": _obj({"width": _INT, "height": _INT, "x": _INT, "y": _INT}),
+            }, ("columns", "rows", "panel")),
         }, ("id", "name", "kind", "ports"))),
         "cables": _arr(_obj({
             "id": _ID, "from": _ENDPOINT, "to": _ENDPOINT, "medium": _STR, "tag": _STR, "type": _STR, "length_m": _NUM,

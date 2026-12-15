@@ -13,7 +13,7 @@ const DOT = ' \u00b7 ';
 export const TAB_LABELS = {
   overview: 'Overview', ports: 'Ports', cables: 'Cables', network: 'Network', dmx: 'DMX',
   channels: 'Channels', inventory: 'Inventory', procedures: 'Procedures', files: 'Files',
-  devices: 'Devices', racks: 'Racks', plans: 'Plans', elevation: 'Elevation',
+  devices: 'Devices', racks: 'Racks', plans: 'Plans', elevation: 'Elevation', ledwall: 'LED wall',
 };
 
 const DEVICE_TABS = ['overview', 'ports', 'cables', 'network', 'inventory', 'procedures', 'files'];
@@ -244,6 +244,7 @@ export function deviceTabs(doc, device) {
   const extra = [];
   if (hasDmx(device)) extra.push('dmx');
   if (device && list(device.channels).length) extra.push('channels');
+  if (device && device.led_wall && typeof device.led_wall === 'object') extra.push('ledwall');
   tabs.splice.apply(tabs, [tabs.indexOf('network') + 1, 0].concat(extra));
   return tabs;
 }
