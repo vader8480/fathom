@@ -1344,6 +1344,9 @@ def r_shelf_place(req: Request) -> Response:
     if isinstance(count, bool) or not isinstance(count, int):
         raise ApiError(400, "count must be a whole number", "bad_value")
     room = str(body.get("room") or "")
+    status = str(body.get("status") or "planned")
+    if status not in shelf.PLACE_STATUSES:
+        raise ApiError(400, "status must be planned, spare or installed", "bad_value")
     with shelf.lock():
         doc, _ = _load(pdir)
         item = shelf.get_item(item_id)
@@ -1353,7 +1356,7 @@ def r_shelf_place(req: Request) -> Response:
             raise ApiError(400, f"unknown room '{room}'", "bad_ref")
         draft = (doc.get("settings") or {}).get("inventory_mode") == "draft"
         shelf.check_placement(item, count, force=body.get("force") is True, draft=draft)
-        dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""))
+        dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""), status=status)
         ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
         res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
         saved, _ = _load(pdir)

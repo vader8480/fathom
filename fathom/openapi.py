@@ -173,6 +173,8 @@ def _components() -> Dict[str, Any]:
         "ShelfPlace": {"type": "object", "required": ["item"], "properties": {
             "item": {"type": "string", "pattern": "^it-[a-z0-9]{8}$"}, "count": {"type": "integer", "minimum": 1, "default": 1},
             "room": {"type": "string"}, "name": {"type": "string"},
+            "status": {"type": "string", "enum": ["planned", "spare", "installed"], "default": "planned",
+                       "description": "planned / spare = reserved, installed = installed; all count in a live project"},
             "force": {"type": "boolean", "default": False, "description": "place even when the units are not free (the shelf then shows a conflict)"}}},
         "StarterSave": {"type": "object", "required": ["label"], "properties": {
             "label": {"type": "string", "maxLength": 80, "description": "starter label; the id is user-<slug(label)>"},

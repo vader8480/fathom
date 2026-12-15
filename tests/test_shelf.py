@@ -38,12 +38,13 @@ def _doc(mode=None, devices=None):
 
 
 def _without_access(*projects):
-    """Stand-in for a stricter ``users.effective_role`` (no role on ``projects`` unless admin or
-    invited per project): the shelf must take every visibility decision from that one function."""
+    """Stand-in for a members-only ``users.effective_role``: ``"none"`` on ``projects`` unless admin or
+    invited per project. The shelf must take every visibility decision from that one function and
+    compare against the viewer threshold, not the role's truthiness."""
     def role(user, project=""):
         r = users.effective_role(user, project)
         if project in projects and r != "admin" and project not in ((user or {}).get("projects") or {}):
-            return ""
+            return "none"
         return r
     return mock.patch("fathom.shelf.effective_role", role)
 
@@ -149,10 +150,13 @@ class ShelfModule(unittest.TestCase):
             rows = {r["id"]: r["allocation"] for r in S.listing(admin)["items"]}
             a = rows[pool["id"]]
             self.assertEqual((a["quantity"], a["allocated"], a["available"], a["draft"], a["conflict"]), (10, 9, 1, 8, ""))
+            self.assertEqual((a["installed"], a["reserved"]), (9, 0), "absent status is installed")
             self.assertEqual([(d["project"], d["count"], d["mode"]) for d in a["deployments"]], [("live-a", 4, "live"), ("live-b", 5, "live"), ("drafty", 8, "draft")])
             self.assertEqual(rows[unit["id"]]["conflict"], "", "the draft copy of a serialized unit does not double-book it")
-            install_project(data, "live-c", _doc(devices=[_placed("desk", unit["id"]), _placed("more", pool["id"], count=2)]))
+            install_project(data, "live-c", _doc(devices=[_placed("desk", unit["id"]), _placed("more", pool["id"], count=2, status="spare")]))
             rows = {r["id"]: r["allocation"] for r in S.listing(admin)["items"]}
+            self.assertEqual((rows[pool["id"]]["installed"], rows[pool["id"]]["reserved"]), (9, 2), "spare units are reserved and still count")
+            self.assertEqual((S.listing(admin)["totals"]["installed"], S.listing(admin)["totals"]["reserved"]), (11, 2))
             self.assertEqual(rows[unit["id"]]["conflict"], "double_booked")
             self.assertEqual((rows[pool["id"]]["allocated"], rows[pool["id"]]["available"], rows[pool["id"]]["conflict"]), (11, -1, "over_allocated"))
             self.assertEqual(S.listing(admin)["totals"]["conflicts"], 2)
@@ -252,6 +256,7 @@ class ShelfApi(unittest.TestCase):
             st, h, r = self.req("POST", "/api/v2/projects/proj/shelf/place", {"item": pool["id"], "count": 4, "room": "main"})
             self.assertEqual(st, 201, r)
             self.assertEqual((r["mode"], r["allocation"]["allocated"], r["allocation"]["available"]), ("live", 4, 2))
+            self.assertEqual((r["value"]["status"], r["allocation"]["reserved"], r["allocation"]["installed"]), ("planned", 4, 0), "a placement starts reserved")
             self.assertEqual(h["etag"], '"r%d"' % r["revision"])
             _, _, proj = self.req("GET", "/api/v2/projects/proj")
             dev = next(d for d in proj["doc"]["devices"] if d["id"] == r["device"])
@@ -266,7 +271,8 @@ class ShelfApi(unittest.TestCase):
             self.assertEqual((st, r2["allocation"]["conflict"], r2["allocation"]["available"]), (201, "over_allocated", -1))
             self.assertNotEqual(r2["device"], r["device"])
             for bad, code in (({"item": pool["id"], "count": 0}, 400), ({"item": pool["id"], "count": "2"}, 400),
-                              ({"item": "it-00000000"}, 404), ({"item": pool["id"], "room": "nope"}, 400)):
+                              ({"item": "it-00000000"}, 404), ({"item": pool["id"], "room": "nope"}, 400),
+                              ({"item": pool["id"], "status": "retired"}, 400)):
                 with self.subTest(bad=bad):
                     self.assertEqual(self.req("POST", "/api/v2/projects/proj/shelf/place", bad)[0], code)
 

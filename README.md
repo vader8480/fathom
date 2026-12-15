@@ -238,7 +238,8 @@ shows what changes.
   condition, location (its own location tree), vendor, cost and purchase
   date. *Place in this project* (or the *Equipment shelf* tab of Add gear)
   adds a device linked by `inventory.item` with a unit `count`; the shelf
-  counts units in live projects as in use, never units in draft projects
+  counts units in live projects as assigned: *reserved* while the device
+  is planned or spare, *installed* once it is installed. It never counts units in draft projects
   (`settings.inventory_mode: "draft"`) or retired devices, and warns before
   over-allocating or double-booking a serialized unit. Units in projects you
   cannot see count but stay anonymous. Stable links: `/shelf/<item-id>`.

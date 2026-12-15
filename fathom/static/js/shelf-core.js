@@ -21,8 +21,9 @@ function alloc(item) {
   const a = (item && item.allocation) || {};
   const qty = int(a.quantity !== undefined ? a.quantity : item && item.quantity, 1);
   const allocated = int(a.allocated, 0);
+  const installed = int(a.installed, 0);
   return {
-    quantity: qty, allocated: allocated, available: a.available !== undefined ? int(a.available, qty - allocated) : qty - allocated,
+    quantity: qty, allocated: allocated, installed: installed, reserved: a.reserved !== undefined ? int(a.reserved, 0) : allocated - installed, available: a.available !== undefined ? int(a.available, qty - allocated) : qty - allocated,
     draft: int(a.draft, 0), hidden: int(a.hidden, 0), conflict: str(a.conflict), deployments: list(a.deployments),
   };
 }
@@ -36,28 +37,40 @@ export function shelfStatus(item) {
   return a.allocated > 0 ? 'in-use' : 'free';
 }
 
-export const STATUS_LABELS = { free: 'Free', 'in-use': 'In use', over: '\u26A0 Over-allocated', double: '\u26A0 Double-booked', archived: 'Archived' };
+export const STATUS_LABELS = { free: 'Free', 'in-use': 'Assigned', over: '\u26A0 Over-allocated', double: '\u26A0 Double-booked', archived: 'Archived' };
 
-// "3 of 10 free", "None free (2 over)", "Free", "On a live project".
+// "3 of 10 free", "None free (2 over)", "Free", "Installed", "Reserved".
 export function availabilityText(item) {
   const a = alloc(item);
   if (isSerialized(item) && a.quantity === 1) {
     if (a.conflict === 'double_booked') return 'Double-booked on ' + a.allocated + ' placements';
-    return a.allocated > 0 ? 'In use' : 'Free';
+    if (!a.allocated) return 'Free';
+    return a.installed > 0 ? 'Installed' : 'Reserved';
   }
   if (a.available < 0) return 'None free (' + (-a.available) + ' over)';
   if (a.available === 0) return 'None free';
   return a.available + ' of ' + a.quantity + ' free';
 }
 
+// A placement is *installed* when its device status is installed and *reserved* while it is planned
+// or spare (or any other non-retired status); both count against the shelf in a live project.
+export function placementState(status) {
+  const s = str(status) || 'installed';
+  return s === 'installed' ? 'installed' : 'reserved';
+}
+
+export const STATE_HELP = 'Placed units count as assigned in live projects: reserved while the device is planned or spare, installed once its status is installed. Draft projects never count.';
+
 // Short lines describing where the units are, without naming projects the caller cannot see.
 export function deploymentLines(item) {
   const a = alloc(item);
   const out = a.deployments.map(function (d) {
     const where = (str(d.title) || str(d.project)) + (d.room ? ' \u00b7 ' + d.room : '');
+    const state = placementState(d.status);
+    const tag = d.mode === 'draft' ? ' (draft, not counted)' : state === 'installed' ? ' \u00b7 installed' : ' \u00b7 reserved (' + (str(d.status) || 'planned') + ')';
     return {
-      project: str(d.project), device: str(d.device), draft: d.mode === 'draft',
-      text: (d.count > 1 ? d.count + ' \u00d7 ' : '') + (str(d.name) || str(d.device)) + ' \u2014 ' + where + (d.mode === 'draft' ? ' (draft, not counted)' : ''),
+      project: str(d.project), device: str(d.device), draft: d.mode === 'draft', state: d.mode === 'draft' ? 'draft' : state, status: str(d.status),
+      text: (d.count > 1 ? d.count + ' \u00d7 ' : '') + (str(d.name) || str(d.device)) + ' \u2014 ' + where + tag,
     };
   });
   if (a.hidden > 0) out.push({ project: '', device: '', draft: false, hidden: true, text: a.hidden + (a.hidden === 1 ? ' unit' : ' units') + ' in projects you can\u2019t see' });
@@ -85,7 +98,7 @@ export function shelfRows(items) {
       id: str(it.id), name: str(it.name) || str(it.id), kind: str(it.kind) || 'other',
       make: [str(it.manufacturer), str(it.model)].filter(Boolean).join(' '), manufacturer: str(it.manufacturer), model: str(it.model),
       location: str(it.location_path) || '', condition: str(it.condition), serial: str(it.serial), asset_tag: str(it.asset_tag),
-      quantity: a.quantity, allocated: a.allocated, available: a.available, draft: a.draft, status: st, status_text: STATUS_LABELS[st],
+      quantity: a.quantity, allocated: a.allocated, installed: a.installed, reserved: a.reserved, available: a.available, draft: a.draft, status: st, status_text: STATUS_LABELS[st],
       placed: placedIn(it).join(', '), vendor: str(it.vendor), cost: it.cost === undefined ? '' : it.cost, currency: str(it.currency),
       notes: str(it.notes), archived: !!it.archived, serialized: isSerialized(it), item: it,
     };
@@ -93,13 +106,15 @@ export function shelfRows(items) {
 }
 
 export function shelfTotals(items) {
-  const t = { items: 0, units: 0, allocated: 0, available: 0, conflicts: 0 };
+  const t = { items: 0, units: 0, allocated: 0, installed: 0, reserved: 0, available: 0, conflicts: 0 };
   list(items).forEach(function (it) {
     if (it.archived) return;
     const a = alloc(it);
     t.items += 1;
     t.units += a.quantity;
     t.allocated += a.allocated;
+    t.installed += a.installed;
+    t.reserved += a.reserved;
     t.available += Math.max(0, a.available);
     if (a.conflict) t.conflicts += 1;
   });
@@ -132,7 +147,7 @@ export function placeCheck(item, count, mode) {
       : 'Only ' + free + ' of ' + a.quantity + ' free. Placing ' + n + ' over-allocates the shelf.';
     return { level: 'warn', force: true, text: text };
   }
-  return { level: 'ok', force: false, text: n + ' of ' + Math.max(0, a.available) + ' free will be in use.' };
+  return { level: 'ok', force: false, text: n + ' of ' + Math.max(0, a.available) + ' free will be assigned (reserved until the device is installed).' };
 }
 
 // Depth-first location options: [{id, label, path, depth, temporary, due}].

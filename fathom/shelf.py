@@ -438,6 +438,7 @@ def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Opt
     qty = int(item.get("quantity") or 1)
     live = [p for p in placements if p["mode"] == "live" and p["status"] != "retired"]
     allocated = sum(p["count"] for p in live)
+    installed = sum(p["count"] for p in live if p["status"] == "installed")
     deployments: List[Dict[str, Any]] = []
     hidden = 0
     draft = 0
@@ -457,8 +458,8 @@ def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Opt
         conflict = "double_booked"
     elif allocated > qty:
         conflict = "over_allocated"
-    return {"quantity": qty, "allocated": allocated, "available": qty - allocated, "draft": draft, "hidden": hidden,
-            "conflict": conflict, "deployments": deployments}
+    return {"quantity": qty, "allocated": allocated, "installed": installed, "reserved": allocated - installed,
+            "available": qty - allocated, "draft": draft, "hidden": hidden, "conflict": conflict, "deployments": deployments}
 
 
 def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> Dict[str, Any]:
@@ -466,7 +467,7 @@ def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> D
     data = load()
     place = _placements()
     items = []
-    totals = {"items": 0, "units": 0, "allocated": 0, "available": 0, "conflicts": 0, "archived": 0}
+    totals = {"items": 0, "units": 0, "allocated": 0, "installed": 0, "reserved": 0, "available": 0, "conflicts": 0, "archived": 0}
     for it in data["items"]:
         if it.get("archived"):
             totals["archived"] += 1
@@ -480,6 +481,8 @@ def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> D
             totals["items"] += 1
             totals["units"] += a["quantity"]
             totals["allocated"] += a["allocated"]
+            totals["installed"] += a["installed"]
+            totals["reserved"] += a["reserved"]
             totals["available"] += max(0, a["available"])
             totals["conflicts"] += 1 if a["conflict"] else 0
     return {"items": items, "locations": data["locations"], "totals": totals}
@@ -514,9 +517,14 @@ def _free_id(doc: Dict[str, Any], base: str) -> str:
     return f"{base}-{n}"
 
 
-def device_for(item: Dict[str, Any], doc: Dict[str, Any], *, count: int = 1, room: str = "", name: str = "") -> Dict[str, Any]:
+PLACE_STATUSES = ("planned", "spare", "installed")
+
+
+def device_for(item: Dict[str, Any], doc: Dict[str, Any], *, count: int = 1, room: str = "", name: str = "",
+               status: str = "planned") -> Dict[str, Any]:
     """The device a placement adds: the item's library template when it has one, else a bare device;
-    ``inventory.item`` links it back. Never carries a ``short_code`` (the project assigns its own)."""
+    ``inventory.item`` links it back. ``status`` starts ``planned`` (reserved) unless the caller says
+    ``spare`` or ``installed``. Never carries a ``short_code`` (the project assigns its own)."""
     label = (name or item.get("name") or "Device").strip()[:120]
     dev_id = _free_id(doc, _slug(label))
     t = library.get_template(str(item.get("template") or ""), doc) if item.get("template") else None
@@ -538,6 +546,7 @@ def device_for(item: Dict[str, Any], doc: Dict[str, Any], *, count: int = 1, roo
         if item.get(k) not in (None, ""):
             inv[k] = item[k]
     dev["inventory"] = inv
+    dev["status"] = status if status in PLACE_STATUSES else "planned"
     dev.pop("short_code", None)
     return dev
 

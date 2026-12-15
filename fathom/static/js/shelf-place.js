@@ -3,7 +3,7 @@
 // store as a remote op. Used by the shelf view and by the Add gear dialog's Equipment shelf tab.
 // openPlaceDialog(ctx, item, {room}) → Promise<device id | null>.
 import {h} from './dom.js';
-import {availabilityText, isSerialized, placeCheck} from './shelf-core.js';
+import {availabilityText, isSerialized, placeCheck, STATE_HELP} from './shelf-core.js';
 
 function errMsg(e) { return (e && (e.message || String(e))) || 'Could not place the item'; }
 
@@ -37,6 +37,11 @@ export function openPlaceDialog(ctx, item, opts) {
     return h('option', {value: r.id, selected: r.id === defaultRoom(ctx, opts.room)}, r.name);
   }));
   const name = h('input', {type: 'text', id: 'shf-place-name', value: item.name || '', autocomplete: 'off', maxlength: 120});
+  const status = h('select', {id: 'shf-place-status'}, [
+    h('option', {value: 'planned', selected: true}, 'Reserved (planned)'),
+    h('option', {value: 'spare'}, 'Reserved (spare)'),
+    h('option', {value: 'installed'}, 'Installed'),
+  ]);
   const check = h('p', {id: 'shf-place-check', class: 'shf-check', role: 'status'});
   const force = h('input', {type: 'checkbox', id: 'shf-place-force'});
   const forceRow = h('label', {class: 'shf-force', for: 'shf-place-force', hidden: true}, [force, ' Place anyway (the shelf will show a conflict)']);
@@ -61,8 +66,10 @@ export function openPlaceDialog(ctx, item, opts) {
       field('shf-place-name', 'Device name', name),
       field('shf-place-room', 'Room', room),
       field('shf-place-count', serial ? 'Units (serialized: one)' : 'Units', count),
+      field('shf-place-status', 'Status', status),
     ]),
     check, forceRow,
+    h('p', {class: 'shf-hint', id: 'shf-place-help'}, STATE_HELP),
   ]);
   return Promise.resolve(ctx.openDialog({
     title: 'Place from the shelf',
@@ -76,7 +83,7 @@ export function openPlaceDialog(ctx, item, opts) {
         if (last.force && !force.checked) { force.focus(); return false; }
         return true;
       },
-      value: function () { return {item: item.id, count: parseInt(count.value, 10) || 1, room: room.value, name: name.value.trim(), force: !!force.checked}; },
+      value: function () { return {item: item.id, count: parseInt(count.value, 10) || 1, room: room.value, name: name.value.trim(), status: status.value, force: !!force.checked}; },
     }],
   })).then(function (body) {
     if (!body) return null;

@@ -1,5 +1,5 @@
 // Equipment shelf view (SPEC §6.17, FR-SHELF): the organisation-wide inventory shared by every
-// project, in the shared DataTable with live "in use / free" counts, conflict chips, archived
+// project, in the shared DataTable with live "installed / reserved / free" counts, conflict chips, archived
 // items, an item dialog (where it is placed, Copy link, Place in this project, Edit, Archive,
 // Delete for good) and a location tree editor. Shelf edits need the server-wide editor role;
 // placing needs editor on the current project. Route: #/<project>/<room>/shelf[/<item>].
@@ -7,7 +7,7 @@ import {h, on} from './dom.js';
 import {createTable} from './datatable.js';
 import {emptyState, inlineError, skeleton} from './feedback.js';
 import {
-  availabilityText, deploymentLines, deviceHash, isSerialized, itemPayload, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATUS_LABELS,
+  availabilityText, deploymentLines, deviceHash, isSerialized, itemPayload, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATE_HELP, STATUS_LABELS,
 } from './shelf-core.js';
 import {inventoryMode, openPlaceDialog} from './shelf-place.js';
 
@@ -27,10 +27,10 @@ export function mount(el, ctx) {
   let table = null;
   let builtKey = '';
 
-  function shelfRole() { return (S.data && S.data.role) || 'viewer'; }
+  function shelfRole() { return S.data && S.data.role ? S.data.role : 'none'; }
   function canEdit() { return !!ctx.api && roleAtLeast(shelfRole(), 'editor'); }
   function isAdmin() { return !!ctx.api && roleAtLeast(shelfRole(), 'admin'); }
-  function canPlace() { return !!ctx.api && !!ctx.store && !ctx.store.readOnly && roleAtLeast(ctx.role || 'viewer', 'editor'); }
+  function canPlace() { return !!ctx.api && !!ctx.store && !ctx.store.readOnly && roleAtLeast(ctx.role || 'none', 'editor'); }
   function route() { return ctx.route && typeof ctx.route === 'object' ? ctx.route : null; }
   function routed() { const r = route(); return !!r && r.view === 'shelf' && typeof ctx.setParams === 'function'; }
   function query() { const r = route(); return (r && r.query) || {}; }
@@ -45,7 +45,7 @@ export function mount(el, ctx) {
   const root = h('div', {class: 'shf-root'}, [
     h('div', {class: 'shf-head'}, [
       h('h1', {class: 'shf-title'}, 'Equipment shelf'),
-      h('p', {class: 'shf-sub'}, 'Gear the whole organisation shares, outside any one project. Units placed in live projects count as in use; draft projects never do.'),
+      h('p', {class: 'shf-sub', id: 'shf-help'}, 'Gear the whole organisation shares, outside any one project. ' + STATE_HELP),
     ]),
     summary, tableHost,
   ]);
@@ -85,8 +85,8 @@ export function mount(el, ctx) {
   function renderSummary() {
     const t = S.data && S.data.totals ? S.data.totals : shelfTotals(items());
     summary.innerHTML = '';
-    [['items', 'Items', t.items], ['units', 'Units tracked', t.units], ['allocated', 'In live projects', t.allocated],
-      ['available', 'Free to use', t.available], ['conflicts', 'Conflicts', t.conflicts]].forEach(function (x) {
+    [['items', 'Items', t.items], ['units', 'Units tracked', t.units], ['installed', 'Installed', t.installed],
+      ['reserved', 'Reserved', t.reserved], ['available', 'Free to use', t.available], ['conflicts', 'Conflicts', t.conflicts]].forEach(function (x) {
       summary.appendChild(h('div', {class: 'shf-tile' + (x[0] === 'conflicts' && x[2] ? ' shf-tile-warn' : ''), 'data-k': x[0]}, [
         h('div', {class: 'shf-tile-n', text: String(x[2] || 0)}), h('div', {class: 'shf-tile-l', text: x[1]}),
       ]));
@@ -104,7 +104,9 @@ export function mount(el, ctx) {
     {key: 'serial', header: 'Serial'},
     {key: 'asset_tag', header: 'Asset tag'},
     {key: 'quantity', header: 'Qty', align: 'right', value: function (r) { return r.quantity; }},
-    {key: 'allocated', header: 'In use', align: 'right', value: function (r) { return r.allocated; }},
+    {key: 'allocated', header: 'Assigned', align: 'right', value: function (r) { return r.allocated; }},
+    {key: 'installed', header: 'Installed', align: 'right', value: function (r) { return r.installed; }},
+    {key: 'reserved', header: 'Reserved', align: 'right', value: function (r) { return r.reserved; }},
     {key: 'available', header: 'Free', align: 'right', value: function (r) { return r.available; },
       cell: function (r) { return h('span', {class: 'shf-free' + (r.available < 0 ? ' shf-neg' : ''), text: r.serialized ? availabilityText(r.item) : String(r.available)}); },
       csv: function (r) { return r.available; }},
@@ -236,7 +238,7 @@ export function mount(el, ctx) {
     const st = item.archived ? 'archived' : (item.allocation && item.allocation.conflict === 'double_booked' ? 'double' : item.allocation && item.allocation.conflict ? 'over' : '');
     const lines = deploymentLines(item);
     const deps = h('ul', {id: 'shf-deployments', class: 'shf-deps'}, lines.length ? lines.map(function (l) {
-      const label = h('span', null, l.text);
+      const label = h('span', null, [l.state === 'installed' || l.state === 'reserved' ? h('span', {class: 'shf-chip shf-chip-' + l.state, text: l.state === 'installed' ? 'Installed' : 'Reserved'}) : null, ' ', l.text]);
       if (l.project && l.device) {
         return h('li', {class: l.draft ? 'shf-dep-draft' : ''}, h('a', {href: deviceHash(l.project, l.device), class: 'shf-dep-link'}, label));
       }

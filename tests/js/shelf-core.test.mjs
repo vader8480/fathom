@@ -17,7 +17,13 @@ test('status and availability text', () => {
   assert.equal(core.availabilityText(pool({ allocated: 10, available: 0 })), 'None free');
   assert.equal(core.availabilityText(pool({ allocated: 12, available: -2 })), 'None free (2 over)');
   assert.equal(core.availabilityText(unit()), 'Free');
-  assert.equal(core.availabilityText(unit({ allocated: 1, available: 0 })), 'In use');
+  assert.equal(core.availabilityText(unit({ allocated: 1, available: 0 })), 'Reserved', 'a planned or spare placement reserves the unit');
+  assert.equal(core.availabilityText(unit({ allocated: 1, installed: 1, available: 0 })), 'Installed');
+  assert.equal(core.STATUS_LABELS['in-use'], 'Assigned');
+  assert.equal(core.placementState('installed'), 'installed');
+  assert.equal(core.placementState(''), 'installed', 'absent status is installed');
+  assert.equal(core.placementState('spare'), 'reserved');
+  assert.equal(core.placementState('planned'), 'reserved');
   assert.equal(core.availabilityText(unit({ allocated: 2, available: -1, conflict: 'double_booked' })), 'Double-booked on 2 placements');
 });
 
@@ -30,12 +36,16 @@ test('deployment lines never name hidden projects', () => {
     ],
   });
   const lines = core.deploymentLines(it);
-  assert.deepEqual(lines.map((l) => l.text), ['4 \u00d7 Mics \u2014 Campus \u00b7 main', '2 \u00d7 M \u2014 rehearsal (draft, not counted)', '3 units in projects you can\u2019t see']);
+  assert.deepEqual(lines.map((l) => l.text), ['4 \u00d7 Mics \u2014 Campus \u00b7 main \u00b7 installed', '2 \u00d7 M \u2014 rehearsal (draft, not counted)', '3 units in projects you can\u2019t see']);
+  assert.deepEqual(lines.map((l) => l.state), ['installed', 'draft', undefined]);
+  const spare = core.deploymentLines(pool({ deployments: [{ project: 'p', title: 'P', device: 'd', name: 'D', room: '', count: 1, mode: 'live', status: 'spare' }] }));
+  assert.equal(spare[0].text, 'D \u2014 P \u00b7 reserved (spare)');
+  assert.equal(spare[0].state, 'reserved');
   assert.equal(lines[2].project, '');
   assert.deepEqual(core.placedIn(it), ['Campus', '3 elsewhere'], 'drafts are not "placed in" for availability');
   const rows = core.shelfRows([it]);
   assert.equal(rows[0].placed, 'Campus, 3 elsewhere');
-  assert.equal(rows[0].status_text, 'In use');
+  assert.equal(rows[0].status_text, 'Assigned');
 });
 
 test('placement checks', () => {
@@ -54,7 +64,9 @@ test('placement checks', () => {
 
 test('totals skip archived items', () => {
   const t = core.shelfTotals([pool({ allocated: 4, available: 6 }), unit({ allocated: 2, available: -1, conflict: 'double_booked' }), Object.assign(pool(), { archived: true })]);
-  assert.deepEqual(t, { items: 2, units: 11, allocated: 6, available: 6, conflicts: 1 });
+  assert.deepEqual(t, { items: 2, units: 11, allocated: 6, installed: 0, reserved: 6, available: 6, conflicts: 1 });
+  const t2 = core.shelfTotals([pool({ allocated: 4, installed: 3, reserved: 1, available: 6 })]);
+  assert.deepEqual([t2.installed, t2.reserved], [3, 1]);
 });
 
 test('search for the Add gear picker', () => {
@@ -84,4 +96,5 @@ test('item payloads', () => {
   assert.equal(core.roleAtLeast('editor', 'editor'), true);
   assert.equal(core.roleAtLeast('viewer', 'editor'), false);
   assert.equal(core.roleAtLeast('', 'viewer'), false);
+  assert.equal(core.roleAtLeast('none', 'viewer'), false, 'members-only non-members');
 });
