@@ -260,8 +260,29 @@ shows what changes.
   counts and due dates for temporary locations, and a flag on units whose
   asset tag or serial also appears in another project (*Double-booked* when
   two projects have it installed; `GET /api/v2/inventory`).
-- **Duplicate project** (Settings › Project): copies the model, files and
-  exports into a new project with fresh label codes.
+- **Duplicate project** (Settings › Project, or *Duplicate…* on a Home
+  project card): copies the model, files and exports into a new project in
+  the same folder, with fresh label codes and draft inventory. Share links,
+  history and per-project access settings are never copied; a members-only
+  project gives a members-only copy with no members, so only admins can
+  duplicate one.
+- **Project gallery**: Home › Projects groups projects into folders (shared
+  by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
+  signed-in only…* and *Who has access…*. Folders never change access and deleting
+  one never deletes a project. *Who has access* spells out the real access:
+  admins always have full access, every signed-in account can view every
+  project (per-project roles under Settings › Users only raise or lower
+  editing), and share links or the server-wide public viewer
+  (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make signed-in
+  only* (API: `make-private`) revokes the project's share links (Undo brings
+  them back). It does not hide the project from signed-in accounts and does
+  not change who can edit: Fathom has no per-project "no access" role. It is
+  not available with sign-in off or with the public viewer on.
+  *Undo* / *Redo* (or Ctrl/⌘+Z) step back through folder changes, moves,
+  Move to trash and Restore made in this tab; a step someone else's change
+  overtook is refused, never forced. Admins also get *Move to trash…* on
+  each card and a *Trash* group with *Restore* (30-day retention; delete
+  permanently from Settings › Trash).
 
 ## Inputs
 
@@ -378,6 +399,7 @@ discipline letter and a number, `A-001`, `V-003`). Tokens: `{D}`, `{disc}`,
 ```text
 $FATHOM_DATA/
   users.json  secret.key                     logins (fathom user …) and the session key
+  gallery.json                               project gallery folders (Home › Projects)
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
   projects/<name>/project.json               the model (schema 2, with "revision")
@@ -387,6 +409,8 @@ $FATHOM_DATA/
   projects/<name>/discovery-secrets.json     UniFi / SNMP / QRC credentials (mode 0600; excluded from the project file)
   projects/<name>/files/<att-id>/<file>      photos, documents, floor-plan sources and renders
   projects/<name>/history/                   index.jsonl, ops/<rev>.json, snap/<rev>.json
+  projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make signed-in only revoked
+  projects/<name>/folder.json                the gallery folder the project is in
   builds/<name>/<YYYY-MM-DD_HHMMSS>_<slug>/  build packages (below)
 ```
 
@@ -455,7 +479,8 @@ python -m fathom serve --open
 
 Module map: `vocab.py` (kinds, media, disciplines), `schema.py` (model v2,
 migration, ops, validation), `project.py` / `history.py` / `users.py`
-(storage, revisions, logins), `plugins.py` + `parsers/` (importers),
+(storage, revisions, logins), `gallery.py` (gallery folders, access summary,
+Make signed-in only), `plugins.py` + `parsers/` (importers),
 `merge.py` (0.2 merge + import overlay), `dedupe.py` (duplicate-device
 suggestions and merge plans), `swap.py` (device swap / re-template plans), `library/` (templates; `library/rackula/catalog.json`
 is the Rackula catalog tier),
@@ -496,6 +521,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/drawer.js`, `js/drawer-core.js`, `css/drawer.css` | inspector drawer: docked / sheet / full, Esc order, `sel`/`sec`/`drawer` |
 | `js/search.js`, `js/search-core.js`, `css/search.css` | search palette, categories, recents, targets |
 | `js/home.js`, `js/home-core.js`, `css/home.css` | Home view (launchpad) |
+| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make signed-in only, Who has access, Undo / Redo, trash |
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
 | `js/photo-import.js`, `js/photo-import-core.js`, `css/photo-import.css` | inventory import from photos: destination and consent, review and edit, apply (prefix `pi-`) |
@@ -525,7 +551,7 @@ the DOM contracts, `dom.test.mjs`, `syntax.test.mjs` for ES2018,
 Chrome), `tests/test_search_kinds.py` (network hits, `status`), and the UI
 suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
 `router` (the helper itself), `explorer`, `entity`, `datatable`, `drawer`,
-`search`, `home`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
+`search`, `home`, `home_gallery`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
 `sch`, `inv`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
 `rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`) and the
 loading / empty / error states (`states_shell`, `states_entity`,

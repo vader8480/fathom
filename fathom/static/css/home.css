@@ -47,6 +47,41 @@ a.hm-recent:hover{border-color:var(--accent)}
 .hm-project-title{font-weight:600;overflow-wrap:anywhere}
 .hm-project-sub{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 
+/* gallery: folder groups, card ⋯ menu, privacy badge (home-gallery.js) */
+.hm-gal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}
+.hm-gal-head .hm-h{margin:0}
+.hm-gal-new,.hm-gal-hist{min-height:40px}
+.hm-gal-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.hm-folder{margin:0 0 14px;min-width:0}
+.hm-folder-head{display:flex;align-items:center;gap:6px;margin:0 0 6px;min-width:0}
+.hm-folder-name{display:flex;align-items:baseline;gap:8px;margin:0;font-size:14px;min-width:0;overflow-wrap:anywhere}
+.hm-folder-count{color:var(--muted);font-size:12px;font-weight:400}
+.hm-folder-empty{margin:0;padding:10px 14px;border:1px dashed var(--border);border-radius:var(--radius);font-size:12.5px}
+.hm-gal-card{position:relative;min-width:0}
+.hm-gal-card .hm-project{height:100%;padding-right:52px}
+.hm-gal-more{position:relative;flex:none;min-width:40px;min-height:40px;padding:0;font-size:18px;line-height:1}
+.hm-gal-card .hm-gal-more{position:absolute;top:50%;right:4px;transform:translateY(-50%);background:transparent;border-color:transparent}
+.hm-gal-card .hm-gal-more:hover,.hm-gal-card .hm-gal-more[aria-expanded=true]{border-color:var(--border-2)}
+.hm-gal-badge{align-self:flex-start;margin-top:4px;padding:1px 8px;border:1px solid var(--border);border-radius:999px;color:var(--muted);font-size:11px}
+.hm-gal-badge[data-badge=private]{border-color:var(--ok);color:var(--ok)}
+.hm-gal-badge[data-badge=shared],.hm-gal-badge[data-badge=public],.hm-gal-badge[data-badge=open]{border-color:var(--warn);color:var(--warn)}
+.hm-gal-why{max-width:280px;padding:0 12px 8px;color:var(--muted);font-size:11.5px;white-space:normal}
+.hm-gal-form{display:flex;flex-direction:column;gap:10px;min-width:0}
+.hm-gal-form select,.hm-gal-form input{width:100%;min-height:40px}
+.hm-gal-form p{margin:0}
+.hm-gal-access{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.hm-gal-revoke{display:flex;flex-direction:column;gap:6px}
+.hm-gal-note{margin:0 0 8px;font-size:12.5px}
+.hm-gal-undo{margin-left:10px;min-height:32px}
+.hm-trash{margin:0 0 14px;min-width:0}
+.hm-trash>summary{cursor:pointer;list-style:none}
+.hm-trash>summary::-webkit-details-marker{display:none}
+.hm-trash>summary::before{content:'\25B8';color:var(--muted)}
+.hm-trash[open]>summary::before{content:'\25BE'}
+.hm-trash-note{margin:0 0 8px;font-size:12.5px}
+.hm-trash-card .hm-project{padding-right:96px;border-style:dashed;cursor:default}
+.hm-gal-card .hm-trash-restore{position:absolute;top:50%;right:6px;transform:translateY(-50%);min-height:40px}
+
 /* states: empty project, project list loading or failed */
 .hm-start{padding:4px 0;border:1px dashed var(--border-2);border-radius:var(--radius)}
 .hm-start .fb-empty{margin:20px auto}
@@ -68,7 +103,8 @@ a.hm-recent:hover{border-color:var(--accent)}
   .hm-root{padding:18px calc(16px + var(--sar)) 28px calc(16px + var(--sal))}
 }
 @media (pointer:coarse){
-  .hm-card,.hm-link,a.hm-recent,.hm-project,.hm-start .fb-btn{min-height:44px}
+  .hm-card,.hm-link,a.hm-recent,.hm-project,.hm-start .fb-btn,.hm-gal-new,.hm-gal-hist,.hm-gal-card .hm-trash-restore,.hm-gal-form select,.hm-gal-form input{min-height:44px}
+  .hm-gal-more{min-width:44px;min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){
   .hm-card,.hm-link,a.hm-recent,.hm-project{transition:none}

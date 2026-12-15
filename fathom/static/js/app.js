@@ -2328,7 +2328,7 @@ function loadProject(name, route) {
       refreshOverlay: refreshOverlay,
       get route() { return copyRoute(A.route); },
       get recent() { return recent.snapshot(); },
-      get projects() { return A.projects.map(function (x) { return { name: x.name, title: x.title || x.name }; }); },
+      get projects() { return A.projects.map(projectRow); },
       projectsStatus: function () { return { loading: A.projectsLoading, error: A.projectsError }; },
       reloadProjects: reloadProjects,
       reload: function () { return queue.resync().then(function (r) { afterResync(); return r; }); },
@@ -2420,11 +2420,19 @@ function listProjects() {
   });
 }
 
+// ctx.projects row: what the home gallery shows (folder, role and share count drive its card menu).
+function projectRow(x) {
+  return {
+    name: x.name, title: x.title || x.name, org: x.org || '', rooms: x.rooms, devices: x.devices,
+    folder: x.folder || '', role: x.role || 'viewer', locked: !!x.locked, share_links: x.share_links,
+  };
+}
+
 // ctx.reloadProjects: refetch the project list (home's Retry); rejects when it fails again.
 function reloadProjects() {
   return listProjects().then(function (list) {
     renderPickers();
-    return list.map(function (x) { return { name: x.name, title: x.title || x.name }; });
+    return list.map(projectRow);
   });
 }
 

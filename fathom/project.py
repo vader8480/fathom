@@ -324,13 +324,12 @@ def project_info_v2(name: str) -> Dict[str, Any]:
     return info
 
 
-def delete_project(name: str, purge: bool = False, by: str = "") -> None:
-    """Move a project to the trash (§4.10, FR-INV-07); ``purge=True`` deletes it for good."""
+def delete_project(name: str, purge: bool = False, by: str = "") -> Optional[Dict[str, Any]]:
+    """Move a project to the trash (§4.10, FR-INV-07) and return its trash entry; ``purge=True`` deletes it for good."""
     if not safe_name(name):
         raise SystemExit("error: bad project name")
     if not purge:
-        trash_project(name, by=by)
-        return
+        return trash_project(name, by=by)
     pdir = projects_root() / name
     if pdir.is_dir():
         shutil.rmtree(pdir)
@@ -462,12 +461,24 @@ def restore_project(tname: str) -> None:
 
 #: what a duplicate copies besides the model; history, share links, locks and v1 originals stay behind
 DUPLICATE_DIRS = ("files", "exports")
+ACCESS_FILE = "access.json"
+
+
+def members_only(pdir: Path) -> bool:
+    """``projects/<n>/access.json`` ``{"members_only": true}``: only the project's members and admins open it."""
+    try:
+        data = json.loads((pdir / ACCESS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("members_only") is True
+
 
 
 def duplicate_project(src: str, dest: str, title: str = "") -> Path:
     """Copy ``projects/<src>`` to ``projects/<dest>``: the model and its files, without history,
     share links or the editing lock. Devices get fresh short codes so ``/c/<code>`` stays unique (``inventory.item``
-    links are kept), and the copy starts as an inventory draft so its gear is not booked twice."""
+    links are kept), and the copy starts as an inventory draft so its gear is not booked twice. A members-only
+    source gives a members-only copy (the flag alone, written before the copy appears)."""
     from . import schema
 
     if not safe_name(src) or not safe_name(dest):
@@ -507,6 +518,10 @@ def duplicate_project(src: str, dest: str, title: str = "") -> Path:
                 if schema.short_codes_enabled(data):
                     schema.ensure_short_codes(data)
             _atomic_write_json(tmp / "project.json", data)
+            if members_only(sdir):
+                # Only the flag: a copy of a members-only project is never briefly open to everyone,
+                # and its members (stored per name) are not carried over.
+                _atomic_write_json(tmp / ACCESS_FILE, {"members_only": True})
             if ddir.exists():
                 raise ProjectExists(f"a project named '{dest}' already exists")
             os.replace(tmp, ddir)

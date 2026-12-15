@@ -4,11 +4,13 @@
 // role-filtered by the shell. Data shaping lives in home-core.js.
 
 import { h, on } from './dom.js';
-import { emptyState, inlineError, skeleton } from './feedback.js';
+import { emptyState } from './feedback.js';
 import { layoutFor, parseRoute, buildRoute, mergeRoute, sectionsFor, DEFAULT_VIEW } from './router-core.js';
 import {
-  sectionCards, roomCards, recentStrip, projectCards, recentInput, recentKey, projectTitle, RECENT_TYPES,
+  sectionCards, roomCards, recentStrip, recentInput, recentKey, projectTitle, RECENT_TYPES,
 } from './home-core.js';
+import { createGallery } from './home-gallery.js';
+import { duplicateItem, DUPLICATE_NOTE } from './home-gallery-core.js';
 
 const LEDE = 'Fathom documents this venue\'s audio, video and lighting: what is installed, where it is, and how it is wired.';
 const RECENT_GLYPH = { device: '\u25EB', room: '\u25A3', rack: '\u25A3', page: '\u2611' };
@@ -166,31 +168,16 @@ function projectsStatus(ctx) {
   return { loading: !!(st && st.loading), error: (st && st.error) || null };
 }
 
-function projectsSection(ctx, layout, retry) {
+function projectRoute(name) {
+  return { project: name, room: '', view: 'home', extra: [], query: {} };
+}
+
+// Project cards grouped by folder with their ⋯ menus (home-gallery.js, §6.13.7a).
+function projectsSection(ctx, gallery, layout, retry) {
   let list = Array.isArray(ctx.projects) ? ctx.projects : [];
   const current = ctx.project || currentRoute(ctx).project;
-  const st = projectsStatus(ctx);
-  if (st.loading || st.error) {
-    return h('section', { class: 'hm-projects', 'aria-labelledby': 'hm-projects-h' }, [
-      h('h2', { id: 'hm-projects-h', class: 'hm-h' }, 'Projects'),
-      st.loading ? skeleton('cards', 2) : inlineError(st.error, retry),
-    ]);
-  }
   if (!list.length && current) list = [{ name: current, title: projectTitle(ctx.store && ctx.store.doc, current) }];
-  const cards = projectCards(list, current);
-  if (!cards.length || (cards.length < 2 && layout !== 'sm')) return null;
-  return h('section', { class: 'hm-projects', 'aria-labelledby': 'hm-projects-h' }, [
-    h('h2', { id: 'hm-projects-h', class: 'hm-h' }, 'Projects'),
-    h('div', { class: 'hm-project-grid' }, cards.map(function (p) {
-      return h('a', {
-        class: 'hm-project', 'data-project': p.name, 'aria-current': p.current ? 'page' : null,
-        href: hrefFor(ctx, { project: p.name, room: '', view: 'home', extra: [], query: {} }),
-      }, [
-        h('span', { class: 'hm-project-title' }, p.title),
-        p.org || p.counts ? h('span', { class: 'hm-project-sub' }, [p.org, p.counts].filter(Boolean).join(' \u00b7 ')) : null,
-      ]);
-    })),
-  ]);
+  return gallery.render(list, current, layout, projectsStatus(ctx), retry);
 }
 
 export function mount(el, ctx) {
@@ -201,6 +188,36 @@ export function mount(el, ctx) {
   let layout = layoutOf(ctx);
   let pending = false;
   let dead = false;
+  const gallery = createGallery(ctx, {
+    hrefFor: function (name) { return hrefFor(ctx, projectRoute(name)); },
+    go: function (name) { go(ctx, projectRoute(name)); },
+    refresh: function () { schedule(); },
+    trashHref: function () { return hrefFor(ctx, { view: 'settings', tab: 'trash', query: {} }); },
+    extraItems: function (card) {
+      if (!ctx.api || typeof ctx.api.duplicateProject !== 'function') return null;
+      const taken = (ctx.projects || []).map(function (p) { return p && (p.name || p); });
+      const it = duplicateItem(card, ctx.session || {}, taken);
+      it.run = function () { duplicateFrom(card, it.guess, it.notice); };
+      return [it];
+    },
+  });
+
+  function duplicateFrom(card, guess, notice) {
+    if (typeof ctx.prompt !== 'function') return;
+    ctx.prompt('Name of the copy (letters, digits, dot, dash, underscore). ' + DUPLICATE_NOTE + (notice ? ' ' + notice : ''), guess,
+      { title: 'Duplicate ' + (card.title || card.name), ok: 'Duplicate' }).then(function (v) {
+      if (v === null || v === undefined) return;
+      const n = String(v).trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) { toast('Use letters, digits, dot, dash or underscore', 'warn'); return; }
+      ctx.api.duplicateProject(card.name, { name: n, title: card.title && card.title !== card.name ? card.title + ' (copy)' : '' }).then(function (r) {
+        toast('Copied ' + (card.title || card.name) + ' to ' + ((r && r.name) || n) + ' (draft inventory)', 'ok');
+        gallery.reload();
+      }, function (e) {
+        toast('Could not duplicate ' + (card.title || card.name) + ': ' + ((e && e.message) || e), 'err');
+      });
+    });
+  }
+  function toast(msg, kind) { if (typeof ctx.toast === 'function') ctx.toast(msg, kind); }
 
   function render() {
     pending = false;
@@ -215,7 +232,7 @@ export function mount(el, ctx) {
       h('h1', { class: 'hm-title' }, projectTitle(doc, ctx.project || currentRoute(ctx).project)),
       h('p', { class: 'hm-lede' }, LEDE),
     ]));
-    [startSection(ctx, doc), sectionsSection(ctx), roomsSection(ctx, doc, recent), recentSection(ctx, doc, recent), projectsSection(ctx, layout, retryProjects)]
+    [startSection(ctx, doc), sectionsSection(ctx), roomsSection(ctx, doc, recent), recentSection(ctx, doc, recent), projectsSection(ctx, gallery, layout, retryProjects)]
       .forEach(function (s) { if (s) root.appendChild(s); });
   }
 
@@ -263,6 +280,7 @@ export function mount(el, ctx) {
     refresh: schedule,
     destroy: function () {
       dead = true;
+      gallery.destroy();
       offs.forEach(function (off) { try { off(); } catch (e) { /* already removed */ } });
       offs.length = 0;
     },

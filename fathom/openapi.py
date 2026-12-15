@@ -202,6 +202,17 @@ def _components() -> Dict[str, Any]:
         "Changes": {"type": "object", "required": ["base_revision", "ops"], "properties": {
             "base_revision": {"type": "integer"}, "ops": {"type": "array", "items": _ref("Op"), "maxItems": 2000}, "summary": {"type": "string"}}},
         "Restore": {"type": "object", "required": ["base_revision"], "properties": {"base_revision": {"type": "integer"}}},
+        "Folder": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 60, "description": "unique (case-insensitive)"},
+                                                     "id": {"type": "string", "description": "create only: recreate a deleted folder under this id (f-xxxxxxxx)"}}},
+        "ProjectFolder": {"type": "object", "properties": {"folder": {"type": "string", "description": "folder id (f-xxxxxxxx); '' = No folder"}}},
+        "Access": {"type": "object", "required": ["project", "auth_enabled", "public_view", "private", "make_private"], "properties": {
+            "project": {"type": "string"}, "auth_enabled": {"type": "boolean"}, "public_view": {"type": "boolean"},
+            "private": {"type": "boolean", "description": "sign-in on, public viewer off and no active share link"},
+            "admin": {"type": "object", "description": "{count, names?}: always full access; names only for admins"},
+            "editor": {"type": "object"}, "viewer": {"type": "object"}, "disabled": {"type": "integer"}, "overrides": {"type": "integer"},
+            "share_links": {"type": "array", "items": {"type": "object"}}, "active_links": {"type": "integer"},
+            "make_private": {"type": "object", "description": "{supported, code (auth_off | public_view), reason}"},
+            "revoked": {"type": "object", "description": "{count, at, by}: links Make signed-in only revoked that Undo can bring back"}}},
         "Share": {"type": "object", "properties": {"label": {"type": "string"}, "expires": {"type": "string"},
                                                   "scope": {"type": "string", "enum": ["all", "sop"], "default": "all",
                                                             "description": "all: whole viewer tree; sop: only /sop/… pages and the files they embed"}}},

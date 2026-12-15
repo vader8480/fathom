@@ -1264,11 +1264,19 @@ def r_library_delete(req: Request) -> Response:
 
 @route("GET", "/api/v2/projects", role="viewer", summary="List projects", tags=["projects"])
 def r_projects_v2(req: Request) -> Response:
+    from .gallery import folder_map
+    from .users import role_at_least
+
     rows = []
-    for n in list_projects():
+    names = list_projects()
+    folders = folder_map(names)
+    for n in names:
         info = project_info_v2(n)
         info["role"] = req.role_for(n)
         info.update(_lock_flags(n))
+        info["folder"] = folders.get(n, "")
+        if role_at_least(info["role"], "editor"):
+            info["share_links"] = len(_read_shares(projects_root() / n))
         rows.append(info)
     return Response.json({"projects": rows})
 
@@ -1591,19 +1599,26 @@ def r_project_delete_v2(req: Request) -> Response:
     if req.query.get("confirm") != name:
         raise ApiError(400, "pass ?confirm=<name> to delete a project and its builds")
     purge = str(req.query.get("purge") or "").lower() in ("1", "true", "yes")
-    delete_project(name, purge=purge, by=req.username)
-    return Response.json({"ok": True, "trashed": not purge})
+    entry = delete_project(name, purge=purge, by=req.username)
+    out: Dict[str, Any] = {"ok": True, "trashed": not purge}
+    if entry:
+        out["trash"] = entry["dir"]
+    return Response.json(out)
 
 
 @route("POST", r"/api/v2/projects/" + _NAME + "/duplicate", role="editor", summary="Copy a project under a new name (model and files; no history, share links or lock)",
        tags=["projects"], body="ProjectDuplicate")
 def r_project_duplicate(req: Request) -> Response:
-    from .project import ProjectExists, duplicate_project
-    from .users import role_at_least
+    from .gallery import folder_of, set_folder
+    from .project import ProjectExists, duplicate_project, members_only, projects_root
+    from .users import forget_project, role_at_least
 
     src = _project_dir(req.params["name"]).name
     if req.user is not None and not role_at_least(req.role_for(""), "editor"):
         raise ApiError(403, "creating projects needs the editor role", "forbidden")
+    if req.user is not None and members_only(projects_root() / src) and req.role_for("") != "admin":
+        raise ApiError(403, "a members-only project can only be duplicated by an admin: the copy is members-only and starts with no members",
+                       "members_only")
     body = req.json()
     name = str(body.get("name", "")).strip()
     if not safe_name(name):
@@ -1612,8 +1627,12 @@ def r_project_duplicate(req: Request) -> Response:
         pdir = duplicate_project(src, name, title=str(body.get("title") or "").strip()[:120])
     except ProjectExists as exc:
         raise ApiError(409, str(exc), "exists")
+    forget_project(pdir.name)
+    fid = folder_of(src)
+    if fid:
+        set_folder(pdir.name, fid, by=req.username)
     doc, _ = _load(pdir)
-    return Response.json({"name": pdir.name, "revision": _rev(doc), "source": src}, 201)
+    return Response.json({"name": pdir.name, "revision": _rev(doc), "source": src, "folder": fid}, 201)
 
 
 @route("GET", r"/api/v2/inventory", role="viewer", summary="Inventory across the projects you can read: per-project totals and units listed in more than one project",
@@ -2107,6 +2126,143 @@ def _share_allows(share: Dict[str, Any], rest: str) -> bool:
     if scope == "sop":
         return bool(_SHARE_SOP_OK.match(rest))
     return True
+
+
+# ---- gallery folders, Move to, access summary and Make signed-in only (§3.29a, §5.17, FR-GAL-01..04)
+
+_FID = r"(?P<fid>f-[0-9a-f]{8})"
+_GALLERY_STATUS = {"not_found": 404, "exists": 409, "too_many": 409, "bad_request": 400}
+
+
+def _gallery_error(exc: Any) -> ApiError:
+    code = getattr(exc, "code", "") or "bad_request"
+    return ApiError(_GALLERY_STATUS.get(code, 400), str(exc), code)
+
+
+@route("GET", "/api/v2/folders", role="viewer", summary="Gallery folders with the number of projects in each", tags=["projects"])
+def r_folders(req: Request) -> Response:
+    from .gallery import list_folders
+
+    return Response.json({"folders": list_folders(list_projects())})
+
+
+@route("POST", "/api/v2/folders", role="editor", summary="Create a gallery folder ({name}; {id} recreates a deleted folder under its old id)",
+       tags=["projects"], body="Folder")
+def r_folders_create(req: Request) -> Response:
+    from .gallery import GalleryError, create_folder
+
+    body = req.json()
+    try:
+        folder = create_folder(body.get("name"), by=req.username, fid=body.get("id"))
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"folder": dict(folder, count=0)}, 201)
+
+
+@route("PATCH", r"/api/v2/folders/" + _FID, role="editor", summary="Rename a gallery folder ({name})", tags=["projects"], body="Folder")
+def r_folder_rename(req: Request) -> Response:
+    from .gallery import GalleryError, rename_folder
+
+    try:
+        folder = rename_folder(req.params["fid"], req.json().get("name"))
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"folder": folder})
+
+
+@route("DELETE", r"/api/v2/folders/" + _FID, role="editor",
+       summary="Delete a gallery folder; its projects go back to No folder and are never deleted (needs editor on each)", tags=["projects"])
+def r_folder_delete(req: Request) -> Response:
+    from .gallery import GalleryError, delete_folder, get_folder, members
+    from .users import role_at_least
+
+    fid = req.params["fid"]
+    if get_folder(fid) is None:
+        raise ApiError(404, "folder not found", "not_found")
+    names = list_projects()
+    blocked = [n for n in members(fid, names) if not role_at_least(req.role_for(n), "editor")]
+    if blocked:
+        raise ApiError(403, "you are a viewer on " + ", ".join(blocked) + "; an admin or an editor of those projects can delete this folder", "forbidden")
+    try:
+        moved = delete_folder(fid, names)
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"ok": True, "unfiled": moved})
+
+
+@route("PUT", r"/api/v2/projects/" + _NAME + "/folder", role="editor", summary="Move a project to a gallery folder ({folder}; '' = No folder)", tags=["projects"], body="ProjectFolder")
+def r_project_folder(req: Request) -> Response:
+    from .gallery import GalleryError, set_folder
+
+    pdir = _project_dir(req.params["name"])
+    fid = req.json().get("folder")
+    if fid is None:
+        fid = ""
+    if not isinstance(fid, str):
+        raise ApiError(400, "folder must be a string", "bad_type")
+    try:
+        set_folder(pdir.name, fid, by=req.username)
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"name": pdir.name, "folder": fid})
+
+
+def _access(req: Request, pdir: Path) -> Dict[str, Any]:
+    from .gallery import access_summary, read_revoked
+    from .history import utc_now
+    from .users import auth_enabled, effective_role, env_users, list_users, public_view
+
+    return access_summary(pdir.name, users=list_users(), env_admins=[u for u, _ in env_users()], auth_enabled=auth_enabled(),
+                          public_view=public_view(), shares=_read_shares(pdir), revoked=read_revoked(pdir), now=utc_now(),
+                          show_names=req.role_for(pdir.name) == "admin", effective_role=effective_role)
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/access", role="editor",
+       summary="Who can open this project: roles, overrides, share links, public viewer; names for admins only", tags=["shares"], response="Access")
+def r_project_access(req: Request) -> Response:
+    return Response.json(_access(req, _project_dir(req.params["name"])))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/make-private", role="editor",
+       summary="Make signed-in only: revoke every share link (kept for Undo); 409 when sign-in is off or the public viewer is on", tags=["shares"])
+def r_make_private(req: Request) -> Response:
+    from .gallery import make_private_support, read_revoked, write_revoked
+    from .project import project_lock
+    from .users import auth_enabled, public_view
+
+    pdir = _project_dir(req.params["name"])
+    support = make_private_support(auth_enabled(), public_view())
+    if not support["supported"]:
+        raise ApiError(409, support["reason"], support["code"])
+    with project_lock(pdir):
+        shares = _read_shares(pdir)
+        if shares:
+            kept = dict(read_revoked(pdir)["shares"])
+            kept.update(shares)
+            write_revoked(pdir, kept, by=req.username)
+            _write_shares(pdir, {})
+    revoked = [dict(v, token=k) for k, v in sorted(shares.items())]
+    return Response.json({"revoked": revoked, "access": _access(req, pdir)})
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/make-private/undo", role="editor",
+       summary="Bring back the share links revoked by Make signed-in only", tags=["shares"])
+def r_make_private_undo(req: Request) -> Response:
+    from .gallery import clear_revoked, read_revoked
+    from .project import project_lock
+
+    pdir = _project_dir(req.params["name"])
+    with project_lock(pdir):
+        kept = read_revoked(pdir)["shares"]
+        if not kept:
+            raise ApiError(409, "no revoked share links to bring back", "nothing_to_undo")
+        shares = _read_shares(pdir)
+        restored = [t for t in sorted(kept) if t not in shares]
+        for t in restored:
+            shares[t] = kept[t]
+        _write_shares(pdir, shares)
+        clear_revoked(pdir)
+    return Response.json({"restored": restored, "access": _access(req, pdir)})
 
 
 # ---- SOP pages (§4.3.15, §5.15)
