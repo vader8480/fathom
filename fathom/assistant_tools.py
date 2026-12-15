@@ -710,7 +710,9 @@ def tool_specs(api: _Api, config: Optional[Dict[str, Any]] = None) -> List[Any]:
               {"devices": {"type": "array", "items": {"type": "object", "properties": {
                   "text": {"type": "string", "description": "the mention as the user wrote it"}, "model": {"type": "string"},
                   "kind": {"type": "string", "description": "vocabulary kind, preset or role word (mixer, wireless, speakers, projector…)"},
-                  "count": {"type": "integer", "minimum": 1}, "role": {"type": "string"}}, "required": ["text"]}},
+                  "count": {"type": "integer", "minimum": 1}, "role": {"type": "string"},
+                  "inputs": {"type": "integer", "minimum": 1, "description": "stage box / snake: analog inputs (channels)"},
+                  "outputs": {"type": "integer", "minimum": 0, "description": "stage box / snake: analog outputs (returns)"}}, "required": ["text"]}},
                "room": {"type": "string", "description": "room id or name"}}, ["devices", "room"]),
     ]
     if cfg.get("web_lookup"):

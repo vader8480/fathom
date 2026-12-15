@@ -1,0 +1,49 @@
+{
+  "id": "chamsys-quickq-30",
+  "manufacturer": "ChamSys",
+  "model": "QuickQ 30",
+  "name": "QuickQ 30",
+  "kind": "lighting_console",
+  "brand": "chamsys",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "DMX Out",
+      "dir": "out",
+      "medium": "dmx",
+      "connector": "XLR5F",
+      "count": 3
+    },
+    {
+      "group": "Ethernet",
+      "dir": "io",
+      "medium": "sacn",
+      "connector": "RJ45"
+    },
+    {
+      "group": "USB",
+      "dir": "io",
+      "medium": "usb",
+      "connector": "USB-A",
+      "count": 2
+    },
+    {
+      "group": "HDMI Out",
+      "dir": "out",
+      "medium": "hdmi",
+      "connector": "HDMI-A"
+    },
+    {
+      "group": "Audio In",
+      "dir": "in",
+      "medium": "analog"
+    }
+  ],
+  "tags": [
+    "lighting"
+  ],
+  "source_url": "https://chamsyslighting.com/product/quickq-30/",
+  "notes": "Ethernet carries sACN or Art-Net (and network remote). The product page footnotes its audio output and MIDI, so neither is listed; add them on the device if your unit has them. Audio-in connector not stated."
+}

@@ -98,7 +98,10 @@ ROLES: Tuple[Tuple[str, str, Optional[str], str], ...] = (
     (r"\bdmx (?:node|gateway)\b|\bart-?net node\b|\bsacn node\b|\bnode\b|\bgateway\b", "dmx_node", "generic-dmx-node", "DMX node"),
     (r"\bdimmer(?: pack| rack)?s?\b|\brelay packs?\b", "dimmer", "generic-dimmer-pack", "Dimmer pack"),
     (r"\b(?:led )?(?:pars?|washe?s?|spots?|profiles?|fresnels?|fixtures?|moving heads?|movers?|led bars?|lekos?|cyc lights?|house lights?|lights?|lamps?|strobes?|blinders?)\b", "fixture", None, "Fixture"),
-    (r"\bstage ?box(?:es)?\b|\bstage racks?\b|\bi/?o racks?\b|\bio box(?:es)?\b|\bsnakes?\b|\bdigital snakes?\b", "stage_io", "generic-stagebox", "Stage box"),
+    (r"\baes50 (?:stage ?box(?:es)?|stage racks?|i/?o box(?:es)?)\b", "stage_io", "generic-aes50-stagebox", "AES50 stage box"),
+    (r"\banalog(?:ue)? (?:snakes?|stage ?box(?:es)?|multicores?)\b|\bmulticores?\b|\bsnake box(?:es)?\b", "stage_io", "generic-analog-snake", "Analog snake"),
+    (r"\bdigital snakes?\b", "stage_io", "generic-digital-snake", "Digital snake"),
+    (r"\bstage ?box(?:es)?\b|\bstage racks?\b|\bi/?o racks?\b|\bio box(?:es)?\b|\bsnakes?\b", "stage_io", "generic-stagebox", "Stage box"),
     (r"\bdante (?:interface|box|converter|io)\b|\baes67\b", "stage_io", "generic-dante-interface", "Dante interface"),
     (r"\bvideo (?:switcher|mixer)\b|\bvision mixer\b|\bswitchers?\b|\batem\b|\bproduction switcher\b", "video_switcher", "generic-video-switcher", "Video switcher"),
     (r"\b(?:network |poe |ethernet |core |access |managed )?switch(?:es)?\b", "switch", "generic-switch-24", "Network switch"),
@@ -209,6 +212,49 @@ def _template_by_text(doc: Optional[Doc], text: str, kind: Optional[str]) -> Opt
     return None
 
 
+#: "16 in / 8 out", "32x16", "24-channel": stage box size (inputs, outputs or None)
+_SIZE_RES = (
+    re.compile(r"\b(\d{1,3})\s*in(?:puts?)?\s*(?:[/,&+]|and)?\s*(\d{1,3})\s*(?:out(?:puts?)?|returns?)\b", re.IGNORECASE),
+    re.compile(r"\b(\d{1,3})\s*[x\u00d7]\s*(\d{1,3})\b", re.IGNORECASE),
+    re.compile(r"\b(\d{1,3})[- ]?(?:ch|chan|channels?)\b()", re.IGNORECASE),
+)
+
+
+def stage_size(text: str) -> Optional[Tuple[int, Optional[int]]]:
+    for rx in _SIZE_RES:
+        m = rx.search(text or "")
+        if m:
+            n_in, n_out = int(m.group(1)), (int(m.group(2)) if m.group(2) else None)
+            if 1 <= n_in <= 512 and (n_out is None or 0 <= n_out <= 512):
+                return n_in, n_out
+    return None
+
+
+def stage_port_counts(t: Dict[str, Any], n_in: int, n_out: Optional[int]) -> Dict[str, int]:
+    """``{group: n}`` sizing a generic stage box: the first analog input group gets ``n_in`` and the first analog output
+    group ``n_out``; on a passthrough snake each count also goes to the output group with the same stem (its pair)."""
+    from .trace import _stem
+
+    groups = [g for g in t.get("ports") or [] if isinstance(g, dict) and g.get("medium") == "analog" and not g.get("names")]
+    counts: Dict[str, int] = {}
+    if str(t.get("routing") or "") == "passthrough":
+        stems: List[str] = []
+        for g in groups:
+            if g.get("dir") == "in" and _stem(g["group"]) not in stems:
+                stems.append(_stem(g["group"]))
+        for stem, n in zip(stems, (n_in, n_out)):
+            if n is not None:
+                counts.update({g["group"]: n for g in groups if _stem(g["group"]) == stem})
+        return counts
+    ins = [g for g in groups if g.get("dir") == "in"]
+    outs = [g for g in groups if g.get("dir") == "out"]
+    if ins:
+        counts[ins[0]["group"]] = n_in
+    if outs and n_out is not None:
+        counts[outs[0]["group"]] = n_out
+    return counts
+
+
 def _kind_name(kind: str) -> str:
     from .vocab import KINDS
 
@@ -221,6 +267,19 @@ def _preset_template(preset_id: Optional[str]) -> Optional[Dict[str, Any]]:
 
     p = presets.get_preset(preset_id) if preset_id else None
     return presets.as_template(p) if p else None
+
+
+def _hint_size(item: Dict[str, Any]) -> Optional[Tuple[int, Optional[int]]]:
+    """The LLM's ``inputs`` / ``outputs`` hints for a stage box."""
+    def num(k: str) -> Optional[int]:
+        try:
+            v = int(item.get(k))
+        except (TypeError, ValueError):
+            return None
+        return v if 0 <= v <= 512 else None
+
+    n_in, n_out = num("inputs"), num("outputs")
+    return (n_in, n_out) if n_in else None
 
 
 def resolve_item(doc: Optional[Doc], item: Dict[str, Any]) -> Dict[str, Any]:
@@ -276,7 +335,7 @@ def resolve_item(doc: Optional[Doc], item: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {"text": text or hint_model, "count": count}
     if tmpl:
         out.update(kind=str(tmpl.get("kind") or kind or "other"), template=str(tmpl["id"]), name=str(tmpl.get("name") or tmpl.get("model") or tmpl["id"]),
-                   label=" ".join(x for x in (str(tmpl.get("manufacturer") or ""), str(tmpl.get("model") or tmpl.get("name") or "")) if x), ports=_expanded_ports(tmpl))
+                   label=" ".join(x for x in (str(tmpl.get("manufacturer") or ""), str(tmpl.get("model") or tmpl.get("name") or "")) if x), ports=_expanded_ports(tmpl), routing=str(tmpl.get("routing") or ""))
         return out
     if not kind:
         p = presets.find_preset(text) or presets.find_preset(_model_words(text))
@@ -289,7 +348,15 @@ def resolve_item(doc: Optional[Doc], item: Dict[str, Any]) -> Dict[str, Any]:
     if preset:
         pt = _preset_template(preset)
         if pt:
-            out.update(kind=str(pt.get("kind") or kind), preset=preset, name=name or str(pt.get("name") or preset), label=str(pt.get("name") or name), ports=_expanded_ports(pt))
+            out.update(kind=str(pt.get("kind") or kind), preset=preset, name=name or str(pt.get("name") or preset), label=str(pt.get("name") or name))
+            size = _hint_size(item) or stage_size(text)
+            counts = stage_port_counts(pt, size[0], size[1]) if size and pt.get("kind") == "stage_io" else {}
+            if counts:
+                from . import library
+
+                out["port_counts"] = counts
+                pt = library.with_port_counts(pt, counts)
+            out.update(ports=_expanded_ports(pt), routing=str(pt.get("routing") or ""))
             return out
     if kind:
         out.update(kind=kind, name=name or _kind_name(kind), label=_kind_name(kind), ports=[])
@@ -304,11 +371,13 @@ def resolve_item(doc: Optional[Doc], item: Dict[str, Any]) -> Dict[str, Any]:
 #: over the sources; ``daisy`` = first source → first destination → next destination … (DMX chains);
 #: ``fan`` = like each-from but one link per matching output of the source (receiver channels).
 #: ``unless``: the rule is skipped when the draft has a device of one of those kinds (the chain goes through it instead).
+#: ``routing``: only sources with that type routing (``!x``: all but ``x``), e.g. an analog snake patches straight in.
 SIGNAL_FLOW: Tuple[Dict[str, Any], ...] = (
     {"from": ("mic",), "to": ("stage_io",), "media": ("analog",), "policy": "each-from"},
     {"from": ("mic",), "to": ("console",), "media": ("analog",), "policy": "each-from", "unless": ("stage_io",)},
     {"from": ("wireless_rx",), "to": ("console",), "media": ("analog", "dante"), "policy": "fan"},
-    {"from": ("stage_io",), "to": ("console",), "media": ("aes50", "dante", "network"), "policy": "each-from"},
+    {"from": ("stage_io",), "to": ("console",), "media": ("aes50", "dante", "network"), "policy": "each-from", "routing": "!passthrough"},
+    {"from": ("stage_io",), "to": ("console",), "media": ("analog",), "policy": "each-from", "routing": "passthrough"},
     {"from": ("console",), "to": ("processor",), "media": ("dante", "aes3", "analog"), "policy": "each-to"},
     {"from": ("console",), "to": ("amp",), "media": ("dante", "aes3", "analog"), "policy": "each-to", "unless": ("processor",)},
     {"from": ("console",), "to": ("speaker", "pa"), "media": ("analog",), "policy": "each-to", "unless": ("processor", "amp")},
@@ -336,10 +405,11 @@ SIGNAL_FLOW: Tuple[Dict[str, Any], ...] = (
 class _Dev:
     """A planned device: its name, kind and the free-port budget per (side, medium)."""
 
-    def __init__(self, name: str, kind: str, ports: List[Dict[str, Any]], mention: int) -> None:
+    def __init__(self, name: str, kind: str, ports: List[Dict[str, Any]], mention: int, routing: str = "") -> None:
         self.name = name
         self.kind = kind
         self.mention = mention
+        self.routing = routing
         self.cap: Dict[Tuple[str, str], int] = {}
         self.groups: Dict[Tuple[str, str], Dict[str, int]] = {}
         for p in ports:
@@ -401,6 +471,10 @@ def default_links(devs: List[_Dev]) -> Tuple[List[Dict[str, Any]], List[str]]:
             src = [d for d in devs if d.kind not in rule["to"] and d.free("out", "network") > 0]
         else:
             src = [d for d in devs if d.kind in rule["from"]]
+        want = str(rule.get("routing") or "")
+        if want:
+            negate = want.startswith("!")
+            src = [d for d in src if (d.routing == want.lstrip("!")) != negate]
         if not src:
             continue
         policy = rule["policy"]
@@ -490,6 +564,8 @@ def from_items(doc: Optional[Doc], items: List[Dict[str, Any]], room: Optional[s
             rec["template"] = r["template"]
         elif r.get("preset"):
             rec["preset"] = r["preset"]
+        if r.get("port_counts"):
+            rec["port_counts"] = r["port_counts"]
         recognised.append(rec)
         for name in _unique_names(r["name"], r["count"], taken):
             ch: Dict[str, Any] = {"action": "add_device", "name": name, "room": rid}
@@ -499,8 +575,10 @@ def from_items(doc: Optional[Doc], items: List[Dict[str, Any]], room: Optional[s
                 ch["template"] = r["preset"]
             else:
                 ch["kind"] = r["kind"]
+            if r.get("port_counts"):
+                ch["port_counts"] = dict(r["port_counts"])
             adds.append(ch)
-            devs.append(_Dev(name, r["kind"], r.get("ports") or [], i))
+            devs.append(_Dev(name, r["kind"], r.get("ports") or [], i, r.get("routing") or ""))
     links, skipped = default_links(devs)
     notes: List[str] = []
     changes = adds[:MAX_CHANGES]

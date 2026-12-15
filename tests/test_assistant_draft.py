@@ -94,13 +94,15 @@ class Resolution(unittest.TestCase):
             self.assertEqual((rec["ULXD wireless"]["template"], rec["ULXD wireless"]["count"], rec["ULXD wireless"]["kind"]), ("shure-ulxd4d", 4, "wireless_rx"))
             self.assertEqual(rec["K12.2"]["template"], "qsc-k12-2")
             self.assertEqual(rec["ATEM Mini"]["template"], "blackmagic-atem-mini-pro", "the closest library model")
-            self.assertEqual(rec["S16 stage box"]["preset"], "generic-stagebox", "unknown model + role word → the role's preset")
-            self.assertEqual(rec["QuickQ 10"]["preset"], "generic-lighting-console", "a known lighting desk brand → lighting console preset")
+            self.assertEqual(rec["S16 stage box"]["template"], "behringer-s16", "model + role word → the model's template")
+            self.assertEqual(rec["QuickQ 10"]["template"], "chamsys-quickq-10")
+            self.assertEqual(self.D.resolve_item(doc, {"text": "Zork 7 stage box"})["preset"], "generic-stagebox", "unknown model + role word → the role's preset")
             self.assertEqual(r["unknown"], [])
             self.assertEqual(sum(1 for c in r["changes"] if c["action"] == "add_device"), 10)
             self.assertEqual([c["name"] for c in r["changes"] if c.get("template") == "shure-ulxd4d"], ["ULXD4D 1", "ULXD4D 2", "ULXD4D 3", "ULXD4D 4"], "numbered names")
             self.assertTrue(all(c["room"] == "chapel" for c in r["changes"] if c["action"] == "add_device"))
-            self.assertEqual([c["name"] for c in r["changes"] if c.get("template") == "generic-lighting-console"], ["Lighting console 2"],
+            desk = self.D.draft(doc, "a lighting desk", "chapel")
+            self.assertEqual([c["name"] for c in desk["changes"] if c.get("template") == "generic-lighting-console"], ["Lighting console 2"],
                              "names never collide with an existing device (the campus already has a 'Lighting console')")
             # hints from the LLM
             item = self.D.resolve_item(doc, {"text": "wireless", "model": "ULXD4D", "count": 2})
@@ -126,23 +128,25 @@ class Resolution(unittest.TestCase):
             links = [c for c in r["changes"] if c["action"] == "connect"]
             self.assertEqual([(c["from"]["device"], c["to"]["device"], c["medium"]) for c in links],
                              [("ULXD4D 1", "X32", "analog")] * 2 + [("ULXD4D 2", "X32", "analog")] * 2 + [("ULXD4D 3", "X32", "analog")] * 2 + [("ULXD4D 4", "X32", "analog")] * 2
-                             + [("X32", "K12.2 1", "analog"), ("X32", "K12.2 2", "analog")],
+                             + [("S16", "X32", "aes50"), ("X32", "K12.2 1", "analog"), ("X32", "K12.2 2", "analog")],
                              fr("FR-AST-15", "6.9.5b", "one link per receiver channel into the console; console → each speaker"))
-            self.assertIn("Stage box \u2192 X32", r["note"], "the generic stage box has no AES50/Dante port: the link is skipped and explained, never forced")
+            self.assertIn("Stage box \u2192 X32", self.D.draft(doc, "X32 with a stage box", "chapel")["note"],
+                          "the generic stage box has no AES50/Dante port: the link is skipped and explained, never forced")
             self.assertNotIn("ATEM", r["note"], "a device with nothing to feed is simply not linked")
             p = E.new_proposal(doc, r["changes"], note=self.D.DRAFT_NOTE, base_revision=doc["revision"])
             self.assertTrue(p["applicable"], p["problems"])
-            self.assertEqual(len(p["ops"]), 20)
+            self.assertEqual(len(p["ops"]), 21)
             self.assertEqual(p["note"], "Drafted from your description")
             self.assertIn("Patch **ULXD4D 1 · Analog Out 1** → **X32 · Mic In 1**", p["summary"][10])
             self.assertIn("Patch **ULXD4D 1 · Analog Out 2** → **X32 · Mic In 2**", p["summary"][11])
-            self.assertIn("Patch **X32 · XLR Out 1** → **K12.2 1 · Input 1**", p["summary"][18])
+            self.assertIn("Patch **S16 · AES50 A** → **X32 · AES50 A**", p["summary"][18])
+            self.assertIn("Patch **X32 · XLR Out 1** → **K12.2 1 · Input 1**", p["summary"][19])
             # every patched port exists on the template of the device it is on
             from fathom import library
 
             dev_ops = {o["value"]["id"]: o["value"] for o in p["ops"] if o.get("coll") == "devices"}
             cable_ops = [o["value"] for o in p["ops"] if o.get("coll") == "cables"]
-            self.assertEqual((len(dev_ops), len(cable_ops)), (10, 10))
+            self.assertEqual((len(dev_ops), len(cable_ops)), (10, 11))
             port_ids = {}
             for did, dv in dev_ops.items():
                 tid = dv.get("template") or dv.get("template_id")
@@ -152,16 +156,16 @@ class Resolution(unittest.TestCase):
                 for end in ("from", "to"):
                     self.assertIn(c[end]["device"], port_ids, "cables only between drafted devices")
                     self.assertIn(c[end]["port"], port_ids[c[end]["device"]], "%s: %s is a real port of %s" % (c["id"], c[end]["port"], c[end]["device"]))
-            self.assertEqual(len({(c["to"]["device"], c["to"]["port"]) for c in cable_ops}), 10, "no input is used twice")
-            self.assertEqual(len({(c["from"]["device"], c["from"]["port"]) for c in cable_ops}), 10, "no output is used twice")
+            self.assertEqual(len({(c["to"]["device"], c["to"]["port"]) for c in cable_ops}), 11, "no input is used twice")
+            self.assertEqual(len({(c["from"]["device"], c["from"]["port"]) for c in cable_ops}), 11, "no output is used twice")
             # audio-video-lighting chains
             r2 = self.D.draft(doc, "QuickQ 10, DMX node, 4 LED pars; ATEM Mini, 2 PTZ cameras, projector, laptop; LA12X amp, 2 K12.2", "main")
             trip = [(c["from"]["device"], c["to"]["device"], c["medium"]) for c in r2["changes"] if c["action"] == "connect"]
-            self.assertIn(("Lighting console 2", "DMX node", "sacn"), trip, "lighting console → node over sACN")
+            self.assertIn(("QuickQ 10", "DMX node", "sacn"), trip, "lighting console → node over sACN")
             self.assertIn(("Camera 1", "ATEM Mini Pro", "hdmi"), trip, "cameras into the switcher")
             self.assertFalse([t for t in trip if "Laptop" in t], "a bare-kind laptop has no template ports, so nothing is patched to it")
             self.assertIn(("ATEM Mini Pro", "Projector", "hdmi"), trip)
-            self.assertFalse([t for t in trip if t[0] == "Lighting console 2" and t[1].startswith("Fixture")], "with a node the desk does not drive fixtures directly")
+            self.assertFalse([t for t in trip if t[0] == "QuickQ 10" and t[1].startswith("Fixture")], "with a node the desk does not drive fixtures directly")
             self.assertIn("Fixture", r2["note"], "bare-kind fixtures have no ports: listed in the note")
             self.assertTrue(E.new_proposal(doc, r2["changes"], base_revision=doc["revision"])["applicable"])
 
@@ -215,27 +219,26 @@ class ApiDeterministic(unittest.TestCase):
             d = a["draft"]
             self.assertEqual(sorted(d.keys()), ["note", "recognised", "unknown"], fr("FR-AST-16", "5.10", "Answer.draft"))
             self.assertEqual([x.get("template") or x.get("preset") for x in d["recognised"]],
-                             ["behringer-x32", "generic-stagebox", "shure-ulxd4d", "qsc-k12-2", "blackmagic-atem-mini-pro", "generic-lighting-console"])
+                             ["behringer-x32", "behringer-s16", "shure-ulxd4d", "qsc-k12-2", "blackmagic-atem-mini-pro", "chamsys-quickq-10"])
             self.assertEqual(d["unknown"], [])
-            self.assertIn("Stage box \u2192 X32", d["note"])
             self.assertNotIn("suggestion", a)
             p = a["proposal"]
             self.assertRegex(p["id"], r"^pp-[0-9a-f]{8}$")
             self.assertEqual(p["note"], "Drafted from your description")
             self.assertTrue(p["applicable"], p["problems"])
-            self.assertEqual(len(p["ops"]), 20)
+            self.assertEqual(len(p["ops"]), 21)
             self.assertEqual(p["base_revision"], rev0)
-            self.assertIn("Drafted **10 devices** and **10 connections** for **Chapel**", a["summary"])
+            self.assertIn("Drafted **10 devices** and **11 connections** for **Chapel**", a["summary"])
             self.assertEqual(a["confidence"], "high")
             self.assertEqual(_api_doc(self.app)["revision"], rev0, fr("FR-AST-13", "5.10", "nothing changes before /apply"))
             st, _, b = call(self.app, "POST", ASK + "/apply", {"id": p["id"], "base_revision": rev0}, JSON_H)
             self.assertEqual(st, 200, b[:300])
-            self.assertEqual((jbody(b)["revision"], jbody(b)["applied"]), (rev0 + 1, 20))
+            self.assertEqual((jbody(b)["revision"], jbody(b)["applied"]), (rev0 + 1, 21))
             after = _api_doc(self.app)
             devs = {x["id"]: x for x in after["doc"]["devices"]}
             self.assertEqual(len(after["doc"]["devices"]) - len(before["doc"]["devices"]), 10)
-            self.assertEqual(len(after["doc"]["cables"]) - len(before["doc"]["cables"]), 10)
-            for did in ("x32", "stage-box", "ulxd4d-1", "ulxd4d-4", "k12-2-2", "atem-mini-pro", "lighting-console-2"):
+            self.assertEqual(len(after["doc"]["cables"]) - len(before["doc"]["cables"]), 11)
+            for did in ("x32", "s16", "ulxd4d-1", "ulxd4d-4", "k12-2-2", "atem-mini-pro", "quickq-10"):
                 self.assertIn(did, devs, did)
                 self.assertEqual(devs[did]["room"], "chapel")
             self.assertEqual(devs["x32"]["model"], "X32")
@@ -302,7 +305,7 @@ class ApiLlm(unittest.TestCase):
             self.assertEqual([t["name"] for t in a["llm"]["tools"]], ["draft_room", "propose_changes"], fr("FR-AST-17", "6.9.6", "draft_room then propose_changes"))
             self.assertIn("Draft for the Chapel", a["llm"]["text"])
             self.assertEqual([x.get("template") or x.get("preset") for x in a["draft"]["recognised"]],
-                             ["behringer-x32", "generic-stagebox", "shure-ulxd4d", "qsc-k12-2", "blackmagic-atem-mini-pro"], "Answer.draft comes from the tool run")
+                             ["behringer-x32", "behringer-s16", "shure-ulxd4d", "qsc-k12-2", "blackmagic-atem-mini-pro"], "Answer.draft comes from the tool run")
             self.assertEqual(a["draft"]["unknown"], [])
             p = a["proposal"]
             self.assertEqual(p["note"], "Chapel draft: X32, stage box, 2 ULXD4D, 2 K12.2, ATEM Mini Pro")

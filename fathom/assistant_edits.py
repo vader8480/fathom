@@ -253,7 +253,13 @@ def _add_device(work: Doc, change: Dict[str, Any], problems: List[str], summary:
     base = _slug(want_id or name or (t or {}).get("model") or (t or {}).get("name") or kind)
     dev_id = _dedupe_id(work, base)
     if t is not None:
-        dev = library.instantiate(t, device_id=dev_id, name=name or None, room=room)
+        sized = library.with_port_counts(t, change.get("port_counts"))
+        dev = library.instantiate(sized, device_id=dev_id, name=name or None, room=room)
+        if sized.get("ports") != t.get("ports"):
+            # the device no longer matches its type: free-standing, keeping the type's rack height
+            dev.pop("template", None)
+            if isinstance(t.get("ru"), int) and t["ru"] >= 1:
+                dev["rack"] = {"height": t["ru"]}
         if not name:
             same = [d for d in _devs(work) if str(d.get("name") or "").casefold() == str(dev["name"]).casefold()]
             if same:

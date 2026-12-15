@@ -3843,7 +3843,9 @@ def r_floorplan_raster(req: Request) -> Response:
 # ---- device labels for the Brady M511 (phase 1 P1B, §3.24 FR-QR-03..05, §5.8)
 
 
-@route("GET", r"/api/v2/labels/presets", role="viewer", summary="Device label presets: Brady M511 cartridge sizes (id, label, width_mm, height_mm, parts, continuous)", tags=["schedules"])
+@route("GET", r"/api/v2/labels/presets", role="viewer",
+       summary="Device label presets: Brady M511 cartridges and Avery 5160 sheet stock (id, label, width_mm, height_mm, parts, continuous, printer, margin_mm, sheet)",
+       tags=["schedules"])
 def r_label_presets(req: Request) -> Response:
     from .labels import DEFAULT_PRESET, presets
 
@@ -3851,15 +3853,20 @@ def r_label_presets(req: Request) -> Response:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/labels/devices", role="viewer",
-       summary="Device labels at true size for the Brady M511 (?preset=, format=html|csv|zip|svg, devices=<id,id>, room=, status=, png=0)", tags=["schedules"])
+       summary="Device labels at true size for the Brady M511 or Avery 5160 sheets (?preset=, format=html|csv|zip|svg, devices=<id,id>, room=, status=, png=0, skip=<n> for sheets)",
+       tags=["schedules"])
 def r_device_labels(req: Request) -> Response:
-    from .labels import DEFAULT_PRESET, PRESETS, device_label_svg, label_sheet_html, labels_csv, labels_zip, select_devices
+    from .labels import DEFAULT_PRESET, PRESETS, check_skip, device_label_svg, label_sheet_html, labels_csv, labels_zip, select_devices
 
     pdir = _project_dir(req.params["name"])
     doc, _ = _load(pdir)
     preset = req.query.get("preset") or DEFAULT_PRESET
     if preset not in PRESETS:
         raise ApiError(400, "bad_preset", "bad_preset", {"presets": sorted(PRESETS)})
+    try:
+        skip = check_skip(preset, req.query.get("skip"))
+    except ValueError as exc:
+        raise ApiError(400, str(exc), "bad_skip") from None
     fmt = req.query.get("format") or "html"
     if fmt not in ("html", "csv", "zip", "svg"):
         raise ApiError(400, "format must be html, csv, zip or svg")
@@ -3881,12 +3888,13 @@ def r_device_labels(req: Request) -> Response:
         return Response.text(labels_csv(doc, devices, base_url=base, project=name), "text/csv; charset=utf-8",
                              headers={"Content-Disposition": 'attachment; filename="device-labels.csv"'})
     if fmt == "zip":
-        data = labels_zip(doc, devices, preset, base_url=base, project=name, png=req.query.get("png") != "0")
+        data = labels_zip(doc, devices, preset, base_url=base, project=name, png=req.query.get("png") != "0", skip=skip)
         r = Response(data, 200, "application/zip", {"Content-Disposition": f'attachment; filename="device-labels-{preset}.zip"', "Cache-Control": "no-cache"})
         r.csp = FILE_CSP
         return r
     title = " · ".join(s for s in ("Device labels", (doc.get("meta") or {}).get("org") or name) if s)
-    r = Response.text(label_sheet_html(doc, devices, preset, base_url=base, title=title, project=name), "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+    r = Response.text(label_sheet_html(doc, devices, preset, base_url=base, title=title, project=name, skip=skip), "text/html; charset=utf-8",
+                      headers={"Cache-Control": "no-cache"})
     r.csp = VIEWER_CSP
     return r
 

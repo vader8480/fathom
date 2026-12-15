@@ -346,16 +346,17 @@ class AssistantDraft(UiCase):
                 self.assertEqual(self.text(pg, ".ast-q .ast-q-draft"), "Draft a room \u00b7 Chapel")
                 self.assertEqual(self.text(pg, ".ast-draft h4"), "Draft \u00b7 Chapel")
                 chips = pg.js("Array.prototype.map.call(document.querySelectorAll('.ast-draft-chip'), function (c) { return c.textContent; })")
-                self.assertEqual(chips, ["Behringer X32 console", "Stagebox / I/O rack", "Shure ULXD4D wireless receiver \u00d72", "QSC K12.2 speaker \u00d72",
+                self.assertEqual(chips, ["Behringer X32 console", "Behringer S16 stage box", "Shure ULXD4D wireless receiver \u00d72", "QSC K12.2 speaker \u00d72",
                                          "Blackmagic Design ATEM Mini Pro video switcher"])
                 self.assertFalse(pg.js("!!document.querySelector('.ast-draft-unknown')"))
                 pg.wait_for("!!document.querySelector('#ast-proposal-yes')")
                 self.assertEqual(self.text(pg, "#ast-proposal-yes"), "Apply")
                 self.assertEqual(self.text(pg, "#ast-proposal-no"), "Not now")
                 self.assertEqual(self.text(pg, ".ast-draft-hint"), "Nothing is changed until you apply.")
-                self.assertEqual(pg.js("document.querySelectorAll('.ast-proposal-summary li').length"), 13, "7 devices + 6 cables")
-                # the second pass (size m) drafts into a room that already has the first pass's devices, so names carry " 2"
-                self.assertRegex(self.text(pg, ".ast-a .ast-notes"), r"Stage box( 2)? \u2192 X32( 2)?", "the skipped link is explained")
+                self.assertEqual(pg.js("document.querySelectorAll('.ast-proposal-summary li').length"), 14, "7 devices + 7 cables")
+                # the S16 is a library model: its AES50 A patches to the X32 (names carry " 2" on the second pass, size m)
+                self.assertRegex(pg.js("Array.prototype.map.call(document.querySelectorAll('.ast-proposal-summary li'), function (l) { return l.textContent; }).join('\\n')"),
+                                 r"Patch S16( 2)? \u00b7 AES50 A \u2192 X32( 2)? \u00b7 AES50 A", "S16 → X32 over AES50")
                 if size == "m":
                     self.assertLessEqual(pg.page_hscroll(), 0)
                     self.assertGreaterEqual(pg.rect("#ast-proposal-yes")["height"], 44)
@@ -369,7 +370,7 @@ class AssistantDraft(UiCase):
                 pg.shot("draft-applied-" + size)
                 devs2, cables2 = self.project_devices()
                 self.assertEqual(len(devs2) - len(devs), 7, "Apply adds the drafted devices")
-                self.assertEqual(len(cables2) - len(cables), 6, "and the default patch")
+                self.assertEqual(len(cables2) - len(cables), 7, "and the default patch")
                 new = [d for d in devs2.values() if d["id"] not in devs]
                 self.assertTrue(all(d["room"] == "chapel" for d in new), "all of them in the chosen room")
                 self.assertEqual(pg.js("window.__fathomErrors"), [])
