@@ -259,6 +259,8 @@ export function createApi(opts) {
     moveProject: function (name, fid) { return send('PUT', proj(name) + '/folder', { folder: fid || '' }); },
     projectAccess: function (name) { return get(proj(name) + '/access'); },
     makePrivate: function (name) { return send('POST', proj(name) + '/make-private', {}); },
+    membersOnly: function (name) { return get(proj(name) + '/members-only'); },
+    setMembersOnly: function (name, enabled) { return send('PUT', proj(name) + '/members-only', { enabled: !!enabled, confirm: name }); },
     undoPrivate: function (name) { return send('POST', proj(name) + '/make-private/undo', {}); },
   };
 }

@@ -20,6 +20,7 @@ import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
 import { openSearch } from './search.js';
 import { createNotices, mountBell, skeleton, inlineError } from './feedback.js';
 import { relTime } from './feedback-core.js';
+import { PAGES_CACHE_PREFIX, stalePaths, staleKeys } from './cache-core.js';
 
 export { h, esc, selToString, selFromString };
 
@@ -1872,7 +1873,7 @@ function userMenu() {
   if (s.auth_enabled && u) {
     items.push({ label: 'Change password', action: changePasswordDialog });
     items.push({ sep: true });
-    items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
+    items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { return forgetCached(null); }).then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
   }
   openMenu($('app-user'), items);
 }
@@ -2406,12 +2407,37 @@ function loadProject(name, route) {
   });
 }
 
+// Drop what this browser stored for projects the user can no longer open (keep = names still listed), or
+// for every project (keep = null, on sign-out): service-worker pages and docs plus project data keys
+// (FR-ACC-05). Downloads and exports already saved elsewhere cannot be recalled.
+function forgetCached(keep) {
+  [window.localStorage, window.sessionStorage].forEach(function (store) {
+    try {
+      staleKeys(Object.keys(store), keep).forEach(function (k) { store.removeItem(k); });
+    } catch (e) { /* storage disabled */ }
+  });
+  if (!window.caches || typeof window.caches.keys !== 'function') return Promise.resolve();
+  const base = new URL(appRoot(), location.href).pathname;
+  return window.caches.keys().then(function (names) {
+    return Promise.all(names.filter(function (n) { return n.indexOf(PAGES_CACHE_PREFIX) === 0; }).map(function (n) {
+      return window.caches.open(n).then(function (cache) {
+        return cache.keys().then(function (reqs) {
+          const paths = reqs.map(function (r) { const p = new URL(r.url).pathname; return p.indexOf(base) === 0 ? p.slice(base.length) : ''; });
+          const drop = stalePaths(paths, keep);
+          return Promise.all(reqs.filter(function (r, i) { return drop.indexOf(paths[i]) >= 0; }).map(function (r) { return cache.delete(r); }));
+        });
+      });
+    }));
+  }).catch(function () { return null; });
+}
+
 function listProjects() {
   A.projectsLoading = true;
   return A.api.listProjects().then(function (r) {
     A.projectsLoading = false;
     A.projects = (r && r.projects) || [];
     A.projectsError = null;
+    forgetCached(A.projects.map(function (p) { return p.name; }));
     return A.projects;
   }, function (e) {
     A.projectsLoading = false;
@@ -2424,7 +2450,7 @@ function listProjects() {
 function projectRow(x) {
   return {
     name: x.name, title: x.title || x.name, org: x.org || '', rooms: x.rooms, devices: x.devices,
-    folder: x.folder || '', role: x.role || 'viewer', locked: !!x.locked, share_links: x.share_links,
+    folder: x.folder || '', role: x.role || 'viewer', locked: !!x.locked, share_links: x.share_links, members_only: !!x.members_only,
   };
 }
 

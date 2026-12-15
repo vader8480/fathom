@@ -1,5 +1,5 @@
-// Home project gallery (SPEC §6.13.7a, FR-GAL-01..06): project cards grouped by folder, a ⋯ menu
-// per card (Open, Move to…, Make signed-in only…, Who has access…, Move to trash…), folder actions (New
+// Home project gallery (SPEC §6.13.7a, FR-GAL-01..06, FR-ACC-03): project cards grouped by folder, a ⋯ menu
+// per card (Open, Move to…, Make signed-in only…, Members only…, Who has access…, Move to trash…), folder actions (New
 // folder…, Rename…, Delete…), Undo / Redo of those organisational actions and, for admins, the
 // trash with Restore. The server decides every permission; the menu only explains it up front.
 // Data shaping lives in home-gallery-core.js.
@@ -7,7 +7,7 @@
 import { h } from './dom.js';
 import { inlineError, skeleton } from './feedback.js';
 import {
-  folderGroups, cardMenu, moveChoices, privacyBadge, accessLines, privateConfirm, serverRole, atLeast, NO_FOLDER_LABEL,
+  folderGroups, cardMenu, moveChoices, privacyBadge, accessLines, privateConfirm, membersDialog, serverRole, atLeast, NO_FOLDER_LABEL,
   createHistory, historyLabel, steps, checkOps, trashCards,
 } from './home-gallery-core.js';
 
@@ -255,6 +255,50 @@ export function createGallery(ctx, opts) {
     }, fail);
   }
 
+  // Members only (FR-ACC-03): admins only, typed-name confirmation, never alongside active share
+  // links. Not part of Undo: it is an access setting, not an organisational action.
+  function membersOnly(card) {
+    return ctx.api.membersOnly(card.name).then(function (m) {
+      const d = membersDialog(m);
+      const input = h('input', { type: 'text', class: 'hm-gal-confirm', 'aria-label': 'Type ' + card.name + ' to confirm', autocomplete: 'off', spellcheck: 'false' });
+      const linksBlocked = d.blockers.some(function (b) { return b.code === 'active_links'; });
+      const buttons = [{ label: 'Cancel', value: false }];
+      if (linksBlocked) buttons.push({ label: 'Revoke links\u2026', value: 'revoke' });
+      const err = h('p', { class: 'hm-gal-err', role: 'alert' });
+      if (d.canApply) {
+        buttons.push({ label: d.action, primary: true, danger: !d.on, value: true, validate: function () {
+          const ok = input.value.trim() === card.name;
+          err.textContent = ok ? '' : 'Type ' + card.name + ' exactly to confirm.';
+          if (!ok) input.focus();
+          return ok;
+        } });
+      }
+      return ctx.openDialog({
+        title: d.title + ': "' + card.title + '"',
+        body: h('div', { class: 'hm-gal-form hm-members', 'data-members-only': d.on ? 'on' : 'off' }, [
+          h('p', null, d.on
+            ? 'Only the accounts below can find or open this project. Everyone else, signed in or not, gets \u201cnot found\u201d.'
+            : 'Only the accounts below will be able to find or open this project, in the app, the API, search, exports and codes.'),
+          h('p', { class: 'hm-members-h' }, 'Keep access'),
+          h('ul', { class: 'hm-gal-access' }, d.keep.map(function (t) { return h('li', { 'data-line': 'keep' }, t); })),
+          d.lose ? h('p', { 'data-line': 'lose' }, d.lose) : null,
+          d.blockers.length ? h('ul', { class: 'hm-gal-access hm-members-block' }, d.blockers.map(function (b) { return h('li', { 'data-blocker': b.code }, b.reason); })) : null,
+          linesEl(d.notes.map(function (t, i) { return { key: 'note' + i, text: t }; })),
+          d.canApply ? h('label', { class: 'hm-gal-field' }, ['Type the project name (' + card.name + ') to confirm', input]) : null,
+          err,
+        ]),
+        buttons: buttons,
+      }).then(function (v) {
+        if (v === 'revoke') return makePrivate(card).then(function () { return membersOnly(card); });
+        if (v !== true) return;
+        return ctx.api.setMembersOnly(card.name, !d.on).then(function (r) {
+          ctx.toast(r && r.members_only ? '"' + card.title + '" is members only' : '"' + card.title + '" is visible to every account again', 'ok');
+          return reload();
+        }, fail);
+      });
+    }, fail);
+  }
+
   function retentionText() {
     return st.retention ? 'kept for ' + st.retention + ' day' + (st.retention === 1 ? '' : 's') + ', then deleted for good' : 'kept until an admin deletes it permanently';
   }
@@ -347,6 +391,7 @@ export function createGallery(ctx, opts) {
       open: function () { opts.go(card.name); },
       move: function () { moveTo(card); },
       private: function () { makePrivate(card); },
+      members: function () { membersOnly(card); },
       access: function () { showAccess(card); },
       trash: function () { trashProject(card); },
     };

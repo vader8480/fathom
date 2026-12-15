@@ -23,7 +23,7 @@ const PRECACHE = [
   'static/js/router-core.js', 'static/js/dom.js', 'static/js/explorer.js', 'static/js/explorer-core.js',
   'static/js/entity-header.js', 'static/js/entity-core.js', 'static/js/datatable.js', 'static/js/datatable-core.js',
   'static/js/drawer.js', 'static/js/drawer-core.js', 'static/js/search.js', 'static/js/search-core.js',
-  'static/js/home.js', 'static/js/home-core.js', 'static/js/home-gallery.js', 'static/js/home-gallery-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
+  'static/js/home.js', 'static/js/home-core.js', 'static/js/cache-core.js', 'static/js/home-gallery.js', 'static/js/home-gallery-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
   'static/js/wizard.js', 'static/js/wizard-core.js', 'static/js/page-device.js', 'static/js/page-room.js',
   'static/js/page-rack.js', 'static/js/views-discovery.js', 'static/js/merge-ui.js',
   'static/js/tour.js', 'static/css/tour.css', 'static/js/improve-ui.js', 'static/js/scenes.js', 'static/css/scenes.css',
@@ -89,11 +89,27 @@ function markOffline(resp) {
   });
 }
 
+// Members-only responses (X-Fathom-Restricted) are never stored, and a 401 / 403 / 404 drops what was
+// stored for that URL, so lost access does not linger in the offline copy (FR-ACC-05).
+function restricted(resp) {
+  return !!(resp && resp.headers && resp.headers.get('X-Fathom-Restricted') === '1');
+}
+
+function forget(request, resp) {
+  if (resp && (resp.status === 401 || resp.status === 403 || resp.status === 404)) {
+    caches.open(PAGES_CACHE).then(function (c) { return c.delete(request, { ignoreVary: true }); }).catch(function () {});
+  }
+}
+
 function networkFirst(request, cacheName, timeoutMs, offlineHeader) {
   const net = fetch(request).then(function (resp) {
-    if (resp && resp.ok && resp.type !== 'opaqueredirect') {
+    if (resp && resp.ok && resp.type !== 'opaqueredirect' && !restricted(resp)) {
       const copy = resp.clone();
       caches.open(cacheName).then(function (c) { return c.put(request, copy); }).catch(function () {});
+    } else if (restricted(resp)) {
+      caches.open(cacheName).then(function (c) { return c.delete(request, { ignoreVary: true }); }).catch(function () {});
+    } else {
+      forget(request, resp);
     }
     return resp;
   });
@@ -164,6 +180,7 @@ self.addEventListener('message', function (event) {
       const target = abs(String(u));
       return fetch(target, { credentials: 'same-origin' }).then(function (resp) {
         if (!resp.ok) throw new Error(String(resp.status));
+        if (restricted(resp)) throw new Error('members only');
         ok += 1;
         return cache.put(target, resp);
       }).catch(function () { failed.push(u); });
