@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from .model import Project, project_from_dict, slug
-from .users import drop_project_roles
+from .users import forget_project
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 SAMPLES_DIR = PACKAGE_DIR / "samples"
@@ -467,11 +467,15 @@ ACCESS_FILE = "access.json"
 
 def members_only(pdir: Path) -> bool:
     """``projects/<n>/access.json`` ``{"members_only": true}``: only the project's members and admins open it."""
-    try:
-        data = json.loads((pdir / ACCESS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    p = pdir / ACCESS_FILE
+    if not p.is_file():
         return False
-    return isinstance(data, dict) and data.get("members_only") is True
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    # Same rule as access.members_only: an unreadable or malformed file fails closed.
+    return not (isinstance(data, dict) and data.get("members_only") is False)
 
 
 
@@ -687,7 +691,7 @@ def new_project(name_or_path: str, template: str = "blank", org: str = "", force
     fresh = not (project_dir.exists() and any(project_dir.iterdir()))
     project_dir.mkdir(parents=True, exist_ok=True)
     if fresh and project_dir.parent == projects_root():
-        drop_project_roles(project_dir.name)
+        forget_project(project_dir.name)
     (project_dir / "exports").mkdir(exist_ok=True)
     if template == "blank":
         from .schema import new_doc

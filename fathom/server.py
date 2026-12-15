@@ -347,7 +347,9 @@ class Request:
         return effective_role(self.user, project, restricted)
 
     def can_see(self, project: str) -> bool:
-        return self.role_for(project) != "none"
+        from .users import role_at_least
+
+        return role_at_least(self.role_for(project), "viewer")
 
 
 class Response:

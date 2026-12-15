@@ -127,6 +127,11 @@ class MembersOnly(unittest.TestCase):
                              fr("FR-ACC-05", "5.18", "never cached by browsers or the service worker"))
             st, h, b = call(self.app, "GET", "/api/v2/projects/b", headers=basic(*MEMBER))
             self.assertNotEqual(h.get("x-fathom-restricted"), "1")
+            st, _, b = call(self.app, "GET", "/api/v2/inventory", headers=basic(*EDITOR))
+            self.assertEqual(st, 200)
+            self.assertNotIn('"a"', b.decode("utf-8"), fr("FR-ACC-02", "5.18", "cross-project inventory leaves hidden projects out"))
+            st, _, b = call(self.app, "GET", "/api/v2/inventory", headers=basic(*MEMBER))
+            self.assertIn("a", [p.get("project") or p.get("name") for p in jbody(b)["projects"]])
             # codes, library, folders
             st, _, b = call(self.app, "GET", "/api/v2/codes/" + code, headers=basic(*EDITOR))
             self.assertEqual(st, 404, fr("FR-ACC-02", "5.18", "device codes do not resolve for non-members"))

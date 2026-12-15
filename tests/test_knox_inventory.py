@@ -130,7 +130,7 @@ class HiddenProjects(Case):
         visible = self.ok("GET", "/api/v2/inventory")
         self.assertTrue(any(c["value"] == "AV-SECRET" for c in visible["conflicts"]), "control: both readable → clash shown")
 
-        def role(user, project=""):
+        def role(user, project="", members_only=False):
             return "" if project == "private-proj" else "editor"
 
         with mock.patch.object(users, "effective_role", side_effect=role), \

@@ -18,9 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from .history import utc_now
-from .project import _atomic_write_json, project_lock, projects_root, safe_name
+from .project import ACCESS_FILE, _atomic_write_json, project_lock, projects_root, safe_name
 
-ACCESS_FILE = "access.json"
 
 _CACHE: Dict[str, Tuple[int, bool]] = {}
 _LOCK = threading.Lock()

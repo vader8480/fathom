@@ -530,35 +530,6 @@ def effective_role(user: Dict[str, Any], project: str = "", members_only: bool =
     return role if role in ROLES else "viewer"
 
 
-def drop_project_roles(project: str) -> List[str]:
-    """Forget per-project roles (users and open invites) for a project name that is being created afresh,
-    so a reused name never inherits grants meant for an earlier project. Returns the affected usernames."""
-    touched: List[str] = []
-    if not project:
-        return touched
-    with _LOCK:
-        users = _load()
-        for u in users:
-            proj = u.get("projects")
-            if isinstance(proj, dict) and project in proj:
-                proj.pop(project)
-                if not proj:
-                    u.pop("projects", None)
-                touched.append(str(u.get("username") or ""))
-        if touched:
-            _save(users)
-        items = _load_invites()
-        changed = False
-        for inv in items:
-            proj = inv.get("projects")
-            if isinstance(proj, dict) and project in proj:
-                proj.pop(project)
-                changed = True
-        if changed:
-            _save_invites(items)
-    return touched
-
-
 def role_at_least(role: str, needed: str) -> bool:
     return ROLE_RANK.get(role, 0) >= ROLE_RANK.get(needed, 99)
 
