@@ -75,9 +75,12 @@
 @media (pointer: coarse){.di-consent label,.di-mode,.di-sheet,.di-file-remove{min-height:44px;min-width:44px}}
 @media (max-width: 699px){
   .di-grid-head{display:none}
-  .di-dev{grid-template-columns:28px 1fr 1fr}
+  .di-dev{grid-template-columns:28px minmax(0,1fr) minmax(0,1fr) 64px}
   .di-dev > input[name$=-name]{grid-column:2/-1}
-  .di-dev .di-meta{grid-column:1/-1}
+  .di-dev > select{grid-column:2}
+  .di-dev > input[name$=-model]{grid-column:3}
+  .di-dev > input[name$=-count]{grid-column:4}
+  .di-dev .di-meta{grid-column:2/-1}
   .di-conn{grid-template-columns:28px 1fr}
   .di-conn > span{grid-column:2}
 }

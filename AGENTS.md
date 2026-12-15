@@ -95,6 +95,16 @@ components) and §6.14 (storage keys).
  the viewer threshold; the module does not call `effective_role`. Frontend:
  `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);
  UI suite `test_ui_shelf`, API suite `test_shelf`.
+- **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
+ `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
+ entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via
+ `pdftotext`) needs no model; the Helper is opt-in (`llm.json` `doc_import`).
+ Each Helper send needs its own consent naming the destination and the exact
+ scope (`scope_of` / `scopeOf`, fixture `tests/fixtures/doc_import_scope.json`)
+ with a single-use nonce: one request, no retry, counted against the cap.
+ Shared helpers: `fathom/llm/images.py` and `image-consent.js` /
+ `image-consent-core.js`. `.vwx` is refused with the export path. Tests:
+ `test_doc_import`, `test_ui_doc_import`, `tests/js/doc-import-core.test.mjs`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,
@@ -106,8 +116,8 @@ components) and §6.14 (storage keys).
   44 px targets under `(pointer: coarse)`.
 - **Every list uses `datatable.js`** (`createTable`, `openTableDialog`).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
-  inspector editor grids, picker dialogs (including the rack palette list and
- the device swap port mapping),
+  inspector editor grids, the documentation-import selection grids, picker
+ dialogs (including the rack palette list and the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer
   pages.
