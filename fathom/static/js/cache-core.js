@@ -22,16 +22,22 @@ export function projectOfPath(path) {
   return '';
 }
 
-// Cached paths to delete: every project path when keep is null (sign-out), else those of projects not in
-// keep. Share pages go whenever any project is dropped.
+// Cached paths to delete: on sign-out (keep null) every data path, i.e. all but the app shell and static/;
+// else the paths of projects not in keep. Share pages go whenever any project is dropped.
 export function stalePaths(paths, keep) {
+  if (keep === null || keep === undefined) {
+    return (paths || []).filter(function (path) {
+      const p = String(path || '').replace(/^\/+/, '').split('?')[0];
+      return p !== '' && !/^static\//.test(p);
+    });
+  }
   const allowed = {};
   (keep || []).forEach(function (n) { allowed[n] = true; });
   const drop = [];
-  let lost = keep === null || keep === undefined;
+  let lost = false;
   (paths || []).forEach(function (path) {
     const n = projectOfPath(path);
-    if (n && n !== '*' && (keep === null || keep === undefined || !allowed[n])) { drop.push(path); lost = true; }
+    if (n && n !== '*' && !allowed[n]) { drop.push(path); lost = true; }
   });
   if (lost) (paths || []).forEach(function (path) { if (projectOfPath(path) === '*' && drop.indexOf(path) < 0) drop.push(path); });
   return drop;
