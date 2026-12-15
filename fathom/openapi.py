@@ -215,6 +215,12 @@ def _components() -> Dict[str, Any]:
             "choices": {"type": "object", "additionalProperties": {"type": "string"},
                         "description": "field key → device id whose value wins (or 'union' for list / text fields)"},
             "base_revision": {"type": "integer", "description": "merge only; defaults to the current revision"}}},
+        "SwapRequest": {"type": "object", "required": ["template"], "properties": {
+            "template": {"type": "string", "description": "library template id the device becomes"},
+            "ports": {"type": "object", "additionalProperties": {"type": ["string", "null"]},
+                      "description": "old port id → new port id, 'keep' (keep the old port), 'drop' (remove it and its cables) or 'auto'"},
+            "rename": {"type": "boolean", "description": "also give the device the template's name"},
+            "base_revision": {"type": "integer", "description": "swap only; defaults to the current revision"}}},
         "Template": obj, "V1Project": obj,
         "Page": {"type": "object", "required": ["title"], "properties": {
             "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"}, "title": {"type": "string"}, "parent": {"type": ["string", "null"]},

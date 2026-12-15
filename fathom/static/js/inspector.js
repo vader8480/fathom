@@ -18,6 +18,7 @@ import {
 } from './model-core.js';
 import { formatShortCode } from './search-core.js';
 import { duplicateHints, fetchDuplicates, openMergeDialog } from './merge-ui.js';
+import { openSwapDialog } from './swap-ui.js';
 import { inlineError, reviewBadge } from './feedback.js';
 import {
   GROUPS, BUS_KINDS, effectiveChannels, groupChannels, channelMap, channelIndex, channelLabel, channelTitle, channelSummary, filterChannels,
@@ -470,6 +471,7 @@ export function mountInspector(el, ctx) {
           openMergeDialog(ctx, [d.id, other], { survivor: d.id });
         });
       } }, 'Merge\u2026'),
+      ro() || !ctx.api ? null : h('button', { type: 'button', class: 'small', 'data-action': 'swap', onclick: function () { openSwapDialog(ctx, d.id, { discipline: disciplineOf(d, vocab) }); } }, 'Swap\u2026'),
       ro() ? null : h('button', { type: 'button', class: 'small danger', onclick: function () {
         const n = ((store.index.cablesByDevice[d.id]) || []).length;
         ctx.confirm('Delete ' + d.name + (n ? ' and its ' + n + ' cable' + (n > 1 ? 's' : '') : '') + '?', { danger: true }).then(function (yes) {

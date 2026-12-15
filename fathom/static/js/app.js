@@ -541,7 +541,7 @@ function makePickTemplate(getCtx) {
     renderTabs();
     load();
     return openDialog({
-      title: 'Add gear', wide: true,
+      title: opts.title || 'Add gear', wide: true,
       body: h('div', { class: 'pf-root' }, [presets ? tabs : null, presets ? presets.el : null, libraryPanel]),
       onOpen: function (d) {
         dlg = d;
@@ -550,7 +550,7 @@ function makePickTemplate(getCtx) {
         setTimeout(function () { if (tab === 'library') input.focus(); else if (presets) presets.focus(); }, 25);
       },
       buttons: [{ label: 'Cancel', value: null }].concat(presets ? [{
-        label: 'Create device', primary: true,
+        label: opts.ok || 'Create device', primary: true,
         validate: function () { return !!presets.result(); },
         value: function () { return { preset: presets.result() }; },
       }] : []),

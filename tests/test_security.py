@@ -58,6 +58,7 @@ SPEC_ROLES = {
     ("GET", "/api/v2/projects/{}/devices/duplicates"): "viewer", ("POST", "/api/v2/projects/{}/devices/merge/preview"): "editor",
     ("POST", "/api/v2/projects/{}/devices/merge"): "editor",
     ("GET", "/api/v2/projects/{}/devices/{}/channels"): "viewer", ("POST", "/api/v2/projects/{}/devices/{}/channels/apply"): "editor",
+    ("POST", "/api/v2/projects/{}/devices/{}/swap/preview"): "editor", ("POST", "/api/v2/projects/{}/devices/{}/swap"): "editor",
     ("GET", "/api/v2/projects/{}/doc.json"): "viewer", ("GET", "/api/v2/projects/{}/history"): "viewer",
     ("GET", "/api/v2/projects/{}/history/{}"): "viewer", ("GET", "/api/v2/projects/{}/history/{}/diff"): "viewer",
     ("POST", "/api/v2/projects/{}/history/{}/restore"): "editor", ("GET", "/api/v2/projects/{}/overlay"): "viewer",

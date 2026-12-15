@@ -5,7 +5,7 @@
  * own runtime cache, which outlives VERSION bumps. */
 'use strict';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const SHELL_CACHE = 'fathom-shell-' + VERSION;
 const PAGES_CACHE = 'fathom-pages-' + VERSION;
 const IMAGES_CACHE = 'fathom-images-1';
@@ -36,7 +36,8 @@ const PRECACHE = [
   'static/js/rack-elevation.js', 'static/js/rack-display.js', 'static/js/rack-display-core.js',
   'static/js/rack-palette.js', 'static/js/rack-palette-core.js', 'static/js/rack-export.js', 'static/js/rack-export-core.js',
   'static/css/rack-toolbar.css', 'static/css/rack-palette.css', 'static/css/rack-export.css', 'static/css/page-rack.css',
-  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css'
+  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css',
+  'static/js/swap-ui.js', 'static/js/swap-core.js', 'static/css/swap.css'
 ];
 
 const SCOPE = new URL(self.registration ? self.registration.scope : self.location.href);
