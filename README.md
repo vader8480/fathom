@@ -439,7 +439,7 @@ page), `parsers/rackula.py` (Rackula layouts and share links),
 `parsers/netbox_devicetype.py` (NetBox device-type YAML both ways),
 `parsers/mini_yaml.py` (stdlib YAML subset), `dmx.py`, `patch.py`, `trace.py`, `search.py`,
 `markdown.py` (SOP wiki renderer + sanitizer),
-`assistant.py` / `llm.py`, `photo_import.py` (inventory from receipt and equipment photos through the configured model; opt-in), `layout.py` / `render_html.py` / `render_svg.py`
+`assistant.py` / `llm.py`, `photo_import.py` (inventory from receipt and equipment photos through the configured model; opt-in), `doc_import.py` (documentation import: XLSX / CSV / text / PDF readers, table recognition, optional Helper reading with a single-use scoped consent; `llm/images.py` holds the shared destination, consent and image helpers), `layout.py` / `render_html.py` / `render_svg.py`
 (maps, viewer pages, public SOP pages with the "Report a problem" sheet, QR sheets, report sections),
 `export.py` (builds, offline SOP bundle), `server.py` (WSGI app),
 `static/` (app). Samples: `samples/rrc-littleton` (0.2 project),
@@ -468,6 +468,8 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
 | `js/photo-import.js`, `js/photo-import-core.js`, `css/photo-import.css` | inventory import from photos: destination and consent, review and edit, apply (prefix `pi-`) |
+| `js/doc-import.js`, `js/doc-import-core.js`, `css/doc-import.css` | Imports › Import documentation: files, PDF pages and sheets, exact scope and consent for the Helper, select devices and connections, apply (prefix `di-`) |
+| `js/image-consent.js`, `js/image-consent-core.js` | shared destination banner, consent body, nonce and photo re-encoding for features that send files to the configured model |
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |
 | `js/page-rack.js`, `css/page-rack.css` | rack page: totals cards, elevation with faces / display / annotation, accessories table, export, QR, duplicate (prefix `rp-`) |
 | `js/patchview*.js`, `js/patchtable*.js`, `css/patchview.css`, `css/patchtable.css` | patch view and patch table |
