@@ -1,4 +1,4 @@
-// HOME gallery: js/home-gallery-core.js (SPEC §6.13.7a, FR-GAL-01..04): folder groups, the card menu and its
+// HOME gallery: js/home-gallery-core.js (SPEC §6.13.7a, FR-GAL-01..06): folder groups, the card menu and its
 // reasons, the privacy badge, Move to choices and the access / Make private wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,17 +51,21 @@ T('privacyBadge', () => {
 T('cardMenu: order, role reasons, Make private only where supported, extra items slot in', () => {
   const [a, b, c] = mod.folderGroups(PROJECTS, [], '')[0].cards;
   const m = mod.cardMenu(a, SIGNED_IN);
-  assert.deepEqual(m.map((x) => x.key), ['open', 'move', 'private', 'access']);
-  assert.ok(m.every((x) => !x.disabled), 'editor with links: everything enabled');
+  assert.deepEqual(m.map((x) => x.key), ['open', 'move', 'private', 'access', 'trash']);
+  assert.deepEqual(m.filter((x) => x.disabled).map((x) => x.key), ['trash'], 'editor with links: all but the admin-only trash');
+  assert.match(m.find((x) => x.key === 'trash').reason, /Only admins/);
   const v = mod.cardMenu(b, SIGNED_IN);
-  assert.deepEqual(v.filter((x) => x.disabled).map((x) => x.key), ['move', 'private', 'access']);
+  assert.deepEqual(v.filter((x) => x.disabled).map((x) => x.key), ['move', 'private', 'access', 'trash']);
   assert.match(v.find((x) => x.key === 'move').reason, /editor role/);
   assert.match(v.find((x) => x.key === 'access').reason, /Your access: Viewer/);
   assert.match(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'private').reason, /Already private/);
   assert.match(mod.cardMenu(a, { auth_enabled: true, public_view: true }).find((x) => x.key === 'private').reason, /public viewer/);
   assert.match(mod.cardMenu(a, { auth_enabled: false }).find((x) => x.key === 'private').reason, /Sign-in is off/);
   const dup = mod.cardMenu(a, SIGNED_IN, [{ key: 'duplicate', label: 'Duplicate' }]);
-  assert.deepEqual(dup.map((x) => x.key), ['open', 'move', 'duplicate', 'private', 'access']);
+  assert.deepEqual(dup.map((x) => x.key), ['open', 'move', 'duplicate', 'private', 'access', 'trash']);
+  assert.equal(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'trash').disabled, false, 'admin on c may trash it');
+  const open = mod.folderGroups(PROJECTS, [], 'c')[0].cards[2];
+  assert.match(mod.cardMenu(open, SIGNED_IN).find((x) => x.key === 'trash').reason, /you have open/);
 });
 
 T('moveChoices marks the current folder', () => {
@@ -104,4 +108,78 @@ T('privateConfirm lists the links and what does not change', () => {
   assert.equal(none.head, 'There are no share links to revoke.');
   assert.deepEqual(none.links, []);
   assert.ok(!none.notes.some((l) => /QR labels/.test(l)));
+});
+
+// ---- undo / redo and trash (FR-GAL-06)
+
+const STATE = {
+  folders: [{ id: 'f-00000001', name: 'Campus' }],
+  projects: [{ name: 'a', folder: 'f-00000001' }, { name: 'b', folder: '' }],
+  trash: ['old'], current: 'b',
+};
+
+T('historyLabel names each organisational action', () => {
+  assert.equal(mod.historyLabel({ type: 'create', id: 'f-1', name: 'X' }), 'create folder \u201cX\u201d');
+  assert.equal(mod.historyLabel({ type: 'rename', from: 'A', to: 'B' }), 'rename folder \u201cA\u201d to \u201cB\u201d');
+  assert.equal(mod.historyLabel({ type: 'move', project: 'a', title: 'Alpha', to: '' }), 'move \u201cAlpha\u201d to No folder');
+  assert.equal(mod.historyLabel({ type: 'trash', project: 'a' }), 'move \u201ca\u201d to the trash');
+  const move = { type: 'move', project: 'a', title: 'Alpha', to: 'f-2', toName: 'New' };
+  assert.equal(mod.historyLabel({ type: 'batch', entries: [{ type: 'create', id: 'f-2', name: 'New' }, move] }), mod.historyLabel(move));
+});
+
+T('steps: undo is the inverse of redo; a deleted folder comes back with its id and members', () => {
+  assert.deepEqual(mod.steps({ type: 'create', id: 'f-1', name: 'X' }, 'undo'), [{ op: 'deleteFolder', id: 'f-1', name: 'X', emptyOnly: true }]);
+  assert.deepEqual(mod.steps({ type: 'create', id: 'f-1', name: 'X' }, 'redo'), [{ op: 'createFolder', id: 'f-1', name: 'X' }]);
+  assert.deepEqual(mod.steps({ type: 'delete', id: 'f-1', name: 'X', members: ['a'] }, 'undo'),
+    [{ op: 'createFolder', id: 'f-1', name: 'X' }, { op: 'move', project: 'a', folder: 'f-1', expect: '', optional: true }]);
+  assert.deepEqual(mod.steps({ type: 'move', project: 'a', from: '', to: 'f-1' }, 'undo'), [{ op: 'move', project: 'a', folder: '', expect: 'f-1' }]);
+  assert.deepEqual(mod.steps({ type: 'trash', project: 'a', dir: 'a' }, 'undo'), [{ op: 'restore', dir: 'a', project: 'a' }]);
+  assert.deepEqual(mod.steps({ type: 'restore', project: 'a', dir: 'a' }, 'undo'), [{ op: 'trash', project: 'a' }]);
+  const batch = { type: 'batch', entries: [{ type: 'create', id: 'f-2', name: 'N' }, { type: 'move', project: 'b', from: '', to: 'f-2' }] };
+  assert.deepEqual(mod.steps(batch, 'undo').map((o) => o.op), ['move', 'deleteFolder'], 'batch undo runs backwards');
+  assert.deepEqual(mod.steps(batch, 'redo').map((o) => o.op), ['createFolder', 'move']);
+});
+
+T('checkOps refuses when someone changed the gallery since, and judges batches in order', () => {
+  const ok = (ops) => mod.checkOps(ops, STATE);
+  assert.equal(ok(mod.steps({ type: 'move', project: 'a', from: '', to: 'f-00000001' }, 'undo')).problem, '');
+  assert.match(ok(mod.steps({ type: 'move', project: 'b', from: '', to: 'f-00000001' }, 'undo')).problem, /moved to No folder since/);
+  assert.match(ok(mod.steps({ type: 'move', project: 'gone', from: '', to: '' }, 'undo')).problem, /no longer on the list/);
+  assert.match(ok(mod.steps({ type: 'rename', id: 'f-00000001', from: 'Old', to: 'Other' }, 'undo')).problem, /now called \u201cCampus\u201d/);
+  assert.match(ok(mod.steps({ type: 'create', id: 'f-00000001', name: 'Campus' }, 'undo')).problem, /holds 1 project/, 'never unfiles projects someone added');
+  assert.match(ok(mod.steps({ type: 'delete', id: 'f-00000009', name: 'campus', members: [] }, 'undo')).problem, /another folder is now called/);
+  const back = ok(mod.steps({ type: 'delete', id: 'f-00000009', name: 'Racks', members: ['b', 'gone', 'a'] }, 'undo'));
+  assert.equal(back.problem, '');
+  assert.deepEqual(back.ops.filter((o) => o.op === 'move').map((o) => o.project), ['b'], 'members that left or were refiled are skipped');
+  const batch = { type: 'batch', entries: [{ type: 'create', id: 'f-00000002', name: 'N' }, { type: 'move', project: 'a', from: '', to: 'f-00000002' }] };
+  assert.equal(mod.checkOps(mod.steps(batch, 'undo'), { folders: STATE.folders.concat([{ id: 'f-00000002', name: 'N' }]), projects: [{ name: 'a', folder: 'f-00000002' }] }).problem, '',
+    'moving the project out first leaves the new folder empty');
+  assert.match(ok([{ op: 'trash', project: 'b' }]).problem, /you have open/);
+  assert.equal(ok([{ op: 'restore', dir: 'old', project: 'old' }]).problem, '');
+  assert.match(ok([{ op: 'restore', dir: 'old', project: 'a' }]).problem, /named \u201ca\u201d is on the list/);
+  assert.match(ok([{ op: 'restore', dir: 'purged', project: 'p' }]).problem, /no longer in the trash/, 'purged or expired: nothing to bring back');
+  assert.equal(mod.checkOps([{ op: 'restore', dir: 'x', project: 'x' }], { projects: [] }).problem, '', 'trash not loaded: the server decides');
+});
+
+T('createHistory: push clears redo, done moves between stacks, drop discards, limit holds', () => {
+  const hs = mod.createHistory(2);
+  hs.push(1); hs.push(2); hs.push(3);
+  assert.equal(hs.size('undo'), 2, 'oldest dropped past the limit');
+  assert.equal(hs.done('undo'), 3);
+  assert.equal(hs.peek('redo'), 3);
+  hs.push(4);
+  assert.equal(hs.size('redo'), 0, 'a new action clears redo');
+  assert.equal(hs.drop('undo'), 4);
+  assert.equal(hs.peek('undo'), 2);
+  assert.equal(hs.done('redo'), null);
+});
+
+T('trashCards: retention countdown from trashed_at', () => {
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const c = mod.trashCards([{ dir: 'a-1', name: 'a', trashed_at: '2026-12-01T12:00:00Z', trashed_by: 'ada', rooms: 1, devices: 2 }, { name: 'nodir' }], 30, now);
+  assert.equal(c.length, 1);
+  assert.equal(c[0].daysLeft, 16);
+  assert.equal(c[0].note, 'Deleted for good in 16 days.');
+  assert.equal(c[0].counts, '1 room \u00b7 2 devices');
+  assert.match(mod.trashCards([{ dir: 'x', trashed_at: '' }], 30, now)[0].note, /until an admin deletes/);
 });

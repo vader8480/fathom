@@ -36,7 +36,7 @@ class TrashApi(unittest.TestCase):
             self.assertEqual(st, 400, "confirm required")
             st, _, b = call(self.app, "DELETE", "/api/v2/projects/proj?confirm=proj", headers={"X-Fathom": "1"})
             self.assertEqual(st, 200, b[:300])
-            self.assertEqual(jbody(b), {"ok": True, "trashed": True}, fr("FR-INV-07", "5.6"))
+            self.assertEqual(jbody(b), {"ok": True, "trashed": True, "trash": "proj"}, fr("FR-INV-07", "5.6"))
             self.assertNotIn("proj", _names(self.app), "trashed projects are not listed")
             self.assertFalse((data / "projects" / "proj").exists())
             self.assertFalse((data / "builds" / "proj").exists(), "builds move with the project")

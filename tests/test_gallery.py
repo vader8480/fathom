@@ -1,4 +1,4 @@
-"""Gallery folders, Move to, the access summary and Make private (SPEC FR-GAL-01..04, §3.29a, §5.17): folder
+"""Gallery folders, Move to, the access summary, Make private and Undo / trash (SPEC FR-GAL-01..06, §3.29a, §5.17): folder
 storage and membership, trash/restore/purge interplay, role checks on every route, the access summary built from
 the existing roles, and Make private revoking share links (kept for Undo) only where it can mean anything."""
 
@@ -78,6 +78,23 @@ class GalleryModule(unittest.TestCase):
             P.purge_project("a")
             install_sunday(data, "a")
             self.assertEqual(G.folder_of("a"), "", "a new project reusing a purged name starts in No folder")
+
+    def test_recreate_deleted_folder_under_its_id(self):
+        G = self.g
+        with temp_data_dir() as data:
+            install_sunday(data, "a")
+            f = G.create_folder("Archive")
+            G.set_folder("a", f["id"])
+            G.delete_folder(f["id"], ["a"])
+            again = G.create_folder("Archive", fid=f["id"])
+            self.assertEqual(again["id"], f["id"], fr("FR-GAL-06", "3.29a", "Undo of Delete folder brings the folder back under its id"))
+            with self.assertRaises(G.GalleryError) as cm:
+                G.create_folder("Other", fid=f["id"])
+            self.assertEqual(cm.exception.code, "exists")
+            for bad in ("x", "f-XYZ", 5, "f-0000000g"):
+                with self.assertRaises(G.GalleryError) as cm:
+                    G.create_folder("Bad " + str(bad), fid=bad)
+                self.assertEqual(cm.exception.code, "bad_request")
 
     def test_unknown_folder_reads_as_no_folder(self):
         G = self.g
@@ -163,6 +180,40 @@ class GalleryApi(unittest.TestCase):
             self.assertTrue((data / "projects" / "b").is_dir(), "the project stays")
             st, _, b = call(self.app, "DELETE", "/api/v2/folders/" + fid, headers=_h(ADMIN))
             self.assertEqual(st, 404)
+
+    def test_undo_support_and_trash_roles(self):
+        with self._server() as data:
+            fid = self._folder("Gone")
+            call(self.app, "PUT", "/api/v2/projects/a/folder", {"folder": fid}, _h(ADMIN))
+            st, _, b = call(self.app, "DELETE", "/api/v2/folders/" + fid, headers=_h(ADMIN))
+            self.assertEqual(st, 200)
+            st, _, b = call(self.app, "POST", "/api/v2/folders", {"name": "Gone", "id": fid}, _h(EDITOR))
+            self.assertEqual((st, jbody(b)["folder"]["id"]), (201, fid), fr("FR-GAL-06", "5.17", "POST /folders {id} recreates a deleted folder"))
+            st, _, b = call(self.app, "POST", "/api/v2/folders", {"name": "Twin", "id": fid}, _h(EDITOR))
+            self.assertEqual((st, jbody(b)["code"]), (409, "exists"))
+            st, _, b = call(self.app, "POST", "/api/v2/folders", {"name": "Bad", "id": "nope"}, _h(EDITOR))
+            self.assertEqual(st, 400)
+            call(self.app, "PUT", "/api/v2/projects/a/folder", {"folder": fid}, _h(ADMIN))
+            # trash stays admin-only, as before
+            st, _, b = call(self.app, "DELETE", "/api/v2/projects/a?confirm=a", headers=_h(EDITOR))
+            self.assertEqual(st, 403, fr("FR-GAL-06", "5.17", "only admins move projects to the trash"))
+            st, _, b = call(self.app, "DELETE", "/api/v2/projects/a?confirm=a", headers=_h(ADMIN))
+            self.assertEqual((st, jbody(b)["trash"]), (200, "a"), fr("FR-GAL-06", "5.17", "the trash entry is returned so Undo can restore it"))
+            st, _, b = call(self.app, "GET", "/api/v2/trash", headers=basic(*EDITOR))
+            self.assertEqual(st, 403, "editors do not see the trash")
+            st, _, b = call(self.app, "POST", "/api/v2/trash/a/restore", {}, _h(EDITOR))
+            self.assertEqual(st, 403, "nor restore from it")
+            st, _, b = call(self.app, "POST", "/api/v2/trash/a/restore", {}, _h(ADMIN))
+            self.assertEqual(st, 200)
+            st, _, b = call(self.app, "GET", "/api/v2/projects", headers=basic(*ADMIN))
+            self.assertEqual({p["name"]: p["folder"] for p in jbody(b)["projects"]}["a"], fid, fr("FR-GAL-06", "5.17", "restored into its folder"))
+            # a second trash of the same name while one is in the trash gets its own entry
+            call(self.app, "DELETE", "/api/v2/projects/a?confirm=a", headers=_h(ADMIN))
+            install_sunday(data, "a")
+            st, _, b = call(self.app, "DELETE", "/api/v2/projects/a?confirm=a", headers=_h(ADMIN))
+            self.assertNotEqual(jbody(b)["trash"], "a")
+            st, _, b = call(self.app, "DELETE", "/api/v2/projects/b?confirm=b&purge=1", headers=_h(ADMIN))
+            self.assertEqual((st, "trash" in jbody(b)), (200, False), "purge has no trash entry")
 
     def test_access_summary(self):
         with self._server(FATHOM_AUTH="ops:ops-password-1"):

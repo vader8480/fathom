@@ -100,7 +100,171 @@ export function cardMenu(card, session, extra) {
   else if (card.share_links === 0) reason = 'Already private: it has no share links.';
   items.push({ key: 'private', label: 'Make private\u2026', disabled: !!reason, reason: reason });
   items.push({ key: 'access', label: 'Who has access\u2026', disabled: !edit, reason: edit ? '' : 'Your access: ' + ROLE_LABELS[role] + '. Ask an editor or admin for the full list.' });
+  let trash = '';
+  if (role !== 'admin') trash = 'Only admins can move a project to the trash.';
+  else if (card.current) trash = 'This is the project you have open. Open another project first.';
+  items.push({ key: 'trash', label: 'Move to trash\u2026', danger: true, disabled: !!trash, reason: trash });
   return items;
+}
+
+// ---------------------------------------------------------------- undo / redo (FR-GAL-06)
+// Organisational actions only: folder create / rename / delete, Move to, Move to trash and
+// Restore. An entry is plain data; steps() turns it into API ops and checkOps() refuses to act
+// when someone changed the gallery since (the op's expectation no longer holds).
+//
+// Entries: {type: 'create', id, name} | {type: 'rename', id, from, to} |
+// {type: 'delete', id, name, members: [project]} | {type: 'move', project, title, from, fromName, to, toName} |
+// {type: 'trash' | 'restore', project, title, dir} | {type: 'batch', label, entries: [entry]}.
+
+function q(s) {
+  return '\u201c' + str(s) + '\u201d';
+}
+
+export function historyLabel(e) {
+  if (!e) return '';
+  switch (e.type) {
+    case 'create': return 'create folder ' + q(e.name);
+    case 'rename': return 'rename folder ' + q(e.from) + ' to ' + q(e.to);
+    case 'delete': return 'delete folder ' + q(e.name);
+    case 'move': return 'move ' + q(e.title || e.project) + ' to ' + (e.to ? str(e.toName) || 'a folder' : NO_FOLDER_LABEL);
+    case 'trash': return 'move ' + q(e.title || e.project) + ' to the trash';
+    case 'restore': return 'restore ' + q(e.title || e.project) + ' from the trash';
+    case 'batch': return str(e.label) || (arr(e.entries).length ? historyLabel(e.entries[e.entries.length - 1]) : '');
+    default: return '';
+  }
+}
+
+// API ops for undoing (dir 'undo') or redoing (dir 'redo') an entry, in run order.
+// Op shapes: {op: 'createFolder', id, name} | {op: 'deleteFolder', id, name, emptyOnly} |
+// {op: 'renameFolder', id, name, expect} | {op: 'move', project, folder, expect, optional} |
+// {op: 'trash', project} | {op: 'restore', dir, project}.
+export function steps(e, dir) {
+  const undo = dir === 'undo';
+  if (!e) return [];
+  switch (e.type) {
+    case 'create':
+      return undo ? [{ op: 'deleteFolder', id: e.id, name: e.name, emptyOnly: true }] : [{ op: 'createFolder', id: e.id, name: e.name }];
+    case 'rename':
+      return [{ op: 'renameFolder', id: e.id, name: undo ? e.from : e.to, expect: undo ? e.to : e.from }];
+    case 'delete':
+      return undo
+        ? [{ op: 'createFolder', id: e.id, name: e.name }].concat(arr(e.members).map(function (p) { return { op: 'move', project: p, folder: e.id, expect: '', optional: true }; }))
+        : [{ op: 'deleteFolder', id: e.id, name: e.name, emptyOnly: false }];
+    case 'move':
+      return [{ op: 'move', project: e.project, folder: undo ? e.from : e.to, expect: undo ? e.to : e.from }];
+    case 'trash':
+      return undo ? [{ op: 'restore', dir: e.dir, project: e.project }] : [{ op: 'trash', project: e.project }];
+    case 'restore':
+      return undo ? [{ op: 'trash', project: e.project }] : [{ op: 'restore', dir: e.dir, project: e.project }];
+    case 'batch': {
+      const kids = arr(e.entries).slice();
+      if (undo) kids.reverse();
+      return kids.reduce(function (out, k) { return out.concat(steps(k, dir)); }, []);
+    }
+    default: return [];
+  }
+}
+
+function lower(s) {
+  return str(s).toLowerCase();
+}
+
+// Checks ops against the current gallery, simulating each so a batch is judged in order.
+// state: {folders: [{id, name}], projects: [{name, folder}], trash: [dir] | null (not loaded), current}.
+// Returns {ops: runnable ops (optional ones that no longer apply dropped), problem: '' | why not}.
+export function checkOps(ops, state) {
+  state = state || {};
+  const folders = arr(state.folders).map(function (f) { return { id: str(f.id), name: str(f.name) }; });
+  const projects = {};
+  arr(state.projects).forEach(function (p) { if (p && p.name) projects[p.name] = str(p.folder); });
+  const trash = state.trash ? arr(state.trash).slice() : null;
+  const folderBy = function (id) { return folders.find(function (f) { return f.id === id; }); };
+  const nameOf = function (id) { const f = folderBy(id); return f ? f.name : id; };
+  const live = function (name) { return Object.prototype.hasOwnProperty.call(projects, name); };
+  const out = [];
+  for (let i = 0; i < arr(ops).length; i++) {
+    const o = ops[i];
+    let problem = '';
+    if (o.op === 'createFolder') {
+      if (folderBy(o.id)) problem = 'that folder already exists again';
+      else if (folders.some(function (f) { return lower(f.name) === lower(o.name); })) problem = 'another folder is now called ' + q(o.name);
+      else folders.push({ id: o.id, name: o.name });
+    } else if (o.op === 'deleteFolder') {
+      const holds = Object.keys(projects).filter(function (n) { return projects[n] === o.id; });
+      if (!folderBy(o.id)) problem = 'folder ' + q(o.name) + ' is already gone';
+      else if (o.emptyOnly && holds.length) problem = 'folder ' + q(o.name) + ' now holds ' + plural(holds.length, 'project', 'projects') + '; delete it from its menu instead';
+      else {
+        folders.splice(folders.indexOf(folderBy(o.id)), 1);
+        holds.forEach(function (n) { projects[n] = ''; });
+      }
+    } else if (o.op === 'renameFolder') {
+      const f = folderBy(o.id);
+      if (!f) problem = 'folder ' + q(o.expect) + ' is gone';
+      else if (f.name !== o.expect) problem = 'the folder is now called ' + q(f.name);
+      else if (folders.some(function (x) { return x !== f && lower(x.name) === lower(o.name); })) problem = 'another folder is now called ' + q(o.name);
+      else f.name = o.name;
+    } else if (o.op === 'move') {
+      if (!live(o.project)) problem = q(o.project) + ' is no longer on the list';
+      else if (projects[o.project] !== str(o.expect)) problem = q(o.project) + ' has been moved to ' + (projects[o.project] ? nameOf(projects[o.project]) : NO_FOLDER_LABEL) + ' since';
+      else if (o.folder && !folderBy(o.folder)) problem = 'its folder is gone';
+      else projects[o.project] = str(o.folder);
+      if (problem && o.optional) continue;
+    } else if (o.op === 'trash') {
+      if (!live(o.project)) problem = q(o.project) + ' is not on the list';
+      else if (o.project === state.current) problem = q(o.project) + ' is the project you have open';
+      else delete projects[o.project];
+    } else if (o.op === 'restore') {
+      if (live(o.project)) problem = 'a project named ' + q(o.project) + ' is on the list';
+      else if (trash && trash.indexOf(o.dir) < 0) problem = q(o.project) + ' is no longer in the trash';
+      else {
+        projects[o.project] = '';
+        if (trash) trash.splice(trash.indexOf(o.dir), 1);
+      }
+    }
+    if (problem) return { ops: [], problem: problem };
+    out.push(o);
+  }
+  return { ops: out, problem: '' };
+}
+
+// Undo / redo stacks of entries (newest last). No I/O: the gallery runs the ops and then calls
+// done('undo' | 'redo'), or drop() when an entry can no longer be applied.
+export function createHistory(limit) {
+  const max = limit || 50;
+  const undo = [];
+  const redo = [];
+  return {
+    push: function (e) { undo.push(e); if (undo.length > max) undo.shift(); redo.length = 0; },
+    peek: function (dir) { const s = dir === 'redo' ? redo : undo; return s.length ? s[s.length - 1] : null; },
+    done: function (dir) {
+      const from = dir === 'redo' ? redo : undo;
+      const to = dir === 'redo' ? undo : redo;
+      const e = from.pop();
+      if (e) to.push(e);
+      return e || null;
+    },
+    drop: function (dir) { return (dir === 'redo' ? redo : undo).pop() || null; },
+    clear: function () { undo.length = 0; redo.length = 0; },
+    size: function (dir) { return (dir === 'redo' ? redo : undo).length; },
+  };
+}
+
+// Trash cards (newest first): when each entry is deleted for good under the retention period.
+export function trashCards(items, retentionDays, now) {
+  const days = Number(retentionDays) > 0 ? Number(retentionDays) : 0;
+  const t0 = typeof now === 'number' ? now : Date.now();
+  return arr(items).filter(function (t) { return t && t.dir; }).map(function (t) {
+    const at = Date.parse(str(t.trashed_at));
+    const until = days && !isNaN(at) ? at + days * 86400000 : null;
+    const left = until === null ? null : Math.max(0, Math.ceil((until - t0) / 86400000));
+    return {
+      dir: str(t.dir), name: str(t.name) || str(t.dir), by: str(t.trashed_by), at: str(t.trashed_at),
+      counts: plural(Number(t.rooms) || 0, 'room', 'rooms') + ' \u00b7 ' + plural(Number(t.devices) || 0, 'device', 'devices'),
+      until: until, daysLeft: left,
+      note: left === null ? 'Kept until an admin deletes it in Settings \u203a Trash.'
+        : left === 0 ? 'Deleted for good today.' : 'Deleted for good in ' + plural(left, 'day', 'days') + '.',
+    };
+  });
 }
 
 // Move to choices: every folder plus No folder, the current one marked.

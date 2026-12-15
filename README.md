@@ -243,6 +243,11 @@ shows what changes.
   revokes the project's share links (Undo brings them back). It is not
   available with sign-in off or with the public viewer on, because a project
   cannot be private on such a server.
+  *Undo* / *Redo* (or Ctrl/⌘+Z) step back through folder changes, moves,
+  Move to trash and Restore made in this tab; a step someone else's change
+  overtook is refused, never forced. Admins also get *Move to trash…* on
+  each card and a *Trash* group with *Restore* (30-day retention; delete
+  permanently from Settings › Trash).
 
 ## Inputs
 
@@ -480,7 +485,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/drawer.js`, `js/drawer-core.js`, `css/drawer.css` | inspector drawer: docked / sheet / full, Esc order, `sel`/`sec`/`drawer` |
 | `js/search.js`, `js/search-core.js`, `css/search.css` | search palette, categories, recents, targets |
 | `js/home.js`, `js/home-core.js`, `css/home.css` | Home view (launchpad) |
-| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make private, Who has access |
+| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make private, Who has access, Undo / Redo, trash |
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |

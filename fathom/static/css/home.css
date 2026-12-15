@@ -50,7 +50,8 @@ a.hm-recent:hover{border-color:var(--accent)}
 /* gallery: folder groups, card ⋯ menu, privacy badge (home-gallery.js) */
 .hm-gal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}
 .hm-gal-head .hm-h{margin:0}
-.hm-gal-new{min-height:40px}
+.hm-gal-new,.hm-gal-hist{min-height:40px}
+.hm-gal-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .hm-folder{margin:0 0 14px;min-width:0}
 .hm-folder-head{display:flex;align-items:center;gap:6px;margin:0 0 6px;min-width:0}
 .hm-folder-name{display:flex;align-items:baseline;gap:8px;margin:0;font-size:14px;min-width:0;overflow-wrap:anywhere}
@@ -72,6 +73,14 @@ a.hm-recent:hover{border-color:var(--accent)}
 .hm-gal-revoke{display:flex;flex-direction:column;gap:6px}
 .hm-gal-note{margin:0 0 8px;font-size:12.5px}
 .hm-gal-undo{margin-left:10px;min-height:32px}
+.hm-trash{margin:0 0 14px;min-width:0}
+.hm-trash>summary{cursor:pointer;list-style:none}
+.hm-trash>summary::-webkit-details-marker{display:none}
+.hm-trash>summary::before{content:'\25B8';color:var(--muted)}
+.hm-trash[open]>summary::before{content:'\25BE'}
+.hm-trash-note{margin:0 0 8px;font-size:12.5px}
+.hm-trash-card .hm-project{padding-right:96px;border-style:dashed;cursor:default}
+.hm-gal-card .hm-trash-restore{position:absolute;top:50%;right:6px;transform:translateY(-50%);min-height:40px}
 
 /* states: empty project, project list loading or failed */
 .hm-start{padding:4px 0;border:1px dashed var(--border-2);border-radius:var(--radius)}
@@ -94,7 +103,7 @@ a.hm-recent:hover{border-color:var(--accent)}
   .hm-root{padding:18px calc(16px + var(--sar)) 28px calc(16px + var(--sal))}
 }
 @media (pointer:coarse){
-  .hm-card,.hm-link,a.hm-recent,.hm-project,.hm-start .fb-btn,.hm-gal-new,.hm-gal-form select,.hm-gal-form input{min-height:44px}
+  .hm-card,.hm-link,a.hm-recent,.hm-project,.hm-start .fb-btn,.hm-gal-new,.hm-gal-hist,.hm-gal-card .hm-trash-restore,.hm-gal-form select,.hm-gal-form input{min-height:44px}
   .hm-gal-more{min-width:44px;min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){

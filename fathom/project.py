@@ -324,13 +324,12 @@ def project_info_v2(name: str) -> Dict[str, Any]:
     return info
 
 
-def delete_project(name: str, purge: bool = False, by: str = "") -> None:
-    """Move a project to the trash (§4.10, FR-INV-07); ``purge=True`` deletes it for good."""
+def delete_project(name: str, purge: bool = False, by: str = "") -> Optional[Dict[str, Any]]:
+    """Move a project to the trash (§4.10, FR-INV-07) and return its trash entry; ``purge=True`` deletes it for good."""
     if not safe_name(name):
         raise SystemExit("error: bad project name")
     if not purge:
-        trash_project(name, by=by)
-        return
+        return trash_project(name, by=by)
     pdir = projects_root() / name
     if pdir.is_dir():
         shutil.rmtree(pdir)

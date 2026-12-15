@@ -191,6 +191,7 @@ export function mount(el, ctx) {
     hrefFor: function (name) { return hrefFor(ctx, projectRoute(name)); },
     go: function (name) { go(ctx, projectRoute(name)); },
     refresh: function () { schedule(); },
+    trashHref: function () { return hrefFor(ctx, { view: 'settings', tab: 'trash', query: {} }); },
   });
 
   function render() {

@@ -242,7 +242,8 @@ export function createApi(opts) {
     deleteShare: function (name, token) { return send('DELETE', proj(name) + '/shares/' + enc(token)); },
     // Gallery folders, Move to, access and Make private (§5.17).
     folders: function () { return get('api/v2/folders'); },
-    createFolder: function (folderName) { return send('POST', 'api/v2/folders', { name: folderName }); },
+    // fid recreates a deleted folder under its old id (gallery Undo).
+    createFolder: function (folderName, fid) { return send('POST', 'api/v2/folders', fid ? { name: folderName, id: fid } : { name: folderName }); },
     renameFolder: function (fid, folderName) { return send('PATCH', 'api/v2/folders/' + enc(fid), { name: folderName }); },
     deleteFolder: function (fid) { return send('DELETE', 'api/v2/folders/' + enc(fid)); },
     moveProject: function (name, fid) { return send('PUT', proj(name) + '/folder', { folder: fid || '' }); },

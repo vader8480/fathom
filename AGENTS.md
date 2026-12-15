@@ -56,8 +56,9 @@ components) and §6.14 (storage keys).
   pure `*-core.js` that imports in Node: `router-core.js`, `explorer.js`,
  `entity-header.js` (+ `entity-core.js`), `datatable.js`, `drawer.js`,
  `search.js`, `home.js` (its Projects gallery is `home-gallery.js`: folders,
- Move to, Make private, Who has access; card menu items go through
- `cardMenu(…, extra)`), `feedback.js`, `wizard.js`; CSS in
+ Move to, Make private, Who has access, Undo / Redo, trash; card menu items
+ go through `cardMenu(…, extra)`; an undoable action is a data entry for
+ `home-gallery-core` `steps` / `checkOps`), `feedback.js`, `wizard.js`; CSS in
   `fathom/static/css/<name>.css` with its prefix (`ex-`, `eh-`, `dt-`, `dr-`,
   `sr-`, `hm-`, `fb-`, `wz-`); a harness in `fathom/static/dev/<name>.html`.
   Build views from them; do not re-implement a list, drawer or state.

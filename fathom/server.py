@@ -1554,8 +1554,11 @@ def r_project_delete_v2(req: Request) -> Response:
     if req.query.get("confirm") != name:
         raise ApiError(400, "pass ?confirm=<name> to delete a project and its builds")
     purge = str(req.query.get("purge") or "").lower() in ("1", "true", "yes")
-    delete_project(name, purge=purge, by=req.username)
-    return Response.json({"ok": True, "trashed": not purge})
+    entry = delete_project(name, purge=purge, by=req.username)
+    out: Dict[str, Any] = {"ok": True, "trashed": not purge}
+    if entry:
+        out["trash"] = entry["dir"]
+    return Response.json(out)
 
 
 # ---- trash and short codes (phase 1, FR-INV-07 / FR-INV-09)
@@ -2050,12 +2053,14 @@ def r_folders(req: Request) -> Response:
     return Response.json({"folders": list_folders(list_projects())})
 
 
-@route("POST", "/api/v2/folders", role="editor", summary="Create a gallery folder ({name})", tags=["projects"], body="Folder")
+@route("POST", "/api/v2/folders", role="editor", summary="Create a gallery folder ({name}; {id} recreates a deleted folder under its old id)",
+       tags=["projects"], body="Folder")
 def r_folders_create(req: Request) -> Response:
     from .gallery import GalleryError, create_folder
 
+    body = req.json()
     try:
-        folder = create_folder(req.json().get("name"), by=req.username)
+        folder = create_folder(body.get("name"), by=req.username, fid=body.get("id"))
     except GalleryError as exc:
         raise _gallery_error(exc)
     return Response.json({"folder": dict(folder, count=0)}, 201)

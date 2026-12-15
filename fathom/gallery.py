@@ -125,16 +125,20 @@ def list_folders(projects: Iterable[str]) -> List[Dict[str, Any]]:
     return rows
 
 
-def create_folder(name: Any, by: str = "") -> Dict[str, Any]:
+def create_folder(name: Any, by: str = "", fid: Optional[str] = None) -> Dict[str, Any]:
+    """New folder; ``fid`` recreates a deleted one under its old id (gallery Undo)."""
     text = clean_name(name)
+    if fid is not None and (not isinstance(fid, str) or not FOLDER_ID_RE.match(fid)):
+        raise GalleryError("folder id must look like f-0123abcd", "bad_request")
     with _locked():
         folders = _folders()
         _clash(folders, text)
         if len(folders) >= MAX_FOLDERS:
             raise GalleryError(f"at most {MAX_FOLDERS} folders", "too_many")
         ids = {f["id"] for f in folders}
-        fid = "f-" + secrets.token_hex(4)
-        while fid in ids:
+        if fid is not None and fid in ids:
+            raise GalleryError("a folder with that id already exists", "exists")
+        while fid is None or fid in ids:
             fid = "f-" + secrets.token_hex(4)
         folder = {"id": fid, "name": text, "created": utc_now(), "by": by or ""}
         folders.append(folder)

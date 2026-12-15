@@ -181,7 +181,8 @@ def _components() -> Dict[str, Any]:
         "Changes": {"type": "object", "required": ["base_revision", "ops"], "properties": {
             "base_revision": {"type": "integer"}, "ops": {"type": "array", "items": _ref("Op"), "maxItems": 2000}, "summary": {"type": "string"}}},
         "Restore": {"type": "object", "required": ["base_revision"], "properties": {"base_revision": {"type": "integer"}}},
-        "Folder": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 60, "description": "unique (case-insensitive)"}}},
+        "Folder": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 60, "description": "unique (case-insensitive)"},
+                                                     "id": {"type": "string", "description": "create only: recreate a deleted folder under this id (f-xxxxxxxx)"}}},
         "ProjectFolder": {"type": "object", "properties": {"folder": {"type": "string", "description": "folder id (f-xxxxxxxx); '' = No folder"}}},
         "Access": {"type": "object", "required": ["project", "auth_enabled", "public_view", "private", "make_private"], "properties": {
             "project": {"type": "string"}, "auth_enabled": {"type": "boolean"}, "public_view": {"type": "boolean"},
