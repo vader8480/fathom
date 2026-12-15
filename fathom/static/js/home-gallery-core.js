@@ -42,7 +42,7 @@ export function folderGroups(projects, folders, current) {
   const byName = {};
   list.forEach(function (p, i) {
     byName[cards[i].name] = Object.assign({}, cards[i], {
-      folder: str(p.folder), role: str(p.role) || 'viewer', locked: !!p.locked,
+      folder: str(p.folder), role: str(p.role) || 'viewer', locked: !!p.locked, members_only: p.members_only === true,
       share_links: typeof p.share_links === 'number' ? p.share_links : null,
     });
   });

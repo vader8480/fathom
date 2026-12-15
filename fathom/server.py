@@ -1653,11 +1653,10 @@ def r_project_duplicate(req: Request) -> Response:
        tags=["devices"], response="CrossInventory")
 def r_cross_inventory(req: Request) -> Response:
     from .bom import cross_project_inventory
-    from .users import role_at_least
 
     docs = []
     for n in list_projects():
-        if not role_at_least(req.role_for(n), "viewer"):
+        if not req.can_see(n):
             continue
         try:
             doc, _ = _load(projects_root() / n)
