@@ -92,6 +92,9 @@ export function createApi(opts) {
     createProject: function (o) { return send('POST', 'api/v2/projects', { name: o.name, template: o.template || 'blank', org: o.org || '' }); },
     // Moves the project to the trash (restorable from Settings › Trash); {purge: true} deletes it for good.
     deleteProject: function (name, o) { o = o || {}; return send('DELETE', proj(name), undefined, { confirm: name, purge: o.purge ? 1 : '' }); },
+    duplicateProject: function (name, o) { o = o || {}; return send('POST', proj(name) + '/duplicate', { name: o.name, title: o.title || '' }); },
+    // Totals per readable project and units (asset tag / serial) listed in more than one project.
+    crossInventory: function () { return get('api/v2/inventory'); },
     listTrash: function () { return get('api/v2/trash'); },
     restoreTrash: function (name) { return send('POST', 'api/v2/trash/' + enc(name) + '/restore', {}); },
     purgeTrash: function (name) { return send('DELETE', 'api/v2/trash/' + enc(name)); },

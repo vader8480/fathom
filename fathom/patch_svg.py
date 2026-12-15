@@ -12,7 +12,7 @@ embedded and there is no script; the file opens anywhere.
 from __future__ import annotations
 
 import datetime
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .render_svg import esc, rgba
 
@@ -163,8 +163,31 @@ def _pick_side(card: Dict[str, Any], row: Optional[Dict[str, Any]], other: Dict[
     return "right" if ox > cx else "left"
 
 
-def wire_path(a: Dict[str, Any], b: Dict[str, Any]) -> str:
-    """Cubic with horizontal tangents; control offset ``max(40, |dx| / 2)`` (``patchview-core.wireControls``)."""
+WIRE_STUB = 16
+
+
+def wire_corners(a: Dict[str, Any], b: Dict[str, Any]) -> List[Tuple[float, float]]:
+    """Right-angle route (``patchview-core.wireCorners``)."""
+    ax = a["x"] - WIRE_STUB if a["side"] == "left" else a["x"] + WIRE_STUB
+    bx = b["x"] - WIRE_STUB if b["side"] == "left" else b["x"] + WIRE_STUB
+    if a["side"] != b["side"] and (ax <= bx if a["side"] == "right" else ax >= bx):
+        mx = (ax + bx) / 2
+        mid = [(mx, a["y"]), (mx, b["y"])]
+    elif a["side"] == b["side"]:
+        mx = max(ax, bx) if a["side"] == "right" else min(ax, bx)
+        mid = [(mx, a["y"]), (mx, b["y"])]
+    else:
+        my = (a["y"] + b["y"]) / 2
+        mid = [(ax, a["y"]), (ax, my), (bx, my), (bx, b["y"])]
+    pts = [(a["x"], a["y"])] + mid + [(b["x"], b["y"])]
+    return [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
+
+
+def wire_path(a: Dict[str, Any], b: Dict[str, Any], style: str = "curves") -> str:
+    """Cubic with horizontal tangents; control offset ``max(40, |dx| / 2)`` (``patchview-core.wireControls``).
+    ``style="angles"`` draws the right-angle route instead."""
+    if style == "angles":
+        return " ".join(("L " if i else "M ") + f"{_f(x)} {_f(y)}" for i, (x, y) in enumerate(wire_corners(a, b)))
     off = max(40.0, abs(b["x"] - a["x"]) / 2)
     c1x = a["x"] - off if a["side"] == "left" else a["x"] + off
     c2x = b["x"] + off if b["side"] == "right" else b["x"] - off
@@ -400,7 +423,7 @@ def _card_svg(card: Dict[str, Any], voc: Dict[str, Any], connected: Set[str], g:
 
 
 def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = None, vocab: Optional[Dict[str, Any]] = None,
-              scene: Optional[str] = None, filter: Optional[Dict[str, Any]] = None) -> str:
+              scene: Optional[str] = None, filter: Optional[Dict[str, Any]] = None, wires: str = "curves") -> str:
     """The room's patch canvas as SVG text.
 
     ``scene`` is a scene id (``sc-…`` or ``base``) to render instead of the stored state (``KeyError`` when unknown);
@@ -459,7 +482,7 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
     o.append('<g class="wires" fill="none" stroke-linecap="round">')
     for w in sc["wires"]:
         extra = (f' stroke-dasharray="{esc(w["dash"])}"' if w["dash"] else "") + (' opacity="0.5"' if w["external"] else (' opacity="0.7"' if w["planned"] else ""))
-        o.append(f'<path data-cable="{esc(w["id"])}" d="{wire_path(w["a"], w["b"])}" stroke="{esc(w["color"])}" stroke-width="{_f(w["width"])}"{extra}/>')
+        o.append(f'<path data-cable="{esc(w["id"])}" d="{wire_path(w["a"], w["b"], wires)}" stroke="{esc(w["color"])}" stroke-width="{_f(w["width"])}"{extra}/>')
     o.append('</g><g class="cards">')
     for c in sc["cards"]:
         o.append(_card_svg(c, voc, connected.get(c["id"], set()), g))
@@ -477,4 +500,4 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
     return "\n".join(o)
 
 
-__all__ = ["GEOM", "patch_svg", "build_scene", "card_layout", "wire_path", "auto_layout", "bounds_of"]
+__all__ = ["GEOM", "patch_svg", "build_scene", "card_layout", "wire_path", "wire_corners", "auto_layout", "bounds_of"]

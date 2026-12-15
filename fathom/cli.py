@@ -744,10 +744,10 @@ def cmd_schedule(a: argparse.Namespace) -> None:
         except Exception:
             overlay = None
     if a.kind == "patch":
-        from .patch import patch_schedule, patch_table, patch_table_csv
+        from .patch import custom_columns, patch_schedule, patch_table, patch_table_csv
 
         if a.csv:
-            sys.stdout.write(patch_table_csv(patch_table(fdoc, overlay, room=room, discipline=a.discipline or "")))
+            sys.stdout.write(patch_table_csv(patch_table(fdoc, overlay, room=room, discipline=a.discipline or ""), custom_columns(fdoc)))
             return
         data = patch_schedule(fdoc, overlay, room=room, discipline=a.discipline or "")
     elif a.kind == "cables":

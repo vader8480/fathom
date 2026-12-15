@@ -16,7 +16,7 @@ BOM_COLUMNS: List[Tuple[str, str]] = [
 INVENTORY_KEYS = (
     "id", "name", "room", "location", "kind", "discipline", "manufacturer", "model", "status", "serial", "asset_tag", "firmware",
     "purchase_date", "warranty_until", "vendor", "cost", "currency", "po", "rack", "ru", "ips", "notes",
-    "condition", "container", "short_code",
+    "condition", "container", "short_code", "qty",
 )
 #: custom-field columns (FR-INV-07) follow ``INVENTORY_KEYS`` as ``field:<key>``, one per distinct key, sorted
 FIELD_COLUMN_PREFIX = "field:"
@@ -173,6 +173,7 @@ def inventory_schedule(doc: Doc, room: str = "*") -> Dict[str, Any]:
             "condition": inv.get("condition", ""),
             "container": str(names.get(d.get("container")) or "") if d.get("container") else "",
             "short_code": _format_code(d.get("short_code")),
+            "qty": _qty(d),
             **{FIELD_COLUMN_PREFIX + str(k): str(v) for k, v in custom.items()},
         })
     field_keys.sort()
@@ -180,7 +181,99 @@ def inventory_schedule(doc: Doc, room: str = "*") -> Dict[str, Any]:
         for k in field_keys:
             r.setdefault(FIELD_COLUMN_PREFIX + k, "")
     columns = [{"key": k, "label": k} for k in INVENTORY_KEYS] + [{"key": FIELD_COLUMN_PREFIX + k, "label": FIELD_COLUMN_PREFIX + k} for k in field_keys]
-    return {"kind": "inventory", "columns": columns, "rows": rows, "problems": []}
+    return {"kind": "inventory", "columns": columns, "rows": rows, "summary": inventory_summary(doc, room), "problems": []}
+
+
+def _qty(d: Dict[str, Any]) -> int:
+    """``device.count`` is the one quantity (identical units on one record); absent or < 1 means 1."""
+    n = d.get("count")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 1 else 1
+
+
+def _deployed(d: Dict[str, Any]) -> bool:
+    return (d.get("status") or "installed") == "installed" and bool(d.get("room"))
+
+
+def _free(d: Dict[str, Any]) -> bool:
+    st = d.get("status") or "installed"
+    return st == "spare" or (st == "installed" and not d.get("room"))
+
+
+def inventory_summary(doc: Doc, room: str = "*") -> Dict[str, Any]:
+    """Inventory tiles. ``units`` and ``value`` are the BOM's own device totals for the default
+    state (retired left out, spares and planned gear in), so the two views always agree."""
+    b = bom(doc, state="all", room=room)
+    units = sum(int(r["qty"]) for r in b["rows"] if r["category"] != "cable")
+    out = {"units": units, "value": dict(b["totals"]), "in_use": 0, "free": 0, "planned": 0, "retired": 0, "locations": []}
+    locs = {r.get("id"): r for r in doc.get("locations") or [] if isinstance(r, dict)}
+    per_loc: Dict[str, int] = {}
+    for d in doc.get("devices") or []:
+        if not isinstance(d, dict) or d.get("auto") or not _room_ok(d.get("room", ""), room):
+            continue
+        n = _qty(d)
+        st = d.get("status") or "installed"
+        if st == "retired":
+            out["retired"] += n
+            continue
+        if st == "planned":
+            out["planned"] += n
+        elif _deployed(d):
+            out["in_use"] += n
+        if _free(d):
+            out["free"] += n
+        per_loc[d.get("location") or ""] = per_loc.get(d.get("location") or "", 0) + n
+    for lid, n in per_loc.items():
+        loc = locs.get(lid) or {}
+        out["locations"].append({"id": lid, "name": loc.get("name") or lid, "units": n, "temporary": bool(loc.get("temporary")),
+                                 "due": str(loc.get("due") or "")})
+    out["locations"].sort(key=lambda e: (e["id"] == "", str(e["name"]).lower()))
+    return out
+
+
+def _booking_keys(d: Dict[str, Any]) -> List[str]:
+    inv = d.get("inventory") or {}
+    keys = []
+    tag = str(inv.get("asset_tag") or "").strip().upper()
+    if tag:
+        keys.append("asset:" + tag)
+    serial = str(inv.get("serial") or "").strip().upper()
+    if serial:
+        keys.append("serial:" + str(d.get("manufacturer") or "").strip().lower() + "\x1f" + serial)
+    return keys
+
+
+def cross_project_inventory(docs: List[Tuple[str, Doc]]) -> Dict[str, Any]:
+    """Physical units listed in more than one project, matched by asset tag or by manufacturer +
+    serial. ``double_booked`` when two or more of those projects have the unit installed in a room;
+    otherwise ``listed_twice`` (e.g. a spare in one project and installed in another)."""
+    seen: Dict[str, List[Dict[str, Any]]] = {}
+    projects = []
+    for name, doc in docs:
+        projects.append({"name": name, "summary": inventory_summary(doc)})
+        rooms = {r.get("id"): r.get("name") or r.get("id") for r in doc.get("rooms") or [] if isinstance(r, dict)}
+        for d in doc.get("devices") or []:
+            if not isinstance(d, dict) or d.get("auto") or (d.get("status") or "installed") == "retired":
+                continue
+            entry = {"project": name, "device": d.get("id", ""), "name": d.get("name") or d.get("id", ""),
+                     "room": rooms.get(d.get("room"), d.get("room") or ""), "status": d.get("status") or "installed",
+                     "deployed": _deployed(d), "short_code": _format_code(d.get("short_code"))}
+            for k in _booking_keys(d):
+                seen.setdefault(k, []).append(entry)
+    conflicts = []
+    done: set = set()
+    for key in sorted(seen):
+        entries = seen[key]
+        if len({e["project"] for e in entries}) < 2:
+            continue
+        sig = tuple(sorted((e["project"], e["device"]) for e in entries))
+        if sig in done:
+            continue
+        done.add(sig)
+        live = {e["project"] for e in entries if e["deployed"]}
+        kind, _, value = key.partition(":")
+        conflicts.append({"match": kind, "value": value.split("\x1f")[-1], "kind": "double_booked" if len(live) >= 2 else "listed_twice",
+                          "entries": entries})
+    return {"projects": projects, "conflicts": conflicts}
 
 
 def _format_code(code: Any) -> str:
@@ -191,4 +284,4 @@ def _format_code(code: Any) -> str:
     return format_short_code(code) if parse_short_code(code) else ""
 
 
-__all__ = ["bom", "inventory_schedule", "BOM_COLUMNS", "INVENTORY_KEYS", "FIELD_COLUMN_PREFIX"]
+__all__ = ["bom", "inventory_schedule", "inventory_summary", "cross_project_inventory", "BOM_COLUMNS", "INVENTORY_KEYS", "FIELD_COLUMN_PREFIX"]

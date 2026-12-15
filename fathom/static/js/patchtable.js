@@ -10,11 +10,15 @@ import { h } from './dom.js';
 import { createTable } from './datatable.js';
 import { loadState, saveState } from './datatable-core.js';
 import { confirmScope, emptyState } from './feedback.js';
-import { buildPatchTable, patchTableCsv, patchCellOps, blockPortCount, patchRows, pickMode, peerPortText, rowCables, PT_MODES } from './patchtable-core.js';
+import {
+  buildPatchTable, patchTableCsv, patchCellOps, blockPortCount, patchRows, pickMode, peerPortText, rowCables, PT_MODES,
+  customColumns, sidesForDir, addColumnOps, renameColumnOps, removeColumnOps, portFieldOps, cableMediumOps, sortBlocks, blockStats, PT_SORTS, PT_SORT_LABELS,
+} from './patchtable-core.js';
 import { mediumInfo, connectOps, disconnectOps } from './model-core.js';
 
 const ROWS_KEY = 'patch-rows';
 const ROWS_PAGE_SIZE = 100;
+const SORT_KEY = 'fathom.ui.patchtable.sort';
 
 function download(name, text, type) {
   const blob = new Blob([text], { type: type || 'text/plain' });
@@ -28,6 +32,13 @@ function download(name, text, type) {
 
 function localStore() {
   try { return window.localStorage; } catch (e) { return null; }
+}
+
+function readSort() {
+  const st = localStore();
+  let v = null;
+  try { v = st ? st.getItem(SORT_KEY) : null; } catch (e) { v = null; }
+  return PT_SORTS.indexOf(v) >= 0 ? v : 'map';
 }
 
 function own(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
@@ -60,6 +71,8 @@ export function mount(el, ctx) {
     split: false,
     mode: 'blocks',
     modeSource: 'default',
+    sort: readSort(),
+    collapsed: new Set(),
   };
   let splitHandle = null;
   let raf = 0;
@@ -94,6 +107,9 @@ export function mount(el, ctx) {
   const splitBtn = h('button', { type: 'button', id: 'pt-split', class: 'small no-print', 'aria-pressed': 'false', title: 'Patch view above, table below' }, 'Split view');
   const printBtn = h('button', { type: 'button', id: 'pt-print', class: 'small' }, 'Export PDF');
   const csvBtn = h('button', { type: 'button', id: 'pt-csv', class: 'small' }, 'CSV');
+  const sortSel = h('select', { id: 'pt-sort', class: 'no-print', 'aria-label': 'Sort devices' }, PT_SORTS.map(function (k) { return h('option', { value: k }, PT_SORT_LABELS[k]); }));
+  sortSel.value = state.sort;
+  const collapseBtn = h('button', { type: 'button', id: 'pt-collapse', class: 'small no-print', 'aria-pressed': 'false', title: 'Collapse or expand every device (C)' }, 'Collapse all');
   const head = h('div', { class: 'pt-head' }, [
     h('span', { class: 'title' }, 'Patch table'), countEl,
     h('span', { class: 'pt-live', role: 'status' }, [h('span', { class: 'dot' }), 'Live', h('span', { class: 'pt-live-more' }, '\u2014 edits update every view')]),
@@ -108,7 +124,7 @@ export function mount(el, ctx) {
   const ovl = h('input', { id: 'pt-show-overlay', type: 'checkbox' });
   const onlyLabel = h('label', { class: 'row', for: 'pt-only-patched' }, [only, 'Only patched']);
   const filters = h('div', { class: 'pt-filters' }, [roomSel, discWrap, text,
-    onlyLabel,
+    onlyLabel, sortSel, collapseBtn,
     h('label', { class: 'row', for: 'pt-show-overlay', title: 'Dante / Videohub routes from imports' }, [ovl, 'Show import rows']),
   ]);
   const scroll = h('div', { class: 'pt-scroll' });
@@ -186,9 +202,43 @@ export function mount(el, ctx) {
     return input;
   }
 
+  // Knox-style "change cable type": the row's dot opens a select of the media for a patched cable.
+  function mediumControl(cableId, medium, where) {
+    const m = mediumInfo(medium, vocab);
+    if (readOnly() || !cableId) return h('span', { class: 'dot', style: { color: m.color }, title: m.label });
+    const btn = h('button', { type: 'button', class: 'pt-medium', 'data-cable': cableId, title: 'Cable type: ' + (m.label || medium || 'other') + ' (change)',
+      'aria-label': 'Change cable type for ' + where + ', now ' + (m.label || medium || 'other') }, h('span', { class: 'dot', style: { color: m.color } }));
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const media = vocab.media || {};
+      const sel = h('select', { class: 'pt-medium-sel', 'data-cable': cableId, 'aria-label': 'Cable type for ' + where },
+        Object.keys(media).map(function (k) { return h('option', { value: k, selected: k === medium ? true : null }, media[k].label || k); }));
+      let done = false;
+      function finish(commitIt) {
+        if (done) return;
+        done = true;
+        const v = sel.value;
+        if (sel.parentNode) sel.parentNode.replaceChild(btn, sel);
+        if (commitIt && v !== medium) {
+          const ops = cableMediumOps(store.doc, cableId, v);
+          if (ops.length) ctx.commit(ops, 'Cable type ' + where + ': ' + ((media[v] && media[v].label) || v));
+        }
+      }
+      sel.addEventListener('change', function () { finish(true); });
+      sel.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); finish(false); btn.focus(); } });
+      sel.addEventListener('blur', function () { finish(false); });
+      sel.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      btn.parentNode.replaceChild(sel, btn);
+      sel.focus();
+    });
+    return btn;
+  }
+
   function portCell(block, row) {
     const m = mediumInfo(row.medium, vocab);
-    const dot = h('span', { class: 'dot', style: { color: m.color }, title: m.label });
+    const dot = row.cable && row.source === 'cable'
+      ? mediumControl(row.cable, row.medium, block.name + ' ' + (row.port_name || 'device'))
+      : h('span', { class: 'dot', style: { color: m.color }, title: m.label });
     if (!row.port) return h('div', { class: 'lbl' }, [dot, h('span', { class: 'muted' }, 'device')]);
     if (row.source && row.source !== 'cable') return h('div', { class: 'lbl' }, [dot, h('span', { class: 'ovl' }, row.label || row.port_name)]);
     return h('div', { class: 'lbl' }, [dot, labelInput(block, row)]);
@@ -199,7 +249,65 @@ export function mount(el, ctx) {
     return removeButton('pt-x', block.name, row.port_name, row.peer_name, row.cable);
   }
 
+  // ---------------------------------------------------------- custom columns (Knox "+ Column")
+
+  function fieldInput(block, row, col) {
+    const v = (row.fields && row.fields[col.id]) || '';
+    if (!row.port || (row.source && row.source !== 'cable')) return h('span', { class: 'pt-dash' }, row.port ? v : '');
+    const input = h('input', { class: 'pt-field', 'data-col': col.id, 'data-key': block.device + ':' + row.port + ':' + col.id,
+      'aria-label': col.label + ' for ' + block.name + ' ' + (row.port_name || ''), readonly: readOnly() ? true : null });
+    input.value = v;
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); input.value = v; input.blur(); }
+    });
+    input.addEventListener('change', function () {
+      if (readOnly()) return;
+      const ops = portFieldOps(store.doc, block.device, row.port, col.id, input.value);
+      if (!ops.length) return;
+      selfEdit = true;
+      try { ctx.commit(ops, col.label + ' · ' + block.name + ' ' + (row.port_name || '')); } finally { selfEdit = false; }
+    });
+    return input;
+  }
+
+  function addColumn(side) {
+    if (readOnly() || typeof ctx.prompt !== 'function') return;
+    ctx.prompt('Name of the new ' + (side === 'in' ? 'input' : 'output') + ' column (e.g. Mic, Stand, Notes).', '', { title: 'Add column', ok: 'Add column' }).then(function (v) {
+      const r = addColumnOps(store.doc, side, v);
+      if (r.ops.length) ctx.commit(r.ops, 'Add ' + side + ' column ' + String(v).trim());
+    });
+  }
+
+  function editColumn(side, col) {
+    if (readOnly() || typeof ctx.prompt !== 'function') return;
+    ctx.prompt('Rename the column, or clear the name to remove it and its values.', col.label, { title: 'Column ' + col.label, ok: 'Save' }).then(function (v) {
+      if (v === null || v === undefined) return;
+      if (String(v).trim()) {
+        const ops = renameColumnOps(store.doc, side, col.id, v);
+        if (ops.length) ctx.commit(ops, 'Rename column ' + col.label);
+        return;
+      }
+      const go = function () { ctx.commit(removeColumnOps(store.doc, side, col.id), 'Remove column ' + col.label); };
+      if (typeof ctx.confirm === 'function') ctx.confirm('Remove the ' + col.label + ' column and its values?', { danger: true }).then(function (yes) { if (yes) go(); });
+      else go();
+    });
+  }
+
+  function columnHeads(side, cols) {
+    const out = cols.map(function (c) {
+      return h('th', { scope: 'col', class: 'pt-custom', 'data-col': c.id }, readOnly() ? c.label
+        : h('button', { type: 'button', class: 'pt-colhead', title: 'Rename or remove this column', onclick: function () { editColumn(side, c); } }, c.label));
+    });
+    return out;
+  }
+
+  function columnCells(block, row, side, cols) {
+    return cols.map(function (c) { return h('td', { class: 'pt-custom' }, fieldInput(block, row, c)); });
+  }
+
   function inputTable(block, sec) {
+    const cols = customColumns(store.doc).in;
     const tb = h('tbody');
     sec.rows.forEach(function (r) {
       const patched = !!r.peer_device;
@@ -210,29 +318,31 @@ export function mount(el, ctx) {
         h('td', { class: 'arrow', 'aria-hidden': 'true' }, '\u2190'),
         h('td', { class: 'pn' }, r.port_name || ''),
         h('td', null, portCell(block, r)),
-      ]));
+      ].concat(columnCells(block, r, 'in', cols))));
     });
     return h('table', { class: 'pt-table' }, [
-      h('thead', null, h('tr', null, [h('th', { scope: 'col', class: 'x' }, h('span', { class: 'sr-only' }, 'Remove')), h('th', { scope: 'col' }, 'Device'), h('th', { scope: 'col' }, 'Source'), h('th', { scope: 'col', class: 'arrow' }, ''), h('th', { scope: 'col', class: 'pn' }, h('span', { class: 'sr-only' }, 'Port')), h('th', { scope: 'col' }, sec.title)])),
+      h('thead', null, h('tr', null, [h('th', { scope: 'col', class: 'x' }, h('span', { class: 'sr-only' }, 'Remove')), h('th', { scope: 'col' }, 'Device'), h('th', { scope: 'col' }, 'Source'), h('th', { scope: 'col', class: 'arrow' }, ''), h('th', { scope: 'col', class: 'pn' }, h('span', { class: 'sr-only' }, 'Port')), h('th', { scope: 'col' }, sec.title)].concat(columnHeads('in', cols)))),
       tb,
     ]);
   }
 
   function outputTable(block, sec) {
+    const cols = customColumns(store.doc).out;
     const tb = h('tbody');
     sec.rows.forEach(function (r) {
       const patched = !!r.peer_device;
       tb.appendChild(h('tr', { 'data-port': r.port || '', 'data-cable': r.cable || '' }, [
         h('td', { class: 'pn' }, r.port_name || ''),
         h('td', null, portCell(block, r)),
+      ].concat(columnCells(block, r, 'out', cols), [
         h('td', { class: 'arrow', 'aria-hidden': 'true' }, '\u2192'),
         h('td', { class: r.source && r.source !== 'cable' ? 'ovl' : '' }, patched ? peerPortText(r) : h('span', { class: 'pt-dash' }, '\u2014')),
         h('td', null, patched ? (r.peer_name || r.peer_device) : patchButton(block.device, block.name, r.port, r.port_name)),
         h('td', { class: 'x' }, clearButton(block, r)),
-      ]));
+      ])));
     });
     return h('table', { class: 'pt-table' }, [
-      h('thead', null, h('tr', null, [h('th', { scope: 'col', class: 'pn' }, h('span', { class: 'sr-only' }, 'Port')), h('th', { scope: 'col' }, sec.title), h('th', { scope: 'col', class: 'arrow' }, ''), h('th', { scope: 'col' }, 'Dest'), h('th', { scope: 'col' }, 'Device'), h('th', { scope: 'col', class: 'x' }, h('span', { class: 'sr-only' }, 'Remove'))])),
+      h('thead', null, h('tr', null, [h('th', { scope: 'col', class: 'pn' }, h('span', { class: 'sr-only' }, 'Port')), h('th', { scope: 'col' }, sec.title)].concat(columnHeads('out', cols), [h('th', { scope: 'col', class: 'arrow' }, ''), h('th', { scope: 'col' }, 'Dest'), h('th', { scope: 'col' }, 'Device'), h('th', { scope: 'col', class: 'x' }, h('span', { class: 'sr-only' }, 'Remove'))]))),
       tb,
     ]);
   }
@@ -241,24 +351,62 @@ export function mount(el, ctx) {
     const ds = vocab.disciplines || {};
     const d = ds[block.discipline] || { color: '#9aa3b5', label: block.discipline };
     const dev = (store.doc.devices || []).filter(function (x) { return x.id === block.device; })[0] || {};
-    const sec = h('section', { class: 'pt-block' + (dev.status === 'planned' ? ' pt-planned' : ''), 'data-device': block.device, 'aria-label': block.name });
+    const folded = state.collapsed.has(block.device);
+    const st = blockStats(block);
+    const sec = h('section', { class: 'pt-block' + (dev.status === 'planned' ? ' pt-planned' : '') + (folded ? ' pt-folded' : ''), 'data-device': block.device, 'aria-label': block.name });
+    const bodyId = 'pt-body-' + String(block.device).replace(/[^A-Za-z0-9_-]/g, '_');
     sec.appendChild(h('div', { class: 'pt-block-head' }, [
+      h('button', { type: 'button', class: 'pt-fold no-print', 'aria-expanded': folded ? 'false' : 'true', 'aria-controls': bodyId,
+        'aria-label': (folded ? 'Expand ' : 'Collapse ') + block.name, onclick: function () { toggleBlock(block.device); } }, h('span', { 'aria-hidden': 'true' }, folded ? '\u25B8' : '\u25BE')),
       h('span', { class: 'dot', style: { color: d.color }, title: d.label }),
       h('button', { type: 'button', class: 'ghost small', style: { fontWeight: '600', border: '0', padding: '0 4px' }, onclick: function () { ctx.openInspector({ type: 'device', id: block.device, device: block.device }); } }, block.name),
       h('span', { class: 'model' }, block.model || ''),
       dev.status === 'planned' ? h('span', { class: 'badge-planned' }, 'planned') : null,
+      h('span', { class: 'pt-stats muted' }, st.ports + (st.ports === 1 ? ' port' : ' ports') + ' \u00b7 ' + st.patched + ' patched'),
     ]));
     const left = h('div', { class: 'pt-side' });
     const right = h('div', { class: 'pt-side' });
+    const addShown = {};
     block.sections.forEach(function (s) {
       const m = mediumInfo(s.medium, vocab);
-      const heading = h('div', { class: 'pt-section-h' }, [h('span', { class: 'dot', style: { color: m.color } }), s.title, h('span', { class: 'muted' }, ' \u00b7 ' + (m.label || s.medium || ''))]);
+      const side = s.dir === 'in' ? 'in' : 'out';
+      const add = !readOnly() && !addShown[side] ? h('button', { type: 'button', class: 'pt-addcol small no-print', 'data-side': side,
+        title: 'Add a column to every device\u2019s ' + (side === 'in' ? 'inputs' : 'outputs'), onclick: function () { addColumn(side); } }, '+ Column') : null;
+      addShown[side] = true;
+      const heading = h('div', { class: 'pt-section-h' }, [h('span', { class: 'dot', style: { color: m.color } }), s.title, h('span', { class: 'muted' }, ' \u00b7 ' + (m.label || s.medium || '')), add]);
       const box = h('div', null, [heading, s.dir === 'in' ? inputTable(block, s) : outputTable(block, s)]);
       (s.dir === 'in' ? left : right).appendChild(box);
     });
     if (!block.sections.length) left.appendChild(h('div', { class: 'pt-section-h' }, 'No ports'));
-    sec.appendChild(h('div', { class: 'pt-cols' }, [left, right]));
+    sec.appendChild(h('div', { class: 'pt-cols', id: bodyId, hidden: folded ? true : null }, [left, right]));
     return sec;
+  }
+
+  function toggleBlock(id) {
+    if (state.collapsed.has(id)) state.collapsed.delete(id); else state.collapsed.add(id);
+    syncCollapseBtn();
+    schedule();
+  }
+
+  function visibleIds() { return currentBlocks(false).map(function (b) { return b.device; }); }
+
+  function allCollapsed() {
+    const ids = visibleIds();
+    return ids.length > 0 && ids.every(function (id) { return state.collapsed.has(id); });
+  }
+
+  function syncCollapseBtn() {
+    const all = allCollapsed();
+    collapseBtn.textContent = all ? 'Expand all' : 'Collapse all';
+    collapseBtn.setAttribute('aria-pressed', all ? 'true' : 'false');
+  }
+
+  function toggleAll() {
+    if (state.mode !== 'blocks') return;
+    if (allCollapsed()) state.collapsed.clear();
+    else visibleIds().forEach(function (id) { state.collapsed.add(id); });
+    syncCollapseBtn();
+    schedule();
   }
 
   function renderBlocks(blocks) {
@@ -346,8 +494,19 @@ export function mount(el, ctx) {
       { key: 'tag', header: 'Cable tag', value: function (r) { return r.tag || (r.source && r.source !== 'cable' ? 'from import' : ''); },
         cell: function (r) { return r.source && r.source !== 'cable' ? h('span', { class: 'ovl' }, 'from import') : r.tag; } },
       { key: 'medium', header: 'Medium', filterable: true, hideOnMobile: true, value: function (r) { return r.medium_label; },
-        cell: function (r) { return r.medium ? dotText(mediumInfo(r.medium, vocab).color, r.medium_label) : ''; } },
+        cell: function (r) {
+          if (!r.medium) return '';
+          if (editable && r.cable && r.source === 'cable') return h('span', { class: 'pt-dot-text' }, [mediumControl(r.cable, r.medium, r.device_name + ' ' + (r.port_name || 'device')), r.medium_label]);
+          return dotText(mediumInfo(r.medium, vocab).color, r.medium_label);
+        } },
     ];
+    const custom = customColumns(store.doc);
+    ['in', 'out'].forEach(function (side) {
+      custom[side].forEach(function (c) {
+        cols.push({ key: 'field:' + side + ':' + c.id, header: c.label + (side === 'in' ? ' (in)' : ' (out)'), hideOnMobile: true,
+          value: function (r) { return r.fields && sidesForDir(r.dir_key).indexOf(side) >= 0 ? (r.fields[c.id] || '') : ''; } });
+      });
+    });
     if (editable) {
       cols.push({ key: 'remove', header: 'Remove', sortable: false, searchable: false, csv: false, align: 'center', value: function () { return ''; },
         cell: function (r) { return r.source === 'cable' && r.cable ? removeButton('pt-x pt-remove', r.device_name, r.port_name, r.peer_name, r.cable) : null; } });
@@ -416,7 +575,11 @@ export function mount(el, ctx) {
     hlId = null;
   }
 
+  let colSig = '';
   function renderRows(blocks) {
+    const sig = JSON.stringify(customColumns(store.doc)) + (readOnly() ? 'r' : 'w');
+    if (table && sig !== colSig) destroyRowsTable();
+    colSig = sig;
     if (!table) createRowsTable();
     table.setRows(patchRows(blocks, store.doc, vocab));
   }
@@ -424,7 +587,8 @@ export function mount(el, ctx) {
   // ---------------------------------------------------------- render + mode
 
   function currentBlocks(forRows) {
-    return buildPatchTable(store.doc, store.overlay, vocab, { room: state.room, disciplines: state.discs, query: forRows ? '' : state.text, onlyPatched: state.onlyPatched, includeOverlay: state.overlay });
+    const blocks = buildPatchTable(store.doc, store.overlay, vocab, { room: state.room, disciplines: state.discs, query: forRows ? '' : state.text, onlyPatched: state.onlyPatched, includeOverlay: state.overlay });
+    return forRows ? blocks : sortBlocks(blocks, state.sort, vocab);
   }
 
   function render() {
@@ -436,6 +600,7 @@ export function mount(el, ctx) {
     countEl.textContent = blocks.length + ' devices \u00b7 ' + rows + ' rows';
     if (rowsMode) renderRows(blocks);
     else renderBlocks(blocks);
+    syncCollapseBtn();
   }
   function schedule() {
     if (!raf) raf = requestAnimationFrame(render);
@@ -446,6 +611,8 @@ export function mount(el, ctx) {
     const rowsMode = state.mode === 'rows';
     PT_MODES.forEach(function (m) { modeBtns[m].setAttribute('aria-pressed', m === state.mode ? 'true' : 'false'); });
     root.setAttribute('data-mode', state.mode);
+    sortSel.hidden = rowsMode;
+    collapseBtn.hidden = rowsMode;
     scroll.classList.toggle('pt-scroll--rows', rowsMode);
     if (rowsMode) {
       if (text.parentNode) text.parentNode.removeChild(text);
@@ -496,8 +663,23 @@ export function mount(el, ctx) {
   // ---------------------------------------------------------- events
 
   csvBtn.addEventListener('click', function () {
-    download(csvName(), patchTableCsv(currentBlocks(false)), 'text/csv');
+    download(csvName(), patchTableCsv(currentBlocks(false), customColumns(store.doc)), 'text/csv');
   });
+  sortSel.addEventListener('change', function () {
+    state.sort = PT_SORTS.indexOf(sortSel.value) >= 0 ? sortSel.value : 'map';
+    try { const st = localStore(); if (st) st.setItem(SORT_KEY, state.sort); } catch (e) { /* private mode */ }
+    schedule();
+  });
+  collapseBtn.addEventListener('click', toggleAll);
+  function onKey(e) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || (e.key !== 'c' && e.key !== 'C')) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName || ''))) return;
+    if (!root.isConnected || root.offsetParent === null) return;
+    e.preventDefault();
+    toggleAll();
+  }
+  document.addEventListener('keydown', onKey);
   printBtn.addEventListener('click', function () { window.print(); });
   splitBtn.addEventListener('click', function () { setSplit(!state.split); });
   modeWrap.addEventListener('click', function (e) {
@@ -614,6 +796,7 @@ export function mount(el, ctx) {
       store.removeEventListener('mode', onMode);
       store.removeEventListener('overlay', onOverlay);
       store.removeEventListener('selection', onSel);
+      document.removeEventListener('keydown', onKey);
       offs.forEach(function (f) { try { f(); } catch (e) { /* ignore */ } });
       destroyRowsTable();
       if (splitHandle) { try { splitHandle.destroy(); } catch (e) { /* ignore */ } }
@@ -637,7 +820,7 @@ export function mount(el, ctx) {
       if (store.selection) onSel({ detail: store.selection });
     },
     getState: function () {
-      return { room: state.room, followRoom: state.followRoom, discs: state.discs.slice(), text: state.text, onlyPatched: state.onlyPatched, overlay: state.overlay, mode: state.mode, modeSource: state.modeSource, scroll: scroll.scrollTop };
+      return { room: state.room, followRoom: state.followRoom, discs: state.discs.slice(), text: state.text, onlyPatched: state.onlyPatched, overlay: state.overlay, mode: state.mode, modeSource: state.modeSource, scroll: scroll.scrollTop, collapsed: Array.from(state.collapsed) };
     },
     // Restores the session state of an earlier visit; the URL's `mode` and `q` win over it.
     setState: function (s) {
@@ -645,6 +828,7 @@ export function mount(el, ctx) {
       const q = routeQuery();
       Object.assign(state, { room: s.followRoom ? store.room : s.room, followRoom: s.followRoom, discs: s.discs || [], onlyPatched: !!s.onlyPatched, overlay: !!s.overlay });
       only.checked = state.onlyPatched; ovl.checked = state.overlay; roomSel.value = state.room;
+      if (Array.isArray(s.collapsed)) state.collapsed = new Set(s.collapsed);
       fillDiscs();
       if (!own(q, 'mode') && PT_MODES.indexOf(s.mode) >= 0 && s.modeSource && s.modeSource !== 'default' && s.mode !== state.mode) {
         setMode(s.mode, { source: s.modeSource });

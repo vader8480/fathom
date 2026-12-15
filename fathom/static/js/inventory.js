@@ -16,19 +16,20 @@ import {formatShortCode} from './search-core.js';
 const STATUSES = ['installed', 'planned', 'spare', 'retired'];
 
 export const INV_COLUMNS = [
-  ['name', 'Name'], ['room', 'Room'], ['location', 'Location'], ['system', 'System'], ['kind', 'Kind'], ['discipline', 'Discipline'],
+  ['name', 'Name'], ['qty', 'Qty'], ['room', 'Room'], ['location', 'Location'], ['system', 'System'], ['kind', 'Kind'], ['discipline', 'Discipline'],
   ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['status', 'Status'], ['condition', 'Condition'], ['container', 'Container'],
   ['code', 'Code'], ['serial', 'Serial'], ['asset_tag', 'Asset tag'],
   ['firmware', 'Firmware'], ['purchase_date', 'Purchased'], ['warranty_until', 'Warranty until'], ['vendor', 'Vendor'],
   ['cost', 'Cost'], ['currency', 'Currency'], ['po', 'PO'], ['rack', 'Rack'], ['ru', 'RU'], ['ips', 'IPs'], ['notes', 'Notes'], ['id', 'Id'],
 ];
-const DEFAULT_VISIBLE = ['name', 'room', 'location', 'kind', 'model', 'status', 'condition', 'container', 'code', 'serial', 'asset_tag', 'warranty_until', 'cost', 'rack', 'ru', 'ips'];
+const DEFAULT_VISIBLE = ['name', 'qty', 'room', 'location', 'kind', 'model', 'status', 'condition', 'container', 'code', 'serial', 'asset_tag', 'warranty_until', 'cost', 'rack', 'ru', 'ips'];
 const CSV_KEYS = ['id', 'name', 'room', 'location', 'kind', 'discipline', 'manufacturer', 'model', 'status', 'condition', 'container', 'code', 'serial', 'asset_tag', 'firmware',
-  'purchase_date', 'warranty_until', 'vendor', 'cost', 'currency', 'po', 'rack', 'ru', 'ips', 'notes'];
+  'purchase_date', 'warranty_until', 'vendor', 'cost', 'currency', 'po', 'rack', 'ru', 'ips', 'notes', 'qty'];
 const MOBILE_COLUMNS = ['name', 'kind', 'status', 'condition', 'container', 'code'];
 const FILTER_IDS = {room: 'inv-room', status: 'inv-status', condition: 'inv-condition', container: 'inv-container', location: 'inv-location', kind: 'inv-kind', system: 'inv-system'};
-const QUICK = ['warranty', 'serial', 'accessories', 'contained', 'containers'];
-const QUICK_LABELS = {warranty: 'Warranty < 90 days', serial: 'Missing serial', accessories: 'Accessories', contained: 'In containers', containers: 'Containers'};
+const QUICK = ['warranty', 'serial', 'accessories', 'contained', 'containers', 'elsewhere'];
+const QUICK_LABELS = {warranty: 'Warranty < 90 days', serial: 'Missing serial', accessories: 'Accessories', contained: 'In containers', containers: 'Containers',
+  elsewhere: 'Also in other projects'};
 // Custom fields (FR-INV-11) become `field:<key>` columns; only the first few show by default.
 const FIELD_PREFIX = 'field:';
 const FIELD_VISIBLE_DEFAULT = 3;
@@ -52,6 +53,81 @@ function disciplineOf(dev, vocab) {
   if (dev.discipline) return dev.discipline;
   const k = vocab && vocab.kinds && vocab.kinds[dev.kind];
   return (k && k.discipline) || 'other';
+}
+
+// `device.count` is the one quantity (BOM, grouped imports): absent or 1 means one unit.
+export function qtyOf(dev) {
+  const n = dev && dev.count;
+  return typeof n === 'number' && n > 1 && Math.floor(n) === n ? n : 1;
+}
+
+function deployed(d) { return (d.status || 'installed') === 'installed' && !!d.room; }
+function freeToUse(d) { return d.status === 'spare' || ((d.status || 'installed') === 'installed' && !d.room); }
+
+// Local mirror of the server's inventory summary (fathom/bom.py inventory_summary) for when no
+// server answers: gear value here counts only inventory costs, the server adds template prices.
+export function inventorySummary(doc, room) {
+  const r = room == null ? '*' : room;
+  const out = {units: 0, value: {}, in_use: 0, free: 0, planned: 0, retired: 0, locations: []};
+  const locs = byId(doc && doc.locations);
+  const per = {};
+  const cur = (doc && doc.settings && doc.settings.currency) || 'USD';
+  list(doc && doc.devices).forEach(function (d) {
+    if (!d || d.auto || d.kind === 'cable') return;
+    if (r !== '*' && (d.room || '') !== r) return;
+    const n = qtyOf(d);
+    const st = d.status || 'installed';
+    if (st === 'retired') { out.retired += n; return; }
+    out.units += n;
+    const inv = d.inventory || {};
+    if (typeof inv.cost === 'number') {
+      const c = inv.currency || cur;
+      out.value[c] = Math.round(((out.value[c] || 0) + inv.cost * n) * 100) / 100;
+    }
+    if (st === 'planned') out.planned += n;
+    else if (deployed(d)) out.in_use += n;
+    if (freeToUse(d)) out.free += n;
+    const lid = d.location || '';
+    per[lid] = (per[lid] || 0) + n;
+  });
+  Object.keys(per).forEach(function (lid) {
+    const l = locs[lid] || {};
+    out.locations.push({id: lid, name: l.name || lid, units: per[lid], temporary: !!l.temporary, due: l.due || ''});
+  });
+  out.locations.sort(function (a, b) {
+    if ((a.id === '') !== (b.id === '')) return a.id === '' ? 1 : -1;
+    return String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
+  });
+  return out;
+}
+
+// Units of this project also listed in other projects (GET /api/v2/inventory conflicts):
+// {deviceId: [{project, name, room, deployed, kind}]}.
+export function elsewhereMap(cross, project) {
+  const out = {};
+  list(cross && cross.conflicts).forEach(function (c) {
+    const mine = list(c.entries).filter(function (e) { return e.project === project; });
+    const others = list(c.entries).filter(function (e) { return e.project !== project; });
+    if (!others.length) return;
+    mine.forEach(function (e) {
+      const arr = out[e.device] || (out[e.device] = []);
+      others.forEach(function (o) {
+        if (!arr.some(function (x) { return x.project === o.project && x.device === o.device; })) {
+          arr.push({project: o.project, device: o.device, name: o.name, room: o.room, deployed: !!o.deployed, kind: c.kind});
+        }
+      });
+    });
+  });
+  return out;
+}
+
+export function formatMoney(value) {
+  const keys = Object.keys(value || {});
+  if (!keys.length) return '\u2014';
+  return keys.sort().map(function (c) {
+    const n = Math.round(value[c]);
+    return (c === 'USD' ? '$' : c + ' ') + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }).join(' \u00b7 ');
 }
 
 function daysUntil(dateStr, today) {
@@ -85,7 +161,7 @@ export function inventoryRows(doc, vocab) {
     const rk = d.rack && d.rack.id ? racks[d.rack.id] : null;
     const box = d.container ? devs[d.container] : null;
     const row = {
-      id: d.id, name: d.name, room: d.room ? (rooms[d.room] ? rooms[d.room].name : d.room) : 'Shared', room_id: d.room || '',
+      id: d.id, name: d.name, qty: qtyOf(d), room: d.room ? (rooms[d.room] ? rooms[d.room].name : d.room) : 'Shared', room_id: d.room || '',
       location: d.location ? (locs[d.location] ? locs[d.location].name : d.location) : '', location_id: d.location || '',
       system: d.system ? (systems[d.system] ? systems[d.system].name : d.system) : '', system_id: d.system || '',
       kind: d.kind, discipline: disciplineOf(d, vocab), manufacturer: d.manufacturer || '', model: d.model || '',
@@ -136,8 +212,14 @@ export function invColumns(vocab, opts) {
       col.sticky = true;
       col.cell = function (r) {
         const d = vocab && vocab.disciplines && vocab.disciplines[r.discipline];
+        const also = typeof o.elsewhere === 'function' ? o.elsewhere(r.id) : null;
         return h('span', {class: 'inv-name'}, [
           h('span', {class: 'inv-dot', style: {background: (d && d.color) || '#9aa3b5'}, 'aria-hidden': 'true'}), r.name || r.id,
+          also && also.length ? h('span', {
+            class: 'inv-elsewhere' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? ' inv-double' : ''), 'data-elsewhere': also.map(function (x) { return x.project; }).join(' '),
+            title: also.map(function (x) { return 'Also in ' + x.project + ': ' + (x.name || x.device) + (x.deployed ? ' (deployed' + (x.room ? ' in ' + x.room : '') + ')' : ''); }).join('\n'),
+            text: '\u26A0 ' + (also.some(function (x) { return x.kind === 'double_booked'; }) ? 'Double-booked' : 'Also in ' + also[0].project + (also.length > 1 ? ' +' + (also.length - 1) : '')),
+          }) : null,
         ]);
       };
     } else if (key === 'status') {
@@ -177,7 +259,7 @@ export function invColumns(vocab, opts) {
     } else if (key === 'cost') {
       col.align = 'right';
       col.cell = function (r) { return r.cost === '' ? '' : Number(r.cost).toFixed(2); };
-    } else if (key === 'ru') {
+    } else if (key === 'ru' || key === 'qty') {
       col.align = 'right';
     }
     return col;
@@ -191,7 +273,7 @@ export function invColumns(vocab, opts) {
 export function mount(el, ctx) {
   const store = ctx.store;
   const vocab = ctx.vocab || store.vocab || {};
-  const S = {scope: 'current', group: false, quick: [], csvAllUrl: '', editing: null, destroyed: false, fieldSig: ''};
+  const S = {scope: 'current', group: false, quick: [], csvAllUrl: '', editing: null, destroyed: false, fieldSig: '', summary: null, summaryKey: '', elsewhere: {}};
   const offs = [];
   let table = null;
   let tableOpts = null;
@@ -228,13 +310,15 @@ export function mount(el, ctx) {
   const root = h('div', {class: 'inv-root'});
   const tableHost = h('div', {class: 'inv-tablehost'});
   const formHost = h('div', {class: 'inv-formhost'});
+  const summaryHost = h('section', {id: 'inv-summary', class: 'inv-summary', 'aria-label': 'Inventory summary'});
+  root.appendChild(summaryHost);
   root.appendChild(tableHost);
   root.appendChild(formHost);
   el.appendChild(root);
 
   const scopeSel = h('select', {id: 'inv-scope', class: 'inv-scope', 'aria-label': 'Rooms shown'});
   const quickBtns = QUICK.map(function (k) {
-    return h('button', {id: 'inv-q-' + k, type: 'button', class: 'inv-btn inv-chip', 'data-quick': k, 'aria-pressed': 'false', text: QUICK_LABELS[k]});
+    return h('button', {id: 'inv-q-' + k, type: 'button', class: 'inv-btn inv-chip', 'data-quick': k, 'aria-pressed': 'false', text: QUICK_LABELS[k], hidden: k === 'elsewhere' ? true : null});
   });
   const groupCb = h('input', {id: 'inv-group', type: 'checkbox'});
   const groupBox = h('span', {class: 'inv-check inv-chip'}, [groupCb, h('label', {for: 'inv-group', text: 'Group by location'})]);
@@ -299,14 +383,86 @@ export function mount(el, ctx) {
       if (S.quick.indexOf('accessories') >= 0 && !row.accessory) return false;
       if (S.quick.indexOf('contained') >= 0 && !row.container_id) return false;
       if (S.quick.indexOf('containers') >= 0 && !row.is_container) return false;
+      if (S.quick.indexOf('elsewhere') >= 0 && !S.elsewhere[row.id]) return false;
       return true;
     });
   }
 
   function fieldSig() { return fieldKeys(doc()).join('\u0000'); }
 
+  // ------------------------------------------------------------ summary tiles and locations
+
+  function summaryRoom() { return S.scope === '__shared' ? '' : room(); }
+
+  function renderSummary() {
+    const r = summaryRoom();
+    const sum = S.summary && S.summaryKey === r ? S.summary : inventorySummary(doc(), r);
+    const today = new Date().toISOString().slice(0, 10);
+    const filt = table ? (table.getState().filters || {}).location || [] : [];
+    function tile(key, label, value, hint) {
+      return h('div', {class: 'inv-tile', 'data-tile': key, title: hint}, [h('span', {class: 'inv-tile-v', text: String(value)}), h('span', {class: 'inv-tile-l', text: label})]);
+    }
+    summaryHost.innerHTML = '';
+    summaryHost.appendChild(h('div', {class: 'inv-tiles'}, [
+      tile('units', 'Units tracked', sum.units, 'Every unit except retired gear (device quantities counted), as in the BOM'),
+      tile('value', 'Gear value', formatMoney(sum.value), 'Unit cost \u00d7 quantity, as in the BOM'),
+      tile('in_use', 'In use', sum.in_use, 'Installed in a room'),
+      tile('free', 'Free to use', sum.free, 'Spare, or installed but not in a room'),
+    ]));
+    const chips = list(sum.locations).filter(function (l) { return l.id; }).map(function (l) {
+      const overdue = l.temporary && l.due && l.due < today;
+      const on = filt.indexOf(l.name) >= 0;
+      return h('button', {
+        type: 'button', class: 'inv-btn inv-chip inv-loc' + (l.temporary ? ' inv-loc-temp' : '') + (overdue ? ' inv-loc-overdue' : ''), 'data-location': l.id,
+        'aria-pressed': on ? 'true' : 'false', title: (l.temporary ? 'Temporary' + (l.due ? ', due ' + l.due + (overdue ? ' (overdue)' : '') : '') + ' \u00b7 ' : '') + 'Show only ' + l.name,
+        onclick: function () { toggleLocation(l.name); },
+      }, [l.name + ' ', h('span', {class: 'inv-loc-n', text: String(l.units)}), l.temporary && l.due ? h('span', {class: 'inv-loc-due', text: (overdue ? ' overdue ' : ' due ') + l.due}) : null]);
+    });
+    if (chips.length) summaryHost.appendChild(h('div', {class: 'inv-locs', role: 'group', 'aria-label': 'Locations'}, chips));
+  }
+
+  function toggleLocation(name) {
+    if (!table) return;
+    const f = Object.assign({}, table.getState().filters || {});
+    const cur = f.location || [];
+    if (cur.length === 1 && cur[0] === name) delete f.location; else f.location = [name];
+    table.setState({filters: f});
+    renderSummary();
+  }
+
+  let sumTimer = null;
+  let sumSeq = 0;
+  function fetchSummary() {
+    if (!ctx.api || typeof ctx.api.schedule !== 'function' || S.destroyed) return;
+    const r = summaryRoom();
+    const seq = ++sumSeq;
+    Promise.resolve(ctx.api.schedule(ctx.project, 'inventory', {room: r})).then(function (res) {
+      if (S.destroyed || seq !== sumSeq || !res || !res.summary) return;
+      S.summary = res.summary;
+      S.summaryKey = r;
+      renderSummary();
+    }, function () { /* keep the local summary */ });
+  }
+  function fetchSummarySoon() {
+    if (sumTimer) clearTimeout(sumTimer);
+    sumTimer = setTimeout(function () { sumTimer = null; fetchSummary(); }, 600);
+  }
+
+  let crossSeq = 0;
+  function fetchElsewhere() {
+    if (!ctx.api || typeof ctx.api.crossInventory !== 'function' || S.destroyed) return;
+    const seq = ++crossSeq;
+    Promise.resolve(ctx.api.crossInventory()).then(function (res) {
+      if (S.destroyed || seq !== crossSeq) return;
+      S.elsewhere = elsewhereMap(res, ctx.project);
+      quickBtns.forEach(function (b) { if (b.getAttribute('data-quick') === 'elsewhere') b.hidden = !Object.keys(S.elsewhere).length && S.quick.indexOf('elsewhere') < 0; });
+      if (table) table.setRows(rows());
+    }, function () { /* single-project view */ });
+  }
+
   function refreshRows() {
     renderControls();
+    renderSummary();
     if (!table) return;
     // A new custom-field key means a new column: rebuild the table (its state is persisted).
     if (fieldSig() !== S.fieldSig) { build(); return; }
@@ -409,6 +565,7 @@ export function mount(el, ctx) {
       codeLink: ctx.api && ctx.api.codeLink ? function (code) { return ctx.api.codeLink(code); } : null,
       onCopy: copyLink,
       onContainer: selectContainer,
+      elsewhere: function (id) { return S.elsewhere[id] || null; },
     };
     tableOpts = {
       key: 'inventory',
@@ -435,6 +592,7 @@ export function mount(el, ctx) {
     };
     table = createTable(tableHost, tableOpts);
     table.root.addEventListener('dt:select', onSelect);
+    table.root.addEventListener('dt:state', renderSummary);
     const extra = table.getState().extra || {};
     if (extra.scope === '*' || extra.scope === '__shared' || extra.scope === 'current') S.scope = extra.scope;
     S.group = !!extra.group;
@@ -773,7 +931,7 @@ export function mount(el, ctx) {
     },
   };
   // ------------------------------------------------------------ events
-  offs.push(on(scopeSel, 'change', function () { S.scope = scopeSel.value || 'current'; setExtra(); refreshRows(); scopeSel.focus(); }));
+  offs.push(on(scopeSel, 'change', function () { S.scope = scopeSel.value || 'current'; setExtra(); refreshRows(); fetchSummary(); scopeSel.focus(); }));
   quickBtns.forEach(function (b) {
     offs.push(on(b, 'click', function () { toggleQuick(b.getAttribute('data-quick')); b.focus(); }));
   });
@@ -820,20 +978,24 @@ export function mount(el, ctx) {
     if (loadingNode) { loadingNode.remove(); loadingNode = null; }
     build();
     checkDuplicates();
+    fetchSummary();
+    fetchElsewhere();
   }
 
-  function onDoc() { if (!table) start(); else refreshRows(); }
+  function onDoc() { if (!table) start(); else { refreshRows(); fetchSummarySoon(); } }
+  function onRevision() { checkDuplicatesSoon(); fetchSummarySoon(); }
   function onMode() { if (!table) start(); else if (readOnly() !== builtReadOnly) build(); else refreshRows(); }
   store.addEventListener('doc', onDoc);
   store.addEventListener('room', onDoc);
   store.addEventListener('mode', onMode);
-  store.addEventListener('revision', checkDuplicatesSoon);
+  store.addEventListener('revision', onRevision);
   offs.push(function () {
     store.removeEventListener('doc', onDoc);
     store.removeEventListener('room', onDoc);
     store.removeEventListener('mode', onMode);
-    store.removeEventListener('revision', checkDuplicatesSoon);
+    store.removeEventListener('revision', onRevision);
     if (dupsTimer) clearTimeout(dupsTimer);
+    if (sumTimer) clearTimeout(sumTimer);
   });
 
   S.quick = parseQuick(query().quick);

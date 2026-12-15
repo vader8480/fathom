@@ -20,6 +20,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const URL_KEYS = ['filter', 'q', 'status'];
 // sessionStorage key for the PNG/PDF availability probe ('ok' | 'missing'), FR-EXP-06.
 const RASTER_KEY = 'fathom.pv.raster';
+const WIRES_KEY = 'fathom.ui.patch.wires';
 // Printable area the canvas is fitted into while printing (landscape A4/letter at 96 dpi less margins).
 const PRINT_W = 960;
 const PRINT_H = 640;
@@ -52,6 +53,10 @@ function hexA(hex, a) {
 
 function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 
+function readWireStyle(win) {
+  try { return win.localStorage.getItem(WIRES_KEY) === 'angles' ? 'angles' : 'curves'; } catch (err) { return 'curves'; }
+}
+
 export function mount(el, ctx) {
   const doc0 = el.ownerDocument;
   const win = doc0.defaultView;
@@ -66,7 +71,7 @@ export function mount(el, ctx) {
     gesture: null, pointers: {}, nPointers: 0, space: false, menu: null, rename: null, kb: null, cardHtml: {}, wireSig: {},
     cardEls: {}, wireEls: {}, rendered: false, raf: 0, hoverRaf: 0, hoverWire: null, lastTap: null, destroyed: false,
     geom: coarse ? {rowH: core.COARSE_ROW_H} : null, longTimer: 0, gs: null, filterTimer: 0, lastHover: null,
-    pop: null, layout: '', emptyKey: null, probe: false, printSaved: null,
+    pop: null, layout: '', emptyKey: null, probe: false, printSaved: null, wireStyle: readWireStyle(win),
   };
   const stats = {renderMs: 0, cards: 0, wires: 0, lastDragFrameMs: 0};
   const vocab = function () { return store.vocab || ctx.vocab || {}; };
@@ -115,6 +120,7 @@ export function mount(el, ctx) {
             '<button type="button" id="pv-show-routes" class="pv-btn pv-toggle" aria-pressed="false">Network routes</button>' +
             '<button type="button" id="pv-all-rooms" class="pv-btn pv-toggle" aria-pressed="false">All rooms</button>' +
             '<button type="button" id="pv-snap" class="pv-btn pv-toggle" aria-pressed="true" title="Snap to 8 px grid">Snap</button>' +
+            '<button type="button" id="pv-angles" class="pv-btn pv-toggle" aria-pressed="false" title="Draw wires as right angles (schematic) instead of curves">Right-angle wires</button>' +
           '</div>' +
           '<div class="pv-pop-h" aria-hidden="true">Discipline</div>' +
           '<div id="pv-filter-disc" class="pv-chips" role="group" aria-label="Discipline filter"></div>' +
@@ -356,7 +362,11 @@ export function mount(el, ctx) {
     if (!ctx.project || !room || room === '*') return '';
     const scene = exportScene();
     return ((ctx.api && ctx.api.base) || '') + 'api/v2/projects/' + encodeURIComponent(ctx.project) + '/rooms/' +
-      encodeURIComponent(room) + '/patch.' + ext + (scene ? '?scene=' + encodeURIComponent(scene) : '');
+      encodeURIComponent(room) + '/patch.' + ext + query({scene: scene, wires: S.wireStyle === 'angles' ? 'angles' : ''});
+  }
+  function query(params) {
+    const q = Object.keys(params).filter(function (k) { return params[k]; }).map(function (k) { return k + '=' + encodeURIComponent(params[k]); });
+    return q.length ? '?' + q.join('&') : '';
   }
   function rasterState(set) {
     let ss = null;
@@ -526,10 +536,10 @@ export function mount(el, ctx) {
   }
 
   function wireSig(w) {
-    return core.wirePath(w.a, w.b) + '|' + w.color + '|' + w.dash + '|' + w.width + '|' + (w.external ? 1 : 0) + (w.planned ? 1 : 0);
+    return core.wirePath(w.a, w.b, S.wireStyle) + '|' + w.color + '|' + w.dash + '|' + w.width + '|' + (w.external ? 1 : 0) + (w.planned ? 1 : 0);
   }
   function wireAttrs(path, w) {
-    path.setAttribute('d', core.wirePath(w.a, w.b));
+    path.setAttribute('d', core.wirePath(w.a, w.b, S.wireStyle));
     path.setAttribute('stroke', w.color);
     path.setAttribute('stroke-width', String(w.width));
     if (w.dash) path.setAttribute('stroke-dasharray', w.dash); else path.removeAttribute('stroke-dasharray');
@@ -537,7 +547,7 @@ export function mount(el, ctx) {
   }
   function wireHtml(w) {
     return '<path data-cable="' + esc(w.id) + '" class="pv-wire' + (w.external ? ' pv-wire-ext' : '') +
-      (w.planned ? ' pv-wire-planned' : '') + '" d="' + core.wirePath(w.a, w.b) + '" stroke="' + esc(w.color) +
+      (w.planned ? ' pv-wire-planned' : '') + '" d="' + core.wirePath(w.a, w.b, S.wireStyle) + '" stroke="' + esc(w.color) +
       '" stroke-width="' + w.width + '"' + (w.dash ? ' stroke-dasharray="' + esc(w.dash) + '"' : '') + ' fill="none"></path>';
   }
 
@@ -647,7 +657,7 @@ export function mount(el, ctx) {
     let h = '';
     S.scene.routes.forEach(function (r) {
       const mx = (r.a.x + r.b.x) / 2, my = (r.a.y + r.b.y) / 2;
-      h += '<path class="pv-route" d="' + core.wirePath(r.a, r.b) + '" stroke="' + esc(r.color) + '" fill="none"></path>' +
+      h += '<path class="pv-route" d="' + core.wirePath(r.a, r.b, S.wireStyle) + '" stroke="' + esc(r.color) + '" fill="none"></path>' +
         '<text class="pv-route-lbl" x="' + Math.round(mx) + '" y="' + Math.round(my - 4) + '">' + r.count + ' ch' +
         (r.kinds.length ? ' \u00b7 ' + esc(r.kinds.join(', ')) : '') + '</text>';
     });
@@ -848,6 +858,7 @@ export function mount(el, ctx) {
     $('#pv-show-routes').setAttribute('aria-pressed', String(S.showRoutes));
     $('#pv-all-rooms').setAttribute('aria-pressed', String(S.allRooms));
     $('#pv-snap').setAttribute('aria-pressed', String(S.snapOn));
+    $('#pv-angles').setAttribute('aria-pressed', String(S.wireStyle === 'angles'));
     syncExport();
   }
   // The shell announces undo/redo from the store's doc events (source 'undo' | 'redo').
@@ -898,6 +909,14 @@ export function mount(el, ctx) {
     else if (id === 'pv-show-routes') { S.showRoutes = !S.showRoutes; renderRoutes(); updateToolbar(); }
     else if (id === 'pv-all-rooms') { S.allRooms = !S.allRooms; S.emptyKey = null; render(true); fit(); }
     else if (id === 'pv-snap') { S.snapOn = !S.snapOn; updateToolbar(); }
+    else if (id === 'pv-angles') setWireStyle(S.wireStyle === 'angles' ? 'curves' : 'angles');
+  }
+  function setWireStyle(style) {
+    S.wireStyle = style === 'angles' ? 'angles' : 'curves';
+    try { win.localStorage.setItem(WIRES_KEY, S.wireStyle); } catch (err) { /* private mode: this mount only */ }
+    S.wireSig = {};
+    render(true);
+    updateToolbar();
   }
   function onFilterInput() {
     win.clearTimeout(S.filterTimer);
@@ -1040,7 +1059,7 @@ export function mount(el, ctx) {
   }
   function drawTemp(a, b) {
     if (!a) { tempPath.setAttribute('d', ''); return; }
-    tempPath.setAttribute('d', core.wirePath(a, b));
+    tempPath.setAttribute('d', core.wirePath(a, b, S.wireStyle));
   }
   function anchorOf(ref, side) {
     const i = ref.indexOf(':');
@@ -1493,7 +1512,7 @@ export function mount(el, ctx) {
     });
     core.updateWires(S.scene, g.ids).forEach(function (w) {
       const p = S.wireEls[w.id];
-      if (p) p.setAttribute('d', core.wirePath(w.a, w.b));
+      if (p) p.setAttribute('d', core.wirePath(w.a, w.b, S.wireStyle));
     });
     if (S.showRoutes && S.scene.routes.length) {
       S.scene.routes.forEach(function (r) {
@@ -1645,7 +1664,7 @@ export function mount(el, ctx) {
       });
       core.updateWires(S.scene, g.ids).forEach(function (w) {
         const p = S.wireEls[w.id];
-        if (p) p.setAttribute('d', core.wirePath(w.a, w.b));
+        if (p) p.setAttribute('d', core.wirePath(w.a, w.b, S.wireStyle));
       });
     } else if (g.type === 'wire' || g.type === 'repatch') {
       markTargets(null);
@@ -2005,13 +2024,14 @@ export function mount(el, ctx) {
     },
     getState: function () {
       return {view: {x: S.view.x, y: S.view.y, k: S.view.k}, showRoutes: S.showRoutes, allRooms: S.allRooms, snapOn: S.snapOn,
-        expanded: Array.from(S.expanded)};
+        expanded: Array.from(S.expanded), wires: S.wireStyle};
     },
     setState: function (s) {
       if (!s) return;
       if (s.view && typeof s.view.k === 'number') { S.view = {x: +s.view.x || 0, y: +s.view.y || 0, k: core.clampK(s.view.k)}; }
       if (typeof s.showRoutes === 'boolean') S.showRoutes = s.showRoutes;
       if (typeof s.snapOn === 'boolean') S.snapOn = s.snapOn;
+      if (s.wires === 'angles' || s.wires === 'curves') { S.wireStyle = s.wires; S.wireSig = {}; }
       if (Array.isArray(s.expanded)) S.expanded = new Set(s.expanded);
       if (typeof s.allRooms === 'boolean' && s.allRooms !== S.allRooms) S.allRooms = s.allRooms;
       render(true);

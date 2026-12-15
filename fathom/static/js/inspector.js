@@ -26,13 +26,17 @@ import {
 import { openTraceDrawer } from './trace-ui.js';
 
 const DEBOUNCE = 400;
+const CLOCK_ROLES = ['leader', 'follower', 'internal', 'external'];
+const CLOCK_ROLE_LABELS = { leader: 'Leader (clock master)', follower: 'Follower', internal: 'Internal', external: 'External reference' };
+const NETWORK_TIERS = ['core', 'distribution', 'access'];
+const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 const CHANNEL_COLORS = ['Off', 'Blue', 'Orange', 'Yellow', 'Purple', 'Cyan', 'Magenta', 'Red', 'Green', 'Pink', 'White'];
 const STATE_KEY = 'fathom.ui.inspector';
 const GLYPH = { device: '\u25EB', port: '\u25CB', cable: '\u223F', rack: '\u2261', floorplan: '\u25A6', marker: '\u25A6', bundle: '\u223F', room: '\u25A3', channel: '\u25CF' };
 const KIND_NAME = { device: 'Device', port: 'Port', cable: 'Cable', rack: 'Rack', floorplan: 'Floor plan', marker: 'Marker', bundle: 'Bundle', room: 'Room', channel: 'Channel' };
 // Index chip labels; other sections use their title without the count.
 const SHORT = {
-  identity: 'Identity', map: 'Map', ports: 'Ports', console: 'Channels', rack: 'Rack', inventory: 'Inventory', net: 'Network', dmx: 'DMX',
+  identity: 'Identity', map: 'Map', ports: 'Ports', console: 'Channels', rack: 'Rack', inventory: 'Inventory', clock: 'Clock', net: 'Network', dmx: 'DMX',
   files: 'Files', procedures: 'Procedures', problems: 'Problems', qr: 'QR', notes: 'Notes', dups: 'Duplicates', merged: 'Merges',
   endpoints: 'Endpoints', cables: 'Connected', input: 'Input', fedby: 'Fed by', sends: 'Sends', groups: 'Groups', members: 'Members', outputs: 'Outputs',
 };
@@ -537,6 +541,12 @@ export function mountInspector(el, ctx) {
       fieldRow('Notes', bound('devices', id, ['inventory', 'notes'], { multiline: true })),
       customFieldsBlock(d),
     ]));
+    root.appendChild(section('clock', 'Clock & network', [
+      fieldRow('Clock role', boundSelect('devices', id, ['clock', 'role'], (vocab.clock_roles || CLOCK_ROLES).map(function (k) { return [k, CLOCK_ROLE_LABELS[k] || k]; }), { empty: '\u2014', label: 'Set clock role' })),
+      fieldRow('Clock source', bound('devices', id, ['clock', 'source'], { placeholder: 'e.g. Dante PTP from FOH console' })),
+      fieldRow('Sample rate', boundSelect('devices', id, ['clock', 'sample_rate'], SAMPLE_RATES.map(function (r) { return [r, (r / 1000) + ' kHz']; }), { empty: '\u2014', number: true, label: 'Set sample rate' })),
+      fieldRow('Network tier', boundSelect('devices', id, ['network_tier'], (vocab.network_tiers || NETWORK_TIERS).map(function (k) { return [k, k.charAt(0).toUpperCase() + k.slice(1)]; }), { empty: '\u2014', label: 'Set network tier' })),
+    ], !!(d.clock || d.network_tier)));
     root.appendChild(section('net', 'Network interfaces (' + (d.interfaces || []).length + ')', interfacesEditor(d)));
     root.appendChild(section('dmx', 'DMX', [
       fieldRow('Universe', bound('devices', id, ['dmx', 'universe'], { inputmode: 'numeric', number: true })),

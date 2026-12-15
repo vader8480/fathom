@@ -140,7 +140,7 @@ class MetaAndLibrary(ApiCase):
             self.assertIn(k, v1, fr("FR-VOC-04", "5.12", "v1 meta key %s" % k))
         self.assertIsInstance(v1["kinds"], dict)
         self.assertEqual(len(v1["kinds"]), 35, fr("FR-VOC-04", "5.12", "v1 kinds keyed dict, now larger"))
-        self.assertEqual(len(v1["media"]), 41)
+        self.assertEqual(len(v1["media"]), 43)
         self.assertEqual(v1["max_upload_mb"], 50)
 
     def test_schema_json(self):

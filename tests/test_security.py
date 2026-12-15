@@ -55,6 +55,8 @@ SPEC_ROLES = {
     # phase1 P1A
     ("GET", "/api/v2/trash"): "admin", ("POST", "/api/v2/trash/{}/restore"): "admin", ("DELETE", "/api/v2/trash/{}"): "admin",
     ("GET", "/api/v2/codes/{}"): "viewer", ("GET", "/c/{}"): "viewer",
+    # Knox current parity
+    ("POST", "/api/v2/projects/{}/duplicate"): "editor", ("GET", "/api/v2/inventory"): "viewer",
     ("GET", "/api/v2/projects/{}/devices/duplicates"): "viewer", ("POST", "/api/v2/projects/{}/devices/merge/preview"): "editor",
     ("POST", "/api/v2/projects/{}/devices/merge"): "editor",
     ("GET", "/api/v2/projects/{}/devices/{}/channels"): "viewer", ("POST", "/api/v2/projects/{}/devices/{}/channels/apply"): "editor",

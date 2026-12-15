@@ -90,3 +90,25 @@
   .inv-grid { grid-template-columns: minmax(0, 1fr); }
   .inv-field input, .inv-field select, .inv-field textarea { width: 100%; min-width: 0; }
 }
+
+/* summary tiles, location chips and the cross-project flag */
+.inv-summary { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.inv-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.inv-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); min-width: 0; }
+.inv-tile-v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-tile-l { font-size: 11.5px; color: var(--muted); }
+.inv-locs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.inv-root .inv-loc { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.inv-loc[aria-pressed=true] { border-color: var(--accent); background: rgba(142,162,255,.14); }
+.inv-loc-n { display: inline-block; min-width: 1.6em; padding: 0 5px; border-radius: 9px; background: rgba(255,255,255,.08); font-variant-numeric: tabular-nums; text-align: center; }
+.inv-loc-temp { border-style: dashed; }
+.inv-loc-due { color: var(--muted); font-size: 11px; }
+.inv-loc-overdue .inv-loc-due { color: var(--warn, #f59e0b); }
+.inv-root .dt-table .inv-elsewhere { font-size: 11px; font-weight: 500; color: var(--warn, #f59e0b); }
+.inv-root .dt-table .inv-elsewhere.inv-double { color: var(--danger, #ef4444); }
+@media (max-width: 699px) {
+  .inv-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inv-locs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .inv-locs > .inv-loc { flex: none; }
+}
+@media (pointer: coarse) { .inv-root .inv-loc { min-height: 44px; } }

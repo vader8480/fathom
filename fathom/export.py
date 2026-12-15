@@ -382,7 +382,9 @@ def _write_package(doc: Doc, project_dir: Path, run_dir: Path, *, state: str, ro
     extra_css: List[str] = []
     if patch_table is not None and patch_table_csv is not None:
         try:
-            _write(run_dir / "patch-table.csv", patch_table_csv(_call(patch_table, fdoc, overlay)))
+            custom_columns = _optional("patch", "custom_columns")
+            cols = custom_columns(doc) if custom_columns is not None else None
+            _write(run_dir / "patch-table.csv", patch_table_csv(_call(patch_table, fdoc, overlay), cols) if cols else patch_table_csv(_call(patch_table, fdoc, overlay)))
         except Exception as exc:
             notes.append(f"patch-table.csv: {type(exc).__name__}: {exc}; fallback used")
             _write(run_dir / "patch-table.csv", cab_mod.to_csv(_fallback_patch_schedule(fdoc)))

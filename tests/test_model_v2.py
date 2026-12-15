@@ -156,7 +156,8 @@ V1_MEDIA = {
     "network": ("Control · IP", "#94a3b8", "3 3", 1.0, False), "other": ("Other", "#9aa3b5", "", 1.2, True),
 }
 NEW_MEDIA = ["aes67", "qlan", "snake", "adat", "speaker_70v", "intercom", "sdi", "hdmi", "displayport", "hdbaset", "fiber", "ndi",
-             "st2110", "dmx", "rdm", "sacn", "artnet", "rs232", "rs422", "ir", "gpio", "osc", "midi", "timecode", "sync", "power", "power_dc"]
+             "st2110", "dmx", "rdm", "sacn", "artnet", "rs232", "rs422", "ir", "gpio", "osc", "midi", "timecode", "sync", "power", "power_dc",
+             "optocore", "ultranet"]
 
 
 class Vocab(unittest.TestCase):
@@ -181,7 +182,7 @@ class Vocab(unittest.TestCase):
 
     def test_vocab_media_v1_subset(self):
         M = self.vocab.MEDIA
-        self.assertEqual(len(M), 41, fr("FR-VOC-02", "A.2", "len(MEDIA)"))
+        self.assertEqual(len(M), 43, fr("FR-VOC-02", "A.2", "len(MEDIA)"))
         for key, (label, color, dash, width, arrow) in V1_MEDIA.items():
             m = M[key]
             self.assertEqual(m["label"], label, fr("FR-VOC-02", "A.2", key))

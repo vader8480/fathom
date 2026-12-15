@@ -191,7 +191,7 @@ writes schema 2 and keeps `project.v1.json`. `fathom migrate <project>`
 shows what changes.
 
 - **34 device kinds** in 7 disciplines (audio, video, lighting, network,
-  control, power, other) and **41 media** (Dante, analog, AES3, MADI, SDI,
+  control, power, other) and **43 media** (Dante, analog, AES3, MADI, OptoCore, Ultranet, SDI,
   HDMI, HDBaseT, NDI, ST 2110, DMX, sACN, Art-Net, RS-232, GPIO, power …),
   each with a colour and line style: `fathom vocab`.
 - Status `installed`, `planned`, `spare`, `retired`; builds and schedules
@@ -232,6 +232,18 @@ shows what changes.
   are adapted from [Rackula](https://github.com/RackulaLives/Rackula) (MIT),
   whose device data comes from the NetBox devicetype-library (CC0) and whose
   images mostly come from vastoholic/draw-io; see `THIRD_PARTY_NOTICES.md`.
+- **Patch table**: Blocks or Rows, sorted by map order, name, category or
+  most patched, with *Collapse all* (`c`), your own input and output columns
+  (*+ Column*; the values travel in the CSV) and a click on a cable's dot to
+  change its type. The patch canvas can draw right-angle wires (also in its
+  SVG export, `?wires=angles`).
+- **Inventory**: quantities (`device.count`, the same number the BOM uses),
+  tiles for units, gear value, in use and free to use, location chips with
+  counts and due dates for temporary locations, and a flag on units whose
+  asset tag or serial also appears in another project (*Double-booked* when
+  two projects have it installed; `GET /api/v2/inventory`).
+- **Duplicate project** (Settings › Project): copies the model, files and
+  exports into a new project with fresh label codes.
 
 ## Inputs
 

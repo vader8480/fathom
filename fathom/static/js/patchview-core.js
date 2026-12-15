@@ -195,7 +195,35 @@ export function wireControls(a, b) {
   };
 }
 
-export function wirePath(a, b) {
+export const WIRE_STUB = 16;
+
+// Right-angle ("schematic") route: leave each port horizontally by WIRE_STUB, then run
+// horizontal / vertical segments. Facing ports meet at a shared vertical midway; ports on the
+// same edge loop out past the further one; ports facing away from each other jog through the
+// vertical middle.
+export function wireCorners(a, b) {
+  const ax = a.side === 'left' ? a.x - WIRE_STUB : a.x + WIRE_STUB;
+  const bx = b.side === 'left' ? b.x - WIRE_STUB : b.x + WIRE_STUB;
+  let mid;
+  if (a.side !== b.side && (a.side === 'right' ? ax <= bx : ax >= bx)) {
+    const mx = (ax + bx) / 2;
+    mid = [{x: mx, y: a.y}, {x: mx, y: b.y}];
+  } else if (a.side === b.side) {
+    const mx = a.side === 'right' ? Math.max(ax, bx) : Math.min(ax, bx);
+    mid = [{x: mx, y: a.y}, {x: mx, y: b.y}];
+  } else {
+    const my = (a.y + b.y) / 2;
+    mid = [{x: ax, y: a.y}, {x: ax, y: my}, {x: bx, y: my}, {x: bx, y: b.y}];
+  }
+  const pts = [{x: a.x, y: a.y}].concat(mid, [{x: b.x, y: b.y}]);
+  return pts.filter(function (p, i) { return i === 0 || p.x !== pts[i - 1].x || p.y !== pts[i - 1].y; });
+}
+
+// style: 'curves' (default) or 'angles'.
+export function wirePath(a, b, style) {
+  if (style === 'angles') {
+    return wireCorners(a, b).map(function (p, i) { return (i ? 'L ' : 'M ') + r1(p.x) + ' ' + r1(p.y); }).join(' ');
+  }
   const c = wireControls(a, b);
   return 'M ' + r1(a.x) + ' ' + r1(a.y) + ' C ' + r1(c.c1.x) + ' ' + r1(c.c1.y) + ' ' + r1(c.c2.x) + ' ' +
     r1(c.c2.y) + ' ' + r1(b.x) + ' ' + r1(b.y);
@@ -218,9 +246,14 @@ function segDist(p, a, b) {
   return Math.sqrt(x * x + y * y);
 }
 
-export function wireDistance(wire, pt) {
+export function wireDistance(wire, pt, style) {
   const a = wire.a, b = wire.b, c = wireControls(a, b);
   let prev = a, best = Infinity;
+  if (style === 'angles') {
+    const pts = wireCorners(a, b);
+    for (let j = 1; j < pts.length; j++) best = Math.min(best, segDist(pt, pts[j - 1], pts[j]));
+    return best;
+  }
   for (let i = 1; i <= 24; i++) {
     const p = bezierAt(a, c.c1, c.c2, b, i / 24);
     const d = segDist(pt, prev, p);

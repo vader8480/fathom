@@ -1550,6 +1550,46 @@ def r_project_delete_v2(req: Request) -> Response:
     return Response.json({"ok": True, "trashed": not purge})
 
 
+@route("POST", r"/api/v2/projects/" + _NAME + "/duplicate", role="editor", summary="Copy a project under a new name (model and files; no history, share links or lock)",
+       tags=["projects"], body="ProjectDuplicate")
+def r_project_duplicate(req: Request) -> Response:
+    from .project import ProjectExists, duplicate_project
+    from .users import role_at_least
+
+    src = _project_dir(req.params["name"]).name
+    if req.user is not None and not role_at_least(req.role_for(""), "editor"):
+        raise ApiError(403, "creating projects needs the editor role", "forbidden")
+    body = req.json()
+    name = str(body.get("name", "")).strip()
+    if not safe_name(name):
+        raise ApiError(400, "name must be letters, digits, . _ - (max 64)")
+    try:
+        pdir = duplicate_project(src, name, title=str(body.get("title") or "").strip()[:120])
+    except ProjectExists as exc:
+        raise ApiError(409, str(exc), "exists")
+    doc, _ = _load(pdir)
+    return Response.json({"name": pdir.name, "revision": _rev(doc), "source": src}, 201)
+
+
+@route("GET", r"/api/v2/inventory", role="viewer", summary="Inventory across the projects you can read: per-project totals and units listed in more than one project",
+       tags=["devices"], response="CrossInventory")
+def r_cross_inventory(req: Request) -> Response:
+    from .bom import cross_project_inventory
+    from .users import role_at_least
+
+    docs = []
+    for n in list_projects():
+        if not role_at_least(req.role_for(n), "viewer"):
+            continue
+        try:
+            doc, _ = _load(projects_root() / n)
+        except Exception:
+            continue
+        if isinstance(doc, dict):
+            docs.append((n, doc))
+    return Response.json(cross_project_inventory(docs))
+
+
 # ---- trash and short codes (phase 1, FR-INV-07 / FR-INV-09)
 
 _TNAME = r"(?P<tname>[A-Za-z0-9][A-Za-z0-9._-]{0,63})"
@@ -3341,9 +3381,9 @@ def r_schedule(req: Request) -> Response:
         r.csp = VIEWER_CSP
         return r
     if kind == "patch" and fmt == "csv":
-        from .patch import patch_table, patch_table_csv
+        from .patch import custom_columns, patch_table, patch_table_csv
 
-        text = patch_table_csv(_compat(patch_table, fdoc, _overlay(doc, pdir, strict=False), room=room, discipline=disc))
+        text = patch_table_csv(_compat(patch_table, fdoc, _overlay(doc, pdir, strict=False), room=room, discipline=disc), custom_columns(doc))
         return Response.text(text, "text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-{kind}.csv"'})
     if kind == "patch":
         from .patch import patch_schedule
@@ -3693,7 +3733,10 @@ def _patch_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], room: str) ->
     sid = str(req.query.get("scene") or "").strip()
     if sid:
         _scene_or_404(doc, sid)
-    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state})
+    wires = req.query.get("wires") or "curves"
+    if wires not in ("curves", "angles"):
+        raise ApiError(400, "wires must be curves or angles")
+    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state}, wires=wires)
 
 
 def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
@@ -3706,7 +3749,7 @@ def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/rooms/(?P<room>" + _EID + r")/patch\.svg", role="viewer",
-       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all)", tags=["schedules"], page="file")
+       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all, ?wires=curves|angles)", tags=["schedules"], page="file")
 def r_patch_svg(req: Request) -> Response:
     pdir, doc, room = _patch_room(req)
     r = Response.text(_patch_svg_text(req, pdir, doc, room), "image/svg+xml; charset=utf-8",

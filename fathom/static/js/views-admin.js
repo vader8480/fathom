@@ -860,7 +860,7 @@ function crudTable(ctx, coll, cols, opts) {
       input = h('input', { type: 'checkbox', 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
       input.checked = !!cur;
     } else {
-      input = h('input', { value: cur === undefined || cur === null ? '' : String(cur), inputmode: c.number ? 'numeric' : null, 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
+      input = h('input', { type: c.type === 'date' ? 'date' : null, value: cur === undefined || cur === null ? '' : String(cur), inputmode: c.number ? 'numeric' : null, 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
     }
     input.addEventListener('change', function () {
       let v = c.type === 'check' ? (input.checked ? true : null) : (input.value.trim() === '' ? null : input.value.trim());
@@ -1143,6 +1143,35 @@ export function mountSettings(el, ctx) {
       ]),
       lockCard(),
     ];
+    if (role !== 'viewer' && ctx.api && ctx.api.duplicateProject) {
+      const dupErr = errSlot();
+      const duplicate = function (n, title) {
+        dupErr.clear();
+        return ctx.api.duplicateProject(ctx.project, { name: n, title: title }).then(function (r) {
+          ctx.toast('Copied to ' + ((r && r.name) || n), 'ok');
+          location.hash = buildRoute({ project: (r && r.name) || n, room: '', view: '' });
+        }, function (e) {
+          if (!destroyed) dupErr.show(actErr('Could not duplicate ' + ctx.project, e), function () { return duplicate(n, title); });
+        });
+      };
+      cards.push(h('section', { class: 'adm-card', 'data-card': 'duplicate' }, [h('h3', null, 'Duplicate project'),
+        h('p', { class: 'muted' }, 'Copies rooms, gear, patch, scenes, racks, plans and files into a new project. History, share links and the editing lock stay here; devices get new label codes.'),
+        h('div', null, h('button', { type: 'button', 'data-act': 'duplicate-project', onclick: function () {
+          const taken = {};
+          ((ctx.projects || []).map(function (p) { return p && (p.name || p); })).forEach(function (n) { taken[n] = true; });
+          let guess = ctx.project + '-copy';
+          for (let i = 2; taken[guess]; i++) guess = ctx.project + '-copy-' + i;
+          ctx.prompt('Name of the copy (letters, digits, dot, dash, underscore).', guess, { title: 'Duplicate project', ok: 'Duplicate' }).then(function (v) {
+            if (v === null || v === undefined) return;
+            const n = String(v).trim();
+            if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) { ctx.toast('Use letters, digits, dot, dash or underscore', 'warn'); return; }
+            const meta = store.doc.meta || {};
+            duplicate(n, meta.title ? meta.title + ' (copy)' : '');
+          });
+        } }, 'Duplicate\u2026')),
+        dupErr.el,
+      ]));
+    }
     if (role === 'admin' && ctx.api) {
       // Typing the name stays: it is a stronger guard than confirmScope for the one delete that
       // takes a whole project and its history.
@@ -1209,7 +1238,7 @@ export function mountSettings(el, ctx) {
   }
 
   function locationsPanel() {
-    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }], {
+    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
       caption: 'Locations', primary: true,
       create: function (n) { return { id: newId(null, ids('locations'), n), name: n, kind: 'other' }; },
     });

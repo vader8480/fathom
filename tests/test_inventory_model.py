@@ -173,7 +173,7 @@ class InventoryCsv(unittest.TestCase):
         keys = [c["key"] for c in s["columns"]]
         base = list(self.bom.INVENTORY_KEYS)
         self.assertEqual(keys[:len(base)], base, "existing columns keep their place")
-        self.assertEqual(keys[len(base) - 3:len(base)], ["condition", "container", "short_code"], fr("FR-INV-06..09", "5.8.2"))
+        self.assertEqual(keys[len(base) - 4:len(base)], ["condition", "container", "short_code", "qty"], fr("FR-INV-06..09", "5.8.2"))
         self.assertEqual(keys[len(base):], ["field:Alpha", "field:Owner", "field:Zone"], "one sorted column per custom key")
         r0 = s["rows"][0]
         self.assertEqual((r0["condition"], r0["container"], r0["short_code"]), ("fair", "Road case 1", "ABCD-2345"))

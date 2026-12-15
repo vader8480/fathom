@@ -63,6 +63,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 }
 #: ``device.inventory.condition`` (fallback copy of ``vocab.CONDITIONS``, FR-INV-06)
 CONDITIONS: Tuple[str, ...] = ("new", "good", "fair", "poor", "broken")
+#: ``device.clock.role`` / ``device.network_tier`` (fallback copies of the vocab tables)
+CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external")
+NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access")
 #: ``device.short_code``: 8 chars, no 0 / 1 / I / O so codes survive handwriting and OCR (FR-INV-09)
 SHORT_CODE_ALPHABET: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 SHORT_CODE_RE = re.compile(r"^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
@@ -112,6 +115,7 @@ _FALLBACK_MEDIA = {
     "dmx": (_L, (_L,)), "rdm": (_L, (_L, _C)), "sacn": (_L, (_L, _N)), "artnet": (_L, (_L, _N)),
     "rs232": (_C, (_C,)), "rs422": (_C, (_C,)), "ir": (_C, (_C,)), "gpio": (_C, (_C,)), "osc": (_C, (_C, _N)),
     "midi": (_C, (_C,)), "timecode": (_C, (_C,)), "sync": ("other", (_C,)), "power": (_P, (_P,)), "power_dc": (_P, (_P,)),
+    "optocore": (_A, (_A, _V, _C)), "ultranet": (_A, (_A,)),
 }
 _FALLBACK_DISCIPLINES = {"audio": "A", "video": "V", "lighting": "L", "network": "N", "control": "C", "power": "P", "other": "X"}
 
@@ -1641,6 +1645,18 @@ def validate_doc(doc: Doc) -> List[Problem]:
             P.append(_prob("warning", "unknown_discipline", ref, ref + "/discipline", f"unknown discipline '{d['discipline']}'"))
         if d.get("status") not in (None, *STATUSES):
             P.append(_prob("error", "bad_enum", ref, ref + "/status", f"status must be one of {', '.join(STATUSES)}"))
+        if d.get("network_tier") not in (None, *NETWORK_TIERS):
+            P.append(_prob("error", "bad_enum", ref, ref + "/network_tier", f"network_tier must be one of {', '.join(NETWORK_TIERS)}"))
+        clk = d.get("clock")
+        if clk is not None:
+            if not isinstance(clk, dict):
+                P.append(_prob("error", "bad_type", ref, ref + "/clock", "clock must be an object"))
+            else:
+                if clk.get("role") not in (None, *CLOCK_ROLES):
+                    P.append(_prob("error", "bad_enum", ref, ref + "/clock/role", f"clock role must be one of {', '.join(CLOCK_ROLES)}"))
+                sr = clk.get("sample_rate")
+                if sr is not None and (isinstance(sr, bool) or not isinstance(sr, int) or not 8000 <= sr <= 768000):
+                    P.append(_prob("error", "bad_value", ref, ref + "/clock/sample_rate", "sample_rate must be a whole number of Hz (8000-768000)"))
         rk = d.get("rack")
         if isinstance(rk, dict):
             for f, allowed in (("face", ("front", "rear")), ("side", ("full", "left", "right")), ("depth", ("full", "half"))):
@@ -2370,6 +2386,7 @@ def _arr(item: Dict[str, Any]) -> Dict[str, Any]:
 _PORT = _obj({
     "id": _ID, "name": _STR, "dir": {"type": "string", "enum": list(PORT_DIRS)}, "medium": _STR, "connector": _STR,
     "group": _STR, "index": _INT, "channels": _INT, "label": _STR, "note": _STR,
+    "fields": {"type": "object", "additionalProperties": _STR},
     "origin": {"type": "string", "enum": ["template", "declared", "link", "user"]},
 }, ("id", "name", "dir", "medium"))
 _INTERFACE = _obj({
@@ -2417,6 +2434,7 @@ JSON_SCHEMA: Dict[str, Any] = {
             "locked": _BOOL, "locked_by": _STR, "locked_at": _STR, "suggest_url": _STR, "scene": _STR,
             "labels": _obj({"cols": _INT, "rows": _INT, "width_in": _NUM, "height_in": _NUM, "page": {"type": "string", "enum": ["letter", "a4"]}}),
             "assistant": _obj({"llm": _BOOL}),
+            "patch_columns": _obj({"in": _arr(_obj({"id": _STR, "label": _STR}, ("id",))), "out": _arr(_obj({"id": _STR, "label": _STR}, ("id",)))}),
         }),
         "media": {"type": "object", "additionalProperties": {"type": "object"}},
         "venues": _arr(_obj({"id": _ID, "name": _STR, "address": _STR, "notes": _STR, "order": _INT}, ("id", "name"))),
@@ -2435,7 +2453,7 @@ JSON_SCHEMA: Dict[str, Any] = {
         "systems": _arr(_obj({"id": _ID, "room": _ID, "discipline": _STR, "name": _STR, "notes": _STR}, ("id", "room", "discipline", "name"))),
         "locations": _arr(_obj({"id": _ID, "name": _STR, "venue": _STR, "room": _STR,
                                 "kind": {"type": "string", "enum": ["booth", "stage", "rack_room", "storage", "catwalk", "closet", "other"]},
-                                "notes": _STR}, ("id", "name"))),
+                                "notes": _STR, "temporary": _BOOL, "due": _STR}, ("id", "name"))),
         "racks": _arr(_obj({"id": _ID, "name": _STR, "room": _STR, "location": _STR, "units": {"type": "integer", "minimum": 1, "maximum": 60},
                             "numbering": {"type": "string", "enum": ["bottom_up", "top_down"]}, "faces": _STRS, "depth_mm": _NUM,
                             "order": _INT, "notes": _STR, "width_in": {"type": "integer", "enum": list(RACK_WIDTHS)},
@@ -2449,6 +2467,9 @@ JSON_SCHEMA: Dict[str, Any] = {
             "template": _STR, "manufacturer": _STR, "model": _STR, "code": _STR, "sub": _STR, "lines": _STRS, "brand": _STR,
             "count": _INT, "suffix": _STR, "icon": _STR, "note": _STR, "aliases": _STRS, "dante": _BOOL, "dante_name": _STR,
             "status": _STATUS, "tags": _STRS, "weight_kg": _KG, "power_w": _KG,
+            "clock": _obj({"role": {"type": "string", "enum": list(CLOCK_ROLES)}, "source": _STR,
+                           "sample_rate": {"type": "integer", "minimum": 8000, "maximum": 768000}}),
+            "network_tier": {"type": "string", "enum": list(NETWORK_TIERS)},
             "routing": _obj({"mode": {"type": "string", "enum": list(ROUTING_MODES)}, "map": _arr(_arr(_STR))}),
             "ports": _arr(_PORT),
             "flow": _obj({"group": _STR, "column": _STR, "order": _INT, "seq": _INT, "show": _BOOL}),
