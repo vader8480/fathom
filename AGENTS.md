@@ -86,7 +86,8 @@ components) and §6.14 (storage keys).
   44 px targets under `(pointer: coarse)`.
 - **Every list uses `datatable.js`** (`createTable`, `openTableDialog`).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
-  inspector editor grids, picker dialogs (including the rack palette list),
+  inspector editor grids, picker dialogs (including the rack palette list and
+ the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer
   pages.

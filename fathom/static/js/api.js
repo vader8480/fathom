@@ -129,6 +129,8 @@ export function createApi(opts) {
     mergeDevices: function (name, survivor, duplicates, choices, baseRevision) {
       return send('POST', proj(name) + '/devices/merge', { survivor: survivor, duplicates: duplicates, choices: choices || {}, base_revision: baseRevision });
     },
+    swapPreview: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap/preview', { template: o.template, ports: o.ports || {}, rename: !!o.rename }); },
+    swapDevice: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap', { template: o.template, ports: o.ports || {}, rename: !!o.rename, base_revision: o.baseRevision }); },
     channels: function (name, device) { return get(proj(name) + '/devices/' + enc(device) + '/channels'); },
     applyChannels: function (name, device) { return send('POST', proj(name) + '/devices/' + enc(device) + '/channels/apply', {}); },
     offlineManifest: function (name) { return get(proj(name) + '/offline-manifest'); },

@@ -1493,6 +1493,50 @@ def r_device_merge(req: Request) -> Response:
     return Response.json(res, headers={"ETag": f'"r{res["revision"]}"'})
 
 
+def _swap_body(req: Request, pdir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from .swap import SwapError, swap_plan
+
+    body = req.json()
+    template = body.get("template")
+    if not isinstance(template, str) or not template:
+        raise ApiError(400, "template (library template id) is required")
+    ports = body.get("ports") or {}
+    if not isinstance(ports, dict) or not all(isinstance(k, str) and isinstance(v, (str, type(None))) for k, v in ports.items()):
+        raise ApiError(400, "ports must map old port ids to a new port id, 'keep', 'drop' or 'auto'")
+    if len(ports) > 2000:
+        raise ApiError(400, "too many port choices")
+    doc, _ = _load(pdir)
+    try:
+        plan = swap_plan(doc, req.params["device"], template, ports, rename=bool(body.get("rename")))
+    except SwapError as exc:
+        raise ApiError(404 if exc.code in ("not_found", "template_not_found") else 400, str(exc), exc.code)
+    plan["revision"] = _rev(doc)
+    return body, plan
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + r"/devices/(?P<device>" + _EID + ")/swap/preview", role="editor",
+       summary="Preview swapping a device to another template: port mapping, compatibility, unresolved cables (no write)", tags=["devices"], body="SwapRequest")
+def r_device_swap_preview(req: Request) -> Response:
+    _, plan = _swap_body(req, _project_dir(req.params["name"]))
+    return Response.json(plan)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + r"/devices/(?P<device>" + _EID + ")/swap", role="editor",
+       summary="Swap a device to another template keeping its identity and wiring (one revision; 409 while cables are unresolved)", tags=["devices"], body="SwapRequest")
+def r_device_swap(req: Request) -> Response:
+    pdir = _project_dir(req.params["name"])
+    body, plan = _swap_body(req, pdir)
+    if not plan["applicable"]:
+        raise ApiError(409, f"{len(plan['unresolved'])} unresolved port(s) and {len(plan['errors'])} incompatible mapping(s); resolve them first",
+                       "unresolved", {"unresolved": plan["unresolved"], "errors": plan["errors"]})
+    ops = _lock_guard_ops(req, _load(pdir)[0], plan["ops"])
+    base = body.get("base_revision")
+    res = _changes(req, pdir, ops, plan["revision"] if base is None else _int(base, -1), plan["summary"], "swap")
+    res.update({"device": plan["device"]["id"], "template": plan["template"]["id"], "summary": plan["summary"],
+                "counts": plan["counts"], "warnings": plan["warnings"], "ops": plan["ops"]})
+    return Response.json(res, headers={"ETag": f'"r{res["revision"]}"'})
+
+
 def _device_or_404(doc: Dict[str, Any], device_id: str) -> Dict[str, Any]:
     for d in doc.get("devices") or []:
         if isinstance(d, dict) and d.get("id") == device_id:

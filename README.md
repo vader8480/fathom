@@ -212,6 +212,14 @@ shows what changes.
   The same presets are `Generic` templates in the library (`generic-ups`,
   `generic-switch-24`, …) and work as a `kind` in device CSV imports
   (`ups`, `pdu`, `network switch`, `access point` …). `GET /api/v2/presets`.
+- **Swap device**: give an existing device another template (*Swap…* in the
+  inspector, *Swap device…* on the device page and in the patch canvas menu)
+  and it keeps its id, name, room, rack spot, inventory, short code, notes and
+  network settings. A preview maps every port to the new model by id, name,
+  group and number, or signal type, checks each connection (direction,
+  medium, channels, connector) and lists connected ports without a match; you
+  pick a port, keep the old port or drop it with its cables before anything
+  changes. One undoable step; scenes follow. `POST …/devices/<id>/swap/preview`.
 - **Racks**: front and rear elevations in 10, 19, 21 or 23 inch widths with
   a form factor, a starting unit, a row, an empty weight and load and power
   limits. Accessories (blank and vent panels, shelves with up to four cells,
@@ -439,7 +447,7 @@ Module map: `vocab.py` (kinds, media, disciplines), `schema.py` (model v2,
 migration, ops, validation), `project.py` / `history.py` / `users.py`
 (storage, revisions, logins), `plugins.py` + `parsers/` (importers),
 `merge.py` (0.2 merge + import overlay), `dedupe.py` (duplicate-device
-suggestions and merge plans), `library/` (templates; `library/rackula/catalog.json`
+suggestions and merge plans), `swap.py` (device swap / re-template plans), `library/` (templates; `library/rackula/catalog.json`
 is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
@@ -492,7 +500,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Discovery, SOPs |
-| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, presets, suggestions, assistant |
+| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |
 | `dev/*.html`, `dev/*-harness.js`, `dev/fixture-gen.js`, `dev/fixture-v2.json` | harnesses (index at `/static/dev/index.html`): patchview, patchtable, floorplan, rack, schedules, datatable, explorer, entity, drawer, search, feedback, wizard, rack-palette, rack-export |
 
 Tests: `tests/test_*.py` (backend, `unittest`), `tests/js/*.test.mjs`

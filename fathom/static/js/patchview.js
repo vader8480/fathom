@@ -8,6 +8,7 @@ import {
 } from './model-core.js';
 import { esc, on } from './dom.js';
 import { layoutFor } from './router-core.js';
+import { openSwapDialog } from './swap-ui.js';
 import { emptyState, confirmScope, staleBadge } from './feedback.js';
 
 const DISC_ORDER = ['audio', 'video', 'lighting', 'network', 'control', 'power', 'other'];
@@ -1220,6 +1221,7 @@ export function mount(el, ctx) {
     const devSel = {type: 'device', id: t.device};
     if (canEdit) items.push(['Rename', function () { startRename(t.device, t.port || null); }]);
     if (canEdit) items.push(['Duplicate', function () { duplicate(t.device); }]);
+    if (canEdit && ctx.api && inDoc(t.device)) items.push(['Swap device\u2026', function () { openSwapDialog(ctx, t.device); }]);
     if (canEdit) items.push(['Delete', function () { deleteDevices([t.device]); }, true]);
     if (canEdit) items.push(['Add port\u2026', function () { showAddPort(t.device); }, false, true]);
     if (canEdit && t.port) items.push(['Connect\u2026', function () { kbStart(t.device, t.port); }]);
