@@ -11,7 +11,7 @@ import {createTable} from './datatable.js';
 import {confirmScope, emptyState, reviewBadge, skeleton} from './feedback.js';
 import {bulkAdd} from './wizard.js';
 import {conditionsOf, containerDevices, isAccessory} from './model-core.js';
-import {formatShortCode} from './search-core.js';
+import {formatShortCode, parseShortCode} from './search-core.js';
 import {openPhotoImport} from './photo-import.js';
 import {showEntry, unavailableText} from './photo-import-core.js';
 
@@ -29,8 +29,9 @@ const CSV_KEYS = ['id', 'name', 'room', 'location', 'kind', 'discipline', 'manuf
   'purchase_date', 'warranty_until', 'vendor', 'cost', 'currency', 'po', 'rack', 'ru', 'ips', 'notes', 'qty'];
 const MOBILE_COLUMNS = ['name', 'kind', 'status', 'condition', 'container', 'code'];
 const FILTER_IDS = {room: 'inv-room', status: 'inv-status', condition: 'inv-condition', container: 'inv-container', location: 'inv-location', kind: 'inv-kind', system: 'inv-system'};
-const QUICK = ['warranty', 'serial', 'accessories', 'contained', 'containers', 'elsewhere'];
+const QUICK = ['warranty', 'serial', 'accessories', 'contained', 'containers', 'untracked', 'tracked', 'elsewhere'];
 const QUICK_LABELS = {warranty: 'Warranty < 90 days', serial: 'Missing serial', accessories: 'Accessories', contained: 'In containers', containers: 'Containers',
+  untracked: 'Not inventoried', tracked: 'Inventoried',
   elsewhere: 'Also in other projects'};
 // Custom fields (FR-INV-11) become `field:<key>` columns; only the first few show by default.
 const FIELD_PREFIX = 'field:';
@@ -94,7 +95,7 @@ export function inventorySummary(doc, room) {
   });
   Object.keys(per).forEach(function (lid) {
     const l = locs[lid] || {};
-    out.locations.push({id: lid, name: l.name || lid, units: per[lid], temporary: !!l.temporary, due: l.due || ''});
+    out.locations.push({id: lid, name: locs[lid] ? locationPath(locs, lid) : lid, units: per[lid], temporary: !!l.temporary, due: l.due || '', parent: l.parent || ''});
   });
   out.locations.sort(function (a, b) {
     if ((a.id === '') !== (b.id === '')) return a.id === '' ? 1 : -1;
@@ -139,6 +140,29 @@ function daysUntil(dateStr, today) {
   return Math.round((t - today) / 86400000);
 }
 
+// "Auditorium › Production Booth" from locations[].parent (stops at loops and unknown parents), as bom.location_path.
+export function locationPath(locs, id) {
+  const names = [];
+  const seen = {};
+  let cur = id;
+  while (cur && locs[cur] && !seen[cur]) {
+    seen[cur] = true;
+    names.push(locs[cur].name || cur);
+    cur = locs[cur].parent;
+  }
+  return names.reverse().join(' \u203a ');
+}
+
+// A unit counts as inventoried once it has a shelf item, an asset tag or a serial.
+export function isTracked(d) {
+  const inv = (d && d.inventory) || {};
+  return !!(inv.item || inv.asset_tag || inv.serial);
+}
+
+export function inventoryModeOf(doc) {
+  return doc && doc.settings && doc.settings.inventory_mode === 'draft' ? 'draft' : 'live';
+}
+
 // Custom field keys of a document, in first-seen order (FR-INV-11).
 export function fieldKeys(doc) {
   const out = [];
@@ -164,7 +188,7 @@ export function inventoryRows(doc, vocab) {
     const box = d.container ? devs[d.container] : null;
     const row = {
       id: d.id, name: d.name, qty: qtyOf(d), room: d.room ? (rooms[d.room] ? rooms[d.room].name : d.room) : 'Shared', room_id: d.room || '',
-      location: d.location ? (locs[d.location] ? locs[d.location].name : d.location) : '', location_id: d.location || '',
+      location: d.location ? (locs[d.location] ? locationPath(locs, d.location) : d.location) : '', location_id: d.location || '',
       system: d.system ? (systems[d.system] ? systems[d.system].name : d.system) : '', system_id: d.system || '',
       kind: d.kind, discipline: disciplineOf(d, vocab), manufacturer: d.manufacturer || '', model: d.model || '',
       status: d.status || 'installed', condition: inv.condition || '',
@@ -175,6 +199,7 @@ export function inventoryRows(doc, vocab) {
       cost: inv.cost == null ? '' : inv.cost, currency: inv.cost == null ? '' : (inv.currency || cur), po: inv.po || '',
       rack: d.rack && d.rack.id ? (rk ? rk.name : d.rack.id) : '', rack_id: d.rack && d.rack.id ? d.rack.id : '', ru: d.rack && d.rack.u ? d.rack.u : '',
       ips: list(d.interfaces).map(function (i) { return i.ip; }).filter(Boolean).join(';'), notes: inv.notes || '',
+      item: inv.item || '', tracked: isTracked(d),
     };
     const f = inv.fields && typeof inv.fields === 'object' ? inv.fields : {};
     Object.keys(f).forEach(function (k) { row[FIELD_PREFIX + k] = f[k] == null ? '' : String(f[k]); });
@@ -275,7 +300,7 @@ export function invColumns(vocab, opts) {
 export function mount(el, ctx) {
   const store = ctx.store;
   const vocab = ctx.vocab || store.vocab || {};
-  const S = {scope: 'current', group: false, quick: [], csvAllUrl: '', editing: null, destroyed: false, fieldSig: '', summary: null, summaryKey: '', elsewhere: {}};
+  const S = {scope: 'current', group: false, archived: false, quick: [], csvAllUrl: '', editing: null, destroyed: false, fieldSig: '', summary: null, summaryKey: '', elsewhere: {}};
   const offs = [];
   let table = null;
   let tableOpts = null;
@@ -324,6 +349,11 @@ export function mount(el, ctx) {
   });
   const groupCb = h('input', {id: 'inv-group', type: 'checkbox'});
   const groupBox = h('span', {class: 'inv-check inv-chip'}, [groupCb, h('label', {for: 'inv-group', text: 'Group by location'})]);
+  const archivedCb = h('input', {id: 'inv-archived', type: 'checkbox'});
+  const archivedBox = h('span', {class: 'inv-check inv-chip', title: 'Show retired gear'}, [archivedCb, h('label', {for: 'inv-archived', text: 'Archived'})]);
+  const modeBtn = h('button', {id: 'inv-mode', type: 'button', class: 'inv-btn inv-chip inv-mode'});
+  const codeInput = h('input', {id: 'inv-code', type: 'search', class: 'inv-code-input', placeholder: 'XXXX-XXXX', 'aria-label': 'Find by code', autocomplete: 'off', spellcheck: 'false', maxlength: '12'});
+  const findForm = h('form', {id: 'inv-find', class: 'inv-find', role: 'search'}, [codeInput, h('button', {type: 'submit', class: 'inv-btn', text: 'Go'})]);
   const bulkAddBtn = h('button', {id: 'inv-bulk-add', type: 'button', class: 'inv-btn inv-primary', text: 'Bulk add\u2026', title: 'Add many devices from pasted spreadsheet rows'});
   // Import from photos (FR-INV-16): hidden until an admin set up a model and opted in; shown greyed (aria-disabled,
   // the reason as a toast on click) when this user, project or provider cannot use it.
@@ -336,7 +366,7 @@ export function mount(el, ctx) {
     h('summary', {class: 'inv-btn inv-more-btn', 'aria-label': 'More inventory actions', title: 'More'}, [h('span', {'aria-hidden': 'true', text: '\u22EF'})]),
     h('div', {class: 'inv-menu', role: 'menu'}, [csvAll]),
   ]);
-  const quickBar = h('div', {class: 'inv-quick', role: 'group', 'aria-label': 'Quick filters'}, [scopeSel].concat(quickBtns, [groupBox]));
+  const quickBar = h('div', {class: 'inv-quick', role: 'group', 'aria-label': 'Quick filters'}, [scopeSel].concat(quickBtns, [groupBox, archivedBox]));
 
   const bulkStatus = h('select', {id: 'inv-bulk-status', 'aria-label': 'Set status of selected devices'});
   const bulkCondition = h('select', {id: 'inv-bulk-condition', 'aria-label': 'Set condition of selected devices'});
@@ -345,6 +375,7 @@ export function mount(el, ctx) {
   const bulkLoc = h('select', {id: 'inv-bulk-location', 'aria-label': 'Set location of selected devices'});
   const markInstalled = h('button', {id: 'inv-mark-installed', type: 'button', class: 'inv-btn', text: 'Mark installed'});
   const mergeSel = h('button', {id: 'inv-merge', type: 'button', class: 'inv-btn', text: 'Merge\u2026', title: 'Merge the selected devices into one', hidden: true});
+  const exportSel = h('button', {id: 'inv-export-sel', type: 'button', class: 'inv-btn', text: 'Export CSV', title: 'Download the selected devices as CSV'});
 
   function fillSelect(sel, items, current, placeholder) {
     sel.innerHTML = '';
@@ -359,11 +390,22 @@ export function mount(el, ctx) {
     fillSelect(scopeSel, [['current', curRoom ? 'Room: ' + curRoom : 'Current room'], ['*', 'All rooms'], ['__shared', 'Shared inventory']], S.scope, null);
     quickBtns.forEach(function (b) { b.setAttribute('aria-pressed', S.quick.indexOf(b.getAttribute('data-quick')) >= 0 ? 'true' : 'false'); });
     groupCb.checked = S.group;
+    archivedCb.checked = S.archived;
+    const mode = inventoryModeOf(d);
+    modeBtn.setAttribute('data-mode', mode);
+    modeBtn.setAttribute('aria-pressed', mode === 'draft' ? 'true' : 'false');
+    modeBtn.textContent = mode === 'draft' ? 'Draft \u00b7 not counted' : 'Live inventory';
+    modeBtn.title = mode === 'draft'
+      ? 'Draft: this project does not reserve gear in cross-project inventory. Click to go live.'
+      : 'Live: this project\u2019s installed gear counts in cross-project inventory. Click to make it a draft.';
+    modeBtn.disabled = readOnly();
     fillSelect(bulkStatus, STATUSES.map(function (s) { return [s, s]; }), '', 'Set status\u2026');
     fillSelect(bulkCondition, conditionsOf(vocab, ctx.meta).map(function (s) { return [s, s]; }).concat([['__none', 'No condition']]), '', 'Set condition\u2026');
     fillSelect(bulkContainer, [['__none', NO_CONTAINER]].concat(containerDevices(d).map(function (c) { return [c.id, c.name || c.id]; })), '', 'Put in container\u2026');
     fillSelect(bulkRoom, [['__shared', 'Shared inventory']].concat(list(d.rooms).map(function (r) { return [r.id, r.name]; })), '', 'Move to room\u2026');
-    fillSelect(bulkLoc, [['__none', NO_LOCATION]].concat(list(d.locations).map(function (l) { return [l.id, l.name]; })), '', 'Set location\u2026');
+    const locs = byId(d.locations);
+    fillSelect(bulkLoc, [['__none', NO_LOCATION]].concat(list(d.locations).map(function (l) { return [l.id, locationPath(locs, l.id)]; })
+      .sort(function (a, b) { return a[1].localeCompare(b[1], undefined, {numeric: true}); })), '', 'Set location\u2026');
     bulkAddBtn.hidden = readOnly();
     renderCsvAll();
   }
@@ -381,6 +423,9 @@ export function mount(el, ctx) {
   function rows() {
     const today = Date.now();
     return scopedRows().filter(function (row) {
+      if (!S.archived && row.status === 'retired') return false;
+      if (S.quick.indexOf('untracked') >= 0 && row.tracked) return false;
+      if (S.quick.indexOf('tracked') >= 0 && !row.tracked) return false;
       if (S.quick.indexOf('serial') >= 0 && row.serial) return false;
       if (S.quick.indexOf('warranty') >= 0) {
         const dd = daysUntil(row.warranty_until, today);
@@ -586,8 +631,8 @@ export function mount(el, ctx) {
       selectable: !ro,
       cards: true,
       noun: DEVICE_NOUN,
-      bulkActions: ro ? [] : [bulkStatus, bulkCondition, bulkContainer, bulkRoom, bulkLoc, markInstalled, mergeSel],
-      actions: [quickBar, bulkAddBtn, photoBtn, dupsBtn, dupsReview, more].filter(Boolean),
+      bulkActions: ro ? [] : [bulkStatus, bulkCondition, bulkContainer, bulkRoom, bulkLoc, markInstalled, mergeSel, exportSel],
+      actions: [quickBar, modeBtn, findForm, bulkAddBtn, photoBtn, dupsBtn, dupsReview, more].filter(Boolean),
       ids: {table: 'inv-table', columns: 'inv-columns', csv: 'inv-csv', search: 'inv-filter', selectAll: 'inv-select-all', filters: FILTER_IDS},
       url: urlBinding(),
       csvName: (ctx.project || 'project') + '-inventory.csv',
@@ -602,6 +647,7 @@ export function mount(el, ctx) {
     const extra = table.getState().extra || {};
     if (extra.scope === '*' || extra.scope === '__shared' || extra.scope === 'current') S.scope = extra.scope;
     S.group = !!extra.group;
+    S.archived = !!extra.archived;
     tableOpts.groupBy = S.group ? groupLabel : null;
     refreshRows();
     onSelect();
@@ -609,7 +655,7 @@ export function mount(el, ctx) {
 
   function setExtra() {
     tableOpts.groupBy = S.group ? groupLabel : null;
-    table.setState({extra: {scope: S.scope, group: S.group}});
+    table.setState({extra: {scope: S.scope, group: S.group, archived: S.archived}});
     table.refresh();
   }
 
@@ -659,6 +705,49 @@ export function mount(el, ctx) {
     if (!dupsReview) return;
     if (dupsTimer) clearTimeout(dupsTimer);
     dupsTimer = setTimeout(function () { dupsTimer = null; checkDuplicates(); }, 600);
+  }
+
+  // ------------------------------------------------------------ find by code, export selection
+
+  function findByCode(raw) {
+    const code = String(raw || '').trim();
+    if (!code) return;
+    const parsed = parseShortCode(code);
+    const local = parsed ? list(doc().devices).filter(function (d) { return !d.auto && parseShortCode(d.short_code) === parsed; })[0] : null;
+    if (local) { showDevice(local); return; }
+    if (!ctx.api || typeof ctx.api.lookupCode !== 'function') { ctx.toast('No device with code ' + code + ' here.', 'warn'); return; }
+    Promise.resolve(ctx.api.lookupCode(code)).then(function (res) {
+      if (S.destroyed) return;
+      if (res && res.project && res.project !== ctx.project && ctx.api.codeLink) {
+        window.location.assign(ctx.api.codeLink(parsed || code));
+        return;
+      }
+      ctx.toast('No device with code ' + code + '.', 'warn');
+    }, function () { if (!S.destroyed) ctx.toast('No device with code ' + code + '.', 'warn'); });
+  }
+
+  function showDevice(d) {
+    if ((d.status || 'installed') === 'retired' && !S.archived) { S.archived = true; setExtra(); }
+    const inScope = S.scope === '*' || (S.scope === '__shared' ? !d.room : (room() === '*' || d.room === room()));
+    if (!inScope) { S.scope = '*'; setExtra(); }
+    if (S.quick.length) setQuick([]); else refreshRows();
+    codeInput.value = '';
+    openRow(d.id);
+  }
+
+  function exportSelected() {
+    const ids = selectedIds();
+    if (!ids.length || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return;
+    const want = {};
+    ids.forEach(function (id) { want[id] = true; });
+    const sel = inventoryRows(doc(), vocab).filter(function (r) { return want[r.id]; });
+    const url = URL.createObjectURL(new Blob([csvString(CSV_KEYS, sel)], {type: 'text/csv;charset=utf-8'}));
+    const a = h('a', {href: url, download: (ctx.project || 'project') + '-inventory-selected.csv', hidden: true});
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    ctx.toast('Exported ' + plural(sel.length, {one: 'device', many: 'devices'}) + '.', 'ok');
   }
 
   // ------------------------------------------------------------ bulk
@@ -759,7 +848,8 @@ export function mount(el, ctx) {
     function text(v, attrs) { return h('input', Object.assign({type: 'text', value: v == null ? '' : String(v)}, attrs || {})); }
     function sel(items, cur) { return h('select', null, items.map(function (it) { return h('option', {value: it[0], text: it[1], selected: it[0] === (cur == null ? '' : cur)}); })); }
     const roomItems = [['', 'Shared inventory']].concat(list(d.rooms).map(function (r) { return [r.id, r.name]; }));
-    const locItems = [['', '\u2014']].concat(list(d.locations).map(function (l) { return [l.id, l.name]; }));
+    const locById = byId(d.locations);
+    const locItems = [['', '\u2014']].concat(list(d.locations).map(function (l) { return [l.id, locationPath(locById, l.id)]; }));
     const rackItems = [['', 'Not racked']].concat(list(d.racks).map(function (r) { return [r.id, r.name + ' (' + rackUnits(r) + 'U)']; }));
     const r = dev.rack || {};
     form.appendChild(h('h3', {id: 'inv-form-title', text: (ro ? '' : 'Edit ') + dev.name}));
@@ -942,6 +1032,16 @@ export function mount(el, ctx) {
     offs.push(on(b, 'click', function () { toggleQuick(b.getAttribute('data-quick')); b.focus(); }));
   });
   offs.push(on(groupCb, 'change', function () { S.group = groupCb.checked; setExtra(); groupCb.focus(); }));
+  offs.push(on(archivedCb, 'change', function () { S.archived = archivedCb.checked; setExtra(); if (table) table.setRows(rows()); archivedCb.focus(); }));
+  offs.push(on(modeBtn, 'click', function () {
+    const draft = inventoryModeOf(doc()) === 'draft';
+    commit([{op: 'root', key: 'settings', value: {inventory_mode: draft ? null : 'draft'}}], draft ? 'Inventory: go live' : 'Inventory: make draft');
+  }));
+  offs.push(on(findForm, 'submit', function (e) {
+    e.preventDefault();
+    findByCode(codeInput.value);
+  }));
+  offs.push(on(exportSel, 'click', exportSelected));
   offs.push(on(bulkAddBtn, 'click', startBulkAdd));
   if (photoBtn) {
     offs.push(on(photoBtn, 'click', function () {

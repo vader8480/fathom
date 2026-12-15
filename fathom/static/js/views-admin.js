@@ -1238,7 +1238,7 @@ export function mountSettings(el, ctx) {
   }
 
   function locationsPanel() {
-    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
+    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }, { key: 'parent', label: 'Inside', options: function () { return (store.doc.locations || []).map(function (l) { return [l.id, l.name || l.id]; }); }, empty: '\u2014', hideOnMobile: true }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
       caption: 'Locations', primary: true,
       create: function (n) { return { id: newId(null, ids('locations'), n), name: n, kind: 'other' }; },
     });

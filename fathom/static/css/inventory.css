@@ -18,6 +18,9 @@
 .inv-chip { white-space: nowrap; }
 .inv-check.inv-chip { padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
 .inv-check.inv-chip label { cursor: pointer; }
+.inv-mode[data-mode=draft] { border-style: dashed; color: var(--warn, #b7791f); }
+.inv-find { display: inline-flex; gap: 4px; align-items: center; }
+.inv-code-input { width: 9.5em; min-height: 40px; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; }
 
 /* overflow menu (server export) */
 .inv-more { position: relative; }
@@ -57,7 +60,7 @@
 .inv-tablehost > .fb-skeleton { margin-top: 4px; }
 
 @media (pointer: coarse) {
-  .inv-root .dt-root input[type=search].dt-search, .inv-root .dt-root select, .inv-root .inv-btn, .inv-root .inv-check, .inv-menu-item { min-height: 44px; }
+  .inv-root .dt-root input[type=search].dt-search, .inv-root .dt-root select, .inv-root .inv-btn, .inv-root .inv-check, .inv-menu-item, .inv-code-input { min-height: 44px; }
   .inv-root .dt-table .inv-edit, .inv-root .dt-table .inv-copy { min-height: 44px !important; }
   .inv-root .inv-link { min-height: 44px; display: inline-flex; align-items: center; }
 }
