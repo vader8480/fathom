@@ -150,6 +150,72 @@ class PatchSvg(unittest.TestCase):
             js[k] = float(v) if "." in v else int(v)
         self.assertEqual(self.mod.GEOM, js, fr("FR-EXP-06", "6.9.10", "fathom.patch_svg.GEOM mirrors patchview-core.js GEOM"))
 
+    def test_rack_frames_by_default(self):
+        svg = self.mod.patch_svg(self.doc, "main")
+        frames = _ids(svg, "data-frame")
+        self.assertEqual(sorted(frames), ["frame:rack:rk-amp", "frame:rack:rk-foh"],
+                         fr("FR-PV-19", "6.9.10", "an expanded rack is a frame round its member cards"))
+        self.assertNotIn("frame:group:", svg, "map groups without frame: true draw no frame")
+
+    def test_collapsed_rack_card(self):
+        doc = json.loads(json.dumps(self.doc))
+        rack = next(r for r in doc["racks"] if r["id"] == "rk-amp")
+        rack["patch"] = {"collapsed": True, "x": 2000, "y": 40}
+        members = sorted(d["id"] for d in doc["devices"] if (d.get("rack") or {}).get("id") == "rk-amp")
+        svg = self.mod.patch_svg(doc, "main")
+        ET.fromstring(svg)
+        devs = _ids(svg, "data-device")
+        self.assertIn("rack:rk-amp", devs, fr("FR-PV-19", "6.9.10", "a collapsed rack is one rack card"))
+        self.assertTrue(set(members).isdisjoint(devs), "member cards give way to the rack card")
+        self.assertEqual(sorted(_ids(svg, "data-member")), members, "one U-slot block per member")
+        self.assertRegex(svg, r'data-device="rack:rk-amp" transform="translate\(2000\.0 40\.0\)"', "the rack card keeps its stored spot")
+        self.assertNotIn("frame:rack:rk-amp", svg)
+        prim, ghosts, cables = _expected_main(doc)
+        inside = [c["id"] for c in doc["cables"] if c["from"]["device"] in members and c["to"]["device"] in members]
+        self.assertEqual(sorted(_ids(svg, "data-cable")), sorted(set(cables) - set(inside)),
+                         "wires to members land on the rack card; wires inside the rack are left out")
+        root = ET.fromstring(svg)
+        self.assertEqual(root.get("data-devices"), str(len(prim | ghosts)), "the device count still counts racked gear")
+        # every wire to a member ends on the rack card's left or right edge
+        sc = self.mod.build_scene(doc, "main", None, self.mod._vocab(None), {})
+        card = next(c for c in sc["cards"] if c["id"] == "rack:rk-amp")
+        for w in sc["wires"]:
+            c = next(x for x in doc["cables"] if x["id"] == w["id"])
+            for end, a in ((c["from"], w["a"]), (c["to"], w["b"])):
+                if end["device"] in members:
+                    self.assertIn(a["x"], (card["x"], card["x"] + card["w"]))
+                    self.assertTrue(card["y"] + 56 <= a["y"] <= card["y"] + card["h"])
+
+    def test_group_frames(self):
+        doc = json.loads(json.dumps(self.doc))
+        main = next(r for r in doc["rooms"] if r["id"] == "main")
+        main.setdefault("flow", {}).setdefault("groups", []).append({"id": "Z", "label": "Stage left", "side": "left", "frame": True})
+        for d in doc["devices"]:
+            if d["id"] in ("rio-sl", "vox-1"):
+                d.setdefault("flow", {})["group"] = "Z"
+        svg = self.mod.patch_svg(doc, "main")
+        self.assertIn("frame:group:main:Z", _ids(svg, "data-frame"), fr("FR-PV-20", "6.9.10", "a framed group draws its frame"))
+        self.assertIn("Stage left", svg)
+        self.assertLess(svg.index("frame:group:main:Z"), svg.index("frame:rack:rk-amp"), "group frames under rack frames")
+
+    def test_system_filter(self):
+        svg = self.mod.patch_svg(self.doc, "main", filter={"system": "main-video"})
+        want = {d["id"] for d in self.doc["devices"] if d.get("room") == "main" and d.get("system") == "main-video"
+                and (d.get("status") or "installed") != "retired"}
+        devs = set(_ids(svg, "data-device"))
+        self.assertTrue(want and want <= devs, fr("FR-PV-21", "6.9.10", "the system's devices are drawn"))
+        others = {d["id"] for d in self.doc["devices"] if d.get("room") == "main" and d.get("system") != "main-video"}
+        self.assertTrue(others.isdisjoint(devs), "other systems of the room are left out")
+        self.assertIn("System: Main video", svg)
+
+    def test_frame_constants_match_js(self):
+        pf = requires("patch_frames")
+        src = (REPO / "fathom" / "static" / "js" / "patch-frames-core.js").read_text(encoding="utf-8")
+        self.assertEqual(int(re.search(r"export const COMPRESS_OVER_U = (\d+);", src).group(1)), pf.COMPRESS_OVER_U)
+        self.assertEqual(int(re.search(r"export const GUTTER = (\d+);", src).group(1)), pf.GUTTER)
+        frame = dict((k, int(v)) for k, v in re.findall(r"(\w+): (\d+)", re.search(r"export const FRAME = \{([^}]*)\}", src).group(1)))
+        self.assertEqual(frame, pf.FRAME)
+
 
 # ================================================================== routes (§5.7, §5.9)
 
@@ -197,6 +263,11 @@ class ExportRoutes(unittest.TestCase):
         st, _, b = self.req("GET", self.url("rooms/main/patch.svg?state=as_built"))
         self.assertEqual(st, 200)
         self.assertLess(len(_ids(b.decode(), "data-device")), len(devs), "as_built leaves the planned cards out")
+        st, _, b = self.req("GET", self.url("rooms/main/patch.svg?system=main-video"))
+        self.assertEqual(st, 200)
+        self.assertIn("System: Main video", b.decode(), fr("FR-PV-21", "5.9", "?system= draws one system"))
+        st, _, _ = self.req("GET", self.url("rooms/main/patch.svg?system=nope"))
+        self.assertEqual(st, 400, "unknown system -> 400")
 
     def test_scene_query_changes_the_cable_set(self):
         st, _, b = self.req("GET", self.url(""))

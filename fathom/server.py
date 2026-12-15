@@ -3693,7 +3693,10 @@ def _patch_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], room: str) ->
     sid = str(req.query.get("scene") or "").strip()
     if sid:
         _scene_or_404(doc, sid)
-    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state})
+    system = str(req.query.get("system") or "").strip()
+    if system and not any(isinstance(x, dict) and x.get("id") == system for x in doc.get("systems") or []):
+        raise ApiError(400, f"system '{system}' not found")
+    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state, "system": system})
 
 
 def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
@@ -3706,7 +3709,7 @@ def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/rooms/(?P<room>" + _EID + r")/patch\.svg", role="viewer",
-       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all)", tags=["schedules"], page="file")
+       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all, ?system=<id>)", tags=["schedules"], page="file")
 def r_patch_svg(req: Request) -> Response:
     pdir, doc, room = _patch_room(req)
     r = Response.text(_patch_svg_text(req, pdir, doc, room), "image/svg+xml; charset=utf-8",
@@ -3716,7 +3719,7 @@ def r_patch_svg(req: Request) -> Response:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/rooms/(?P<room>" + _EID + r")/patch\.(?P<fmt>png|pdf)", role="viewer",
-       summary="Patch canvas of a room as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=), rendered with Chrome; ?scene=, ?state= as the SVG; "
+       summary="Patch canvas of a room as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=), rendered with Chrome; ?scene=, ?state=, ?system= as the SVG; "
                "400 chrome_missing without Chrome; HEAD probes without rendering", tags=["schedules"], page="file")
 def r_patch_raster(req: Request) -> Response:
     pdir, doc, room = _patch_room(req)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 from typing import Any, Dict, List, Optional, Sequence, Set
 
+from . import patch_frames as PF
 from .render_svg import esc, rgba
 
 Doc = Dict[str, Any]
@@ -235,8 +236,10 @@ def auto_layout(cables: Sequence[Dict[str, Any]], ids: List[str], heights: Dict[
 
 
 def build_scene(doc: Doc, room_id: str, overlay: Optional[Dict[str, Any]], voc: Dict[str, Any], flt: Dict[str, Any]) -> Dict[str, Any]:
-    """Cards and wires for ``room_id`` (``"*"`` = every room). ``flt``: ``state`` (all | planned | as_built | everything), ``disciplines``."""
+    """Cards, wires and frames for ``room_id`` (``"*"`` = every room). ``flt``: ``state`` (all | planned | as_built | everything),
+    ``disciplines``, ``system`` (a system id; only its devices are drawn). Collapsed racks and frames: :mod:`fathom.patch_frames`."""
     state = str(flt.get("state") or "all")
+    system = str(flt.get("system") or "")
     discs = [d for d in (flt.get("disciplines") or []) if d]
     rooms = {r.get("id"): r for r in doc.get("rooms") or [] if isinstance(r, dict)}
     devices = [d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id")]
@@ -254,6 +257,8 @@ def build_scene(doc: Doc, room_id: str, overlay: Optional[Dict[str, Any]], voc: 
 
     def primary(d: Dict[str, Any]) -> bool:
         if not _state_ok(_status(d), state) or (room_id != "*" and (d.get("room") or "") != room_id):
+            return False
+        if system and d.get("system") != system:
             return False
         return not discs or bool(set(dev_discs(d)) & set(discs))
 
@@ -311,20 +316,31 @@ def build_scene(doc: Doc, room_id: str, overlay: Optional[Dict[str, Any]], voc: 
         for c in missing:
             p = lay.get(c["id"], origin)
             c["x"], c["y"] = p["x"], p["y"]
-    by_card = {c["id"]: c for c in cards}
+    dec = PF.decorate(doc, room_id, cards, GEOM)
+    cards, by_card, member_of = dec["cards"], dec["card_of"], dec["member_of"]
+    internal: Dict[str, int] = {}
+    wired: Dict[str, Set[str]] = {}
     wires: List[Dict[str, Any]] = []
     for c in cables:
         fc, tc = by_card.get(c["from"]["device"]), by_card.get(c["to"]["device"])
         if fc is None or tc is None or not wire_disc_ok(c):
             continue
+        if fc is tc and fc.get("kind") == "rack":
+            internal[fc["id"]] = internal.get(fc["id"], 0) + 1
+            continue
+        for e in (c["from"], c["to"]):
+            if e["device"] in member_of:
+                wired.setdefault(member_of[e["device"]], set()).add(e["device"])
         m = _medium(c.get("medium"), voc)
-        fr, tr = _row(fc, c["from"].get("port")), _row(tc, c["to"].get("port"))
+        fr = PF.slot_row(fc, c["from"]["device"]) if fc.get("kind") == "rack" else _row(fc, c["from"].get("port"))
+        tr = PF.slot_row(tc, c["to"]["device"]) if tc.get("kind") == "rack" else _row(tc, c["to"].get("port"))
         a = _anchor(fc, fr, _pick_side(fc, fr, tc, "right"), GEOM)
         b = _anchor(tc, tr, _pick_side(tc, tr, fc, "left"), GEOM)
         wires.append({"id": c["id"], "a": a, "b": b, "color": m.get("color") or FALLBACK_MEDIUM["color"], "dash": m.get("dash") or "",
                       "width": float(m.get("width") or 1.2), "external": fc["external"] or tc["external"], "planned": _status(c) == "planned",
                       "discipline": str(m.get("discipline") or "other")})
-    return {"cards": cards, "wires": wires, "bounds": bounds_of(cards)}
+    return {"cards": cards, "wires": wires, "frames": dec["frames"], "internal": internal, "wired": wired,
+            "bounds": bounds_of(cards + dec["frames"])}
 
 
 def bounds_of(cards: Sequence[Dict[str, Any]]) -> Dict[str, float]:
@@ -405,7 +421,7 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
 
     ``scene`` is a scene id (``sc-…`` or ``base``) to render instead of the stored state (``KeyError`` when unknown);
     without it the doc is drawn as is and the active scene, if any, is named in the title. ``filter`` takes ``state``
-    (``all`` default, ``planned``, ``as_built``, ``everything``) and ``disciplines``. Cards carry ``data-device``, wires
+    (``all`` default, ``planned``, ``as_built``, ``everything``), ``disciplines`` and ``system``. Cards carry ``data-device``, wires
     ``data-cable``; the ``viewBox`` is the content bounds plus a margin, a title block above and a legend below.
     """
     from . import scenes as S
@@ -432,7 +448,7 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
             if isinstance(e, dict) and e.get("port"):
                 connected.setdefault(str(e.get("device")), set()).add(str(e["port"]))
     used: List[str] = []
-    for key in [c["discipline"] for c in sc["cards"]] + [w["discipline"] for w in sc["wires"]]:
+    for key in [c["discipline"] for c in sc["cards"] if c.get("kind") != "rack"] + [w["discipline"] for w in sc["wires"]]:
         if key not in used:
             used.append(key)
     b = sc["bounds"] if sc["cards"] else {"x": 0.0, "y": 0.0, "w": 480.0, "h": 120.0}
@@ -444,10 +460,13 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
     height = TITLE_H + b["h"] + 2 * MARGIN + legend_h
     meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
     title = str(meta.get("org") or meta.get("title") or meta.get("slug") or "Fathom")
-    sub = " \u00b7 ".join(s for s in (room_name, f"Scene: {scene_name}" if scene_name else "", datetime.date.today().isoformat(),
-                                      f"{len(sc['cards'])} devices \u00b7 {len(sc['wires'])} cables") if s)
+    n_dev = sum(len(c["members"]) if c.get("kind") == "rack" else 1 for c in sc["cards"])
+    sys_name = next((str(x.get("name") or x.get("id")) for x in doc.get("systems") or []
+                     if isinstance(x, dict) and (filter or {}).get("system") and x.get("id") == (filter or {}).get("system")), "")
+    sub = " \u00b7 ".join(s for s in (room_name, f"System: {sys_name}" if sys_name else "", f"Scene: {scene_name}" if scene_name else "",
+                                      datetime.date.today().isoformat(), f"{n_dev} devices \u00b7 {len(sc['wires'])} cables") if s)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{_f(width)}" height="{_f(height)}" viewBox="{_f(x0)} {_f(y0)} {_f(width)} {_f(height)}" '
-         f'font-family="{FONT}" data-room="{esc(room_id)}" data-devices="{len(sc["cards"])}" data-cables="{len(sc["wires"])}">',
+         f'font-family="{FONT}" data-room="{esc(room_id)}" data-devices="{n_dev}" data-cables="{len(sc["wires"])}">',
          f"<title>{esc(title)} \u00b7 {esc(room_name)} \u00b7 patch</title>",
          f'<defs><pattern id="pv-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="rgba(255,255,255,0.09)"/></pattern></defs>',
          f'<rect x="{_f(x0)}" y="{_f(y0)}" width="{_f(width)}" height="{_f(height)}" fill="{BG}"/>',
@@ -456,13 +475,18 @@ def patch_svg(doc: Doc, room_id: str, *, overlay: Optional[Dict[str, Any]] = Non
          f'<text x="{_f(x0 + MARGIN / 2)}" y="{_f(y0 + 50)}" font-size="12" fill="{MUTED}">{esc(sub)}</text></g>']
     if not sc["cards"]:
         o.append(f'<text x="{_f(b["x"] + b["w"] / 2)}" y="{_f(b["y"] + b["h"] / 2)}" font-size="14" text-anchor="middle" fill="{MUTED}">No devices in {esc(room_name)}.</text>')
+    if sc["frames"]:
+        o.append('<g class="frames">' + "".join(PF.frame_svg(f) for f in sc["frames"]) + "</g>")
     o.append('<g class="wires" fill="none" stroke-linecap="round">')
     for w in sc["wires"]:
         extra = (f' stroke-dasharray="{esc(w["dash"])}"' if w["dash"] else "") + (' opacity="0.5"' if w["external"] else (' opacity="0.7"' if w["planned"] else ""))
         o.append(f'<path data-cable="{esc(w["id"])}" d="{wire_path(w["a"], w["b"])}" stroke="{esc(w["color"])}" stroke-width="{_f(w["width"])}"{extra}/>')
     o.append('</g><g class="cards">')
     for c in sc["cards"]:
-        o.append(_card_svg(c, voc, connected.get(c["id"], set()), g))
+        if c.get("kind") == "rack":
+            o.append(PF.rack_card_svg(c, sorted(sc["wired"].get(c["id"], set())), sc["internal"].get(c["id"], 0), g))
+        else:
+            o.append(_card_svg(c, voc, connected.get(c["id"], set()), g))
     o.append("</g>")
     if used:
         ly = b["y"] + b["h"] + MARGIN + MARGIN / 2

@@ -16,7 +16,9 @@ volunteers.
 
 ![Fathom demo](docs/demo.png)
 
-- **App** (`/`): rooms, patch view (drag port to port), patch table, floor
+- **App** (`/`): rooms, patch view (drag port to port; racks fold into rack
+  cards with U slots and fan back out, group frames, system tabs, expand /
+  collapse all I/O), patch table, floor
   plans with device markers, rack elevations, schedules, inventory, imports,
   history, assistant. Works on desktop, iPad and phones; installable (PWA).
 - **Viewer** (`/p/<project>`): the rendered map per room, device pages (the
@@ -441,7 +443,8 @@ page), `parsers/rackula.py` (Rackula layouts and share links),
 `markdown.py` (SOP wiki renderer + sanitizer),
 `assistant.py` / `llm.py`, `layout.py` / `render_html.py` / `render_svg.py`
 (maps, viewer pages, public SOP pages with the "Report a problem" sheet, QR sheets, report sections),
-`export.py` (builds, offline SOP bundle), `server.py` (WSGI app),
+`export.py` (builds, offline SOP bundle), `patch_svg.py` + `patch_frames.py`
+(patch canvas SVG with rack cards and frames), `server.py` (WSGI app),
 `static/` (app). Samples: `samples/rrc-littleton` (0.2 project),
 `samples/campus-demo` (three rooms, audio/video/lighting, every importer),
 `samples/floorplans` (one file per supported format). `tools/rackula_catalog.py
@@ -470,6 +473,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |
 | `js/page-rack.js`, `css/page-rack.css` | rack page: totals cards, elevation with faces / display / annotation, accessories table, export, QR, duplicate (prefix `rp-`) |
 | `js/patchview*.js`, `js/patchtable*.js`, `css/patchview.css`, `css/patchtable.css` | patch view and patch table |
+| `js/patch-frames-core.js` | patch canvas racks (rack cards with U slots, expand / drop ops), group frames, system tabs (pure; mirrored by `patch_frames.py`) |
 | `js/floorplan*.js`, `css/plan.css` | floor plans |
 | `js/rack-core.js` | rack geometry, accessories, shelves, totals and ops (pure) |
 | `js/rack-elevation.js`, `css/rack.css` | rack elevation: faces, images, annotations, accessories and shelf cells, drag and external drop, keys, block menu (prefix `rk-`) |
