@@ -1,6 +1,6 @@
-"""Gallery folders, Move to, the access summary, Make private and Undo / trash (SPEC FR-GAL-01..06, §3.29a, §5.17): folder
+"""Gallery folders, Move to, the access summary, Make signed-in only and Undo / trash (SPEC FR-GAL-01..06, §3.29a, §5.17): folder
 storage and membership, trash/restore/purge interplay, role checks on every route, the access summary built from
-the existing roles, and Make private revoking share links (kept for Undo) only where it can mean anything."""
+the existing roles, and Make signed-in only revoking share links (kept for Undo) only where it can mean anything."""
 
 from __future__ import annotations
 
@@ -247,7 +247,7 @@ class GalleryApi(unittest.TestCase):
             st, _, b = call(self.app, "GET", "/api/v2/projects/a/access", headers=basic(*ADMIN))
             self.assertEqual((jbody(b)["private"], jbody(b)["active_links"]), (False, 2))
             st, _, b = call(self.app, "POST", "/api/v2/projects/b/make-private", {}, _h(EDITOR))
-            self.assertEqual(st, 403, "Make private needs editor on the project")
+            self.assertEqual(st, 403, "Make signed-in only needs editor on the project")
             st, _, b = call(self.app, "POST", "/api/v2/projects/a/make-private", {}, _h(VIEWER))
             self.assertEqual(st, 200, b[:300])
             r = jbody(b)
@@ -290,3 +290,90 @@ class GalleryApi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DuplicateFromGallery(GalleryApi):
+    """FR-GAL-07: Duplicate files the copy next to the source and never carries access with it: no share links
+    (active or revoked), no history, no per-project overrides (stale ones for a reused name are dropped); a
+    members-only source gives a members-only copy (flag only), which only an admin may make."""
+
+    def _dup(self, src, name, user=ADMIN):
+        return call(self.app, "POST", "/api/v2/projects/%s/duplicate" % src, {"name": name}, _h(user))
+
+    def test_folder_links_history_and_reused_name(self):
+        with self._server() as data:
+            fid = self._folder("Youth")
+            st, _, b = call(self.app, "PUT", "/api/v2/projects/a/folder", {"folder": fid}, _h(ADMIN))
+            self.assertEqual(st, 200, b[:300])
+            for scope in ("all", "sop"):
+                st, _, b = call(self.app, "POST", "/api/v2/projects/a/shares", {"label": scope, "scope": scope}, _h(ADMIN))
+                self.assertIn(st, (200, 201), b[:200])
+            st, _, b = call(self.app, "POST", "/api/v2/projects/a/shares", {"label": "kept", "scope": "all"}, _h(ADMIN))
+            st, _, b = call(self.app, "POST", "/api/v2/projects/a/make-private", {}, _h(ADMIN))
+            self.assertEqual(st, 200, b[:300])
+            st, _, b = call(self.app, "POST", "/api/v2/projects/a/shares", {"label": "new", "scope": "all"}, _h(ADMIN))
+            self.assertIn(st, (200, 201))
+            # a stale override for the name the copy will take (an earlier, purged project "c")
+            self.users.set_projects(EDITOR[0], {"b": "viewer", "c": "editor"})
+            self.users.set_projects(VIEWER[0], {"a": "editor", "c": "editor"})
+            st, _, b = self._dup("a", "c", VIEWER)
+            self.assertEqual(st, 403, "the server-wide viewer may not create projects")
+            st, _, b = self._dup("a", "c", ADMIN)
+            self.assertEqual(st, 201, b[:300])
+            self.assertEqual(jbody(b)["folder"], fid, fr("FR-GAL-07", "3.29a", "the copy lands in the source's folder"))
+            c = data / "projects" / "c"
+            for f in ("shares.json", "shares-revoked.json", "history", "access.json"):
+                self.assertFalse((c / f).exists(), "%s is not copied" % f)
+            users = {u["username"]: u for u in json.loads((data / "users.json").read_text())["users"]}
+            self.assertNotIn("c", users[EDITOR[0]].get("projects") or {}, "a stale grant for the reused name is dropped")
+            self.assertNotIn("c", users[VIEWER[0]].get("projects") or {})
+            self.assertEqual(users[VIEWER[0]]["projects"], {"a": "editor"}, "the source's overrides stay on the source")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/c/access", headers=basic(*ADMIN))
+            a = jbody(b)
+            self.assertEqual((a["active_links"], a["revoked"]["count"], a["overrides"]), (0, 0, 0))
+            self.assertTrue(a["private"], "no links: signed-in only")
+            st, _, b = call(self.app, "POST", "/api/v2/projects/c/make-private/undo", {}, _h(ADMIN))
+            self.assertEqual((st, jbody(b)["code"]), (409, "nothing_to_undo"), "Undo on the copy cannot bring back the source's links")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/c", headers=basic(*VIEWER))
+            self.assertEqual((st, jbody(b)["role"]), (200, "viewer"), "the viewer's old editor grant on 'c' is gone")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/c", headers=basic(*EDITOR))
+            self.assertEqual(jbody(b)["role"], "editor", "server-wide role only")
+            st, _, b = call(self.app, "GET", "/api/v2/projects", headers=basic(*ADMIN))
+            rows = {r["name"]: r for r in jbody(b)["projects"]}
+            self.assertEqual((rows["c"]["folder"], rows["c"]["share_links"]), (fid, 0))
+            self.assertEqual(rows["a"]["share_links"], 1, "the source keeps its live link")
+
+    def test_trash_and_restore_never_revive_revoked_links(self):
+        with self._server() as data:
+            st, _, b = call(self.app, "POST", "/api/v2/projects/a/shares", {"label": "x", "scope": "all"}, _h(ADMIN))
+            tok = jbody(b)["share"]["token"]
+            call(self.app, "POST", "/api/v2/projects/a/make-private", {}, _h(ADMIN))
+            st, _, b = call(self.app, "DELETE", "/api/v2/projects/a?confirm=a", headers=_h(ADMIN))
+            self.assertEqual(st, 200, b[:300])
+            st, _, b = call(self.app, "POST", "/api/v2/trash/%s/restore" % jbody(b)["trash"], {}, _h(ADMIN))
+            self.assertEqual(st, 200, b[:300])
+            st, _, _ = call(self.app, "GET", "/s/%s/" % tok)
+            self.assertEqual(st, 404, "a restored project keeps its revoked links revoked")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/a/access", headers=basic(*ADMIN))
+            self.assertEqual((jbody(b)["active_links"], jbody(b)["revoked"]["count"]), (0, 1), "Undo stays an explicit choice")
+
+    def test_members_only_copy_is_admin_only_and_keeps_the_flag(self):
+        with self._server() as data:
+            (data / "projects" / "a" / "access.json").write_text(json.dumps({"members_only": True, "extra": "not copied"}))
+            self.users.set_projects(EDITOR[0], {"b": "viewer", "a": "editor"})
+            st, _, b = self._dup("a", "c", EDITOR)
+            self.assertEqual((st, jbody(b)["code"]), (403, "members_only"), fr("FR-GAL-07", "3.29a", "only admins duplicate a members-only project"))
+            self.assertFalse((data / "projects" / "c").exists(), "nothing is created")
+            st, _, b = self._dup("a", "c", ADMIN)
+            self.assertEqual(st, 201, b[:300])
+            self.assertEqual(json.loads((data / "projects" / "c" / "access.json").read_text()), {"members_only": True},
+                             "the flag alone, written before the copy appears")
+            self.assertTrue(self.project.members_only(data / "projects" / "c"))
+            self.users.set_projects(EDITOR[0], None)
+            st, _, b = self._dup("b", "d", EDITOR)
+            self.assertEqual(st, 201, "an ordinary project still copies for editors")
+            self.assertFalse((data / "projects" / "d" / "access.json").exists())
+
+    def setUp(self):
+        super().setUp()
+        self.project = requires("project")

@@ -18,6 +18,7 @@ import {
 } from './model-core.js';
 import { formatShortCode } from './search-core.js';
 import { duplicateHints, fetchDuplicates, openMergeDialog } from './merge-ui.js';
+import { openSwapDialog } from './swap-ui.js';
 import { inlineError, reviewBadge } from './feedback.js';
 import {
   GROUPS, BUS_KINDS, effectiveChannels, groupChannels, channelMap, channelIndex, channelLabel, channelTitle, channelSummary, filterChannels,
@@ -26,13 +27,29 @@ import {
 import { openTraceDrawer } from './trace-ui.js';
 
 const DEBOUNCE = 400;
+const CLOCK_ROLES = ['leader', 'follower', 'internal', 'external', 'auto'];
+const CLOCK_ROLE_LABELS = { leader: 'Leader (clock master)', follower: 'Follower', internal: 'Internal', external: 'External reference', auto: 'Auto (elected)' };
+const NETWORK_TIERS = ['core', 'distribution', 'access', 'foh', 'stage', 'broadcast'];
+const NETWORK_TIER_LABELS = { foh: 'FOH' };
+const REDUNDANCY = [['primary', 'Primary only'], ['primary_secondary', 'Primary + secondary'], ['switched', 'Switched (one port)']];
+const POE = [['none', 'None'], ['af', '802.3af (PoE)'], ['at', '802.3at (PoE+)'], ['bt', '802.3bt (PoE++)']];
+// Suggestions only: every one of these fields also takes free text.
+const SUGGEST = {
+  clock_source: ['Internal', 'Dante', 'AES67', 'PTP', 'Word clock', 'AES/EBU in', 'MADI', 'AVB', 'Video reference'],
+  latency_ms: ['0.25', '0.5', '1', '2', '5'],
+  resolution: ['720p', '1080i', '1080p', '2160p (UHD)', '4096\u00d72160 (DCI 4K)', '1920\u00d71200 (WUXGA)'],
+  frame_rate: ['23.98', '24', '25', '29.97', '30', '50', '59.94', '60', '120'],
+  video_reference: ['Free run', 'Genlock', 'PTP'],
+  color_space: ['Rec. 709', 'Rec. 2020', 'DCI-P3', 'sRGB'],
+};
+const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 const CHANNEL_COLORS = ['Off', 'Blue', 'Orange', 'Yellow', 'Purple', 'Cyan', 'Magenta', 'Red', 'Green', 'Pink', 'White'];
 const STATE_KEY = 'fathom.ui.inspector';
 const GLYPH = { device: '\u25EB', port: '\u25CB', cable: '\u223F', rack: '\u2261', floorplan: '\u25A6', marker: '\u25A6', bundle: '\u223F', room: '\u25A3', channel: '\u25CF' };
 const KIND_NAME = { device: 'Device', port: 'Port', cable: 'Cable', rack: 'Rack', floorplan: 'Floor plan', marker: 'Marker', bundle: 'Bundle', room: 'Room', channel: 'Channel' };
 // Index chip labels; other sections use their title without the count.
 const SHORT = {
-  identity: 'Identity', map: 'Map', ports: 'Ports', console: 'Channels', rack: 'Rack', inventory: 'Inventory', net: 'Network', dmx: 'DMX',
+  identity: 'Identity', map: 'Map', ports: 'Ports', console: 'Channels', rack: 'Rack', inventory: 'Inventory', clock: 'Clock', net: 'Network', dmx: 'DMX',
   files: 'Files', procedures: 'Procedures', problems: 'Problems', qr: 'QR', notes: 'Notes', dups: 'Duplicates', merged: 'Merges',
   endpoints: 'Endpoints', cables: 'Connected', input: 'Input', fedby: 'Fed by', sends: 'Sends', groups: 'Groups', members: 'Members', outputs: 'Outputs',
 };
@@ -136,6 +153,37 @@ export function mountInspector(el, ctx) {
   }
 
   // -------------------------------------------------- generic fields
+
+  function suggestList(key) { return 'ins-sg-' + key; }
+  function suggestNode(key) {
+    return h('datalist', { id: suggestList(key) }, SUGGEST[key].map(function (v) { return h('option', { value: v }); }));
+  }
+
+  // Network role: a known tier from the select, or "Custom…" for free text (schema: 1-40 characters).
+  function networkRoleRow(d) {
+    const tiers = vocab.network_tiers || NETWORK_TIERS;
+    const cur = d.network_tier || '';
+    const known = !cur || tiers.indexOf(cur) >= 0;
+    const sel = h('select', { 'data-field': 'network_tier' }, [h('option', { value: '' }, '\u2014')]
+      .concat(tiers.map(function (k) { return h('option', { value: k }, NETWORK_TIER_LABELS[k] || k.charAt(0).toUpperCase() + k.slice(1)); }))
+      .concat([h('option', { value: '__custom' }, 'Custom\u2026')]));
+    sel.value = known ? cur : '__custom';
+    const custom = h('input', { type: 'text', class: 'ins-custom-role', maxlength: '40', placeholder: 'Custom role', 'aria-label': 'Custom network role', value: known ? '' : cur });
+    custom.hidden = known;
+    function set(v) {
+      const e = find(store.doc.devices, d.id);
+      if (!e || (e.network_tier || null) === v) return;
+      commit([{ op: 'merge', coll: 'devices', id: d.id, value: { network_tier: v } }], 'Set network role \u00b7 ' + (e.name || d.id));
+    }
+    sel.addEventListener('change', function () {
+      if (sel.value === '__custom') { custom.hidden = false; custom.focus(); return; }
+      custom.hidden = true;
+      set(sel.value || null);
+    });
+    custom.addEventListener('change', function () { const v = custom.value.trim(); if (v) set(v.slice(0, 40)); });
+    if (ro()) custom.disabled = true;
+    return fieldRow('Network role', sel, custom);
+  }
 
   function fieldRow(label, input, extra) {
     if (!input.id) input.id = 'ins-f' + (++uid);
@@ -470,6 +518,7 @@ export function mountInspector(el, ctx) {
           openMergeDialog(ctx, [d.id, other], { survivor: d.id });
         });
       } }, 'Merge\u2026'),
+      ro() || !ctx.api ? null : h('button', { type: 'button', class: 'small', 'data-action': 'swap', onclick: function () { openSwapDialog(ctx, d.id, { discipline: disciplineOf(d, vocab) }); } }, 'Swap\u2026'),
       ro() ? null : h('button', { type: 'button', class: 'small danger', onclick: function () {
         const n = ((store.index.cablesByDevice[d.id]) || []).length;
         ctx.confirm('Delete ' + d.name + (n ? ' and its ' + n + ' cable' + (n > 1 ? 's' : '') : '') + '?', { danger: true }).then(function (yes) {
@@ -537,6 +586,21 @@ export function mountInspector(el, ctx) {
       fieldRow('Notes', bound('devices', id, ['inventory', 'notes'], { multiline: true })),
       customFieldsBlock(d),
     ]));
+    root.appendChild(section('clock', 'Clock & network', [
+      fieldRow('Clock role', boundSelect('devices', id, ['clock', 'role'], (vocab.clock_roles || CLOCK_ROLES).map(function (k) { return [k, CLOCK_ROLE_LABELS[k] || k]; }), { empty: '\u2014', label: 'Set clock role' })),
+      fieldRow('Clock source', bound('devices', id, ['clock', 'source'], { placeholder: 'e.g. Dante PTP from FOH console', list: suggestList('clock_source') }), suggestNode('clock_source')),
+      fieldRow('Sample rate', boundSelect('devices', id, ['clock', 'sample_rate'], SAMPLE_RATES.map(function (r) { return [r, (r / 1000) + ' kHz']; }), { empty: '\u2014', number: true, label: 'Set sample rate' })),
+      fieldRow('Latency (ms)', bound('devices', id, ['clock', 'latency_ms'], { inputmode: 'decimal', number: true, list: suggestList('latency_ms'), label: 'Set latency' }), suggestNode('latency_ms')),
+      networkRoleRow(d),
+      fieldRow('Redundancy', boundSelect('devices', id, ['redundancy'], REDUNDANCY, { empty: '\u2014', label: 'Set redundancy' })),
+      fieldRow('PoE', boundSelect('devices', id, ['poe'], POE, { empty: '\u2014', label: 'Set PoE class' })),
+    ], !!(d.clock || d.network_tier || d.redundancy || d.poe)));
+    root.appendChild(section('video', 'Video', [
+      fieldRow('Resolution', bound('devices', id, ['video', 'resolution'], { list: suggestList('resolution') }), suggestNode('resolution')),
+      fieldRow('Frame rate', bound('devices', id, ['video', 'frame_rate'], { inputmode: 'decimal', number: true, list: suggestList('frame_rate'), label: 'Set frame rate' }), suggestNode('frame_rate')),
+      fieldRow('Reference', bound('devices', id, ['video', 'reference'], { list: suggestList('video_reference') }), suggestNode('video_reference')),
+      fieldRow('Colour space', bound('devices', id, ['video', 'color_space'], { list: suggestList('color_space') }), suggestNode('color_space')),
+    ], !!d.video));
     root.appendChild(section('net', 'Network interfaces (' + (d.interfaces || []).length + ')', interfacesEditor(d)));
     root.appendChild(section('dmx', 'DMX', [
       fieldRow('Universe', bound('devices', id, ['dmx', 'universe'], { inputmode: 'numeric', number: true })),
@@ -545,6 +609,7 @@ export function mountInspector(el, ctx) {
       fieldRow('Mode', bound('devices', id, ['dmx', 'mode'])),
       fieldRow('Console channel', bound('devices', id, ['dmx', 'channel'])),
       fieldRow('Protocol', boundSelect('devices', id, ['dmx', 'protocol'], ['dmx', 'sacn', 'artnet'], { empty: '\u2014' })),
+      fieldRow('Controller', bound('devices', id, ['dmx', 'controller'], { placeholder: 'e.g. grandMA3 light' })),
     ]));
     root.appendChild(section('files', 'Photos & documents', attachmentsBlock(d)));
     const procs = proceduresFor(d);
@@ -896,6 +961,7 @@ export function mountInspector(el, ctx) {
         check: function (v) { return normalizeMac(v) ? '' : 'Not a MAC address; saved as typed.'; },
       });
       txt('Hostname', 'hostname');
+      txt('DNS', 'dns', { placeholder: '10.0.0.1, 1.1.1.1' });
       pick('Network', 'network', nets.map(function (n) { return [n.id, n.name || n.id]; }));
       pick('Switch', 'switch', switches.map(function (s) { return [s.id, s.name || s.id]; }));
       txt('Switch port', 'switch_port');

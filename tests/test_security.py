@@ -55,15 +55,18 @@ SPEC_ROLES = {
     # phase1 P1A
     ("GET", "/api/v2/trash"): "admin", ("POST", "/api/v2/trash/{}/restore"): "admin", ("DELETE", "/api/v2/trash/{}"): "admin",
     ("GET", "/api/v2/codes/{}"): "viewer", ("GET", "/c/{}"): "viewer",
+    # Knox current parity
+    ("POST", "/api/v2/projects/{}/duplicate"): "editor", ("GET", "/api/v2/inventory"): "viewer",
     ("GET", "/api/v2/projects/{}/devices/duplicates"): "viewer", ("POST", "/api/v2/projects/{}/devices/merge/preview"): "editor",
     ("POST", "/api/v2/projects/{}/devices/merge"): "editor",
     ("GET", "/api/v2/projects/{}/devices/{}/channels"): "viewer", ("POST", "/api/v2/projects/{}/devices/{}/channels/apply"): "editor",
+    ("POST", "/api/v2/projects/{}/devices/{}/swap/preview"): "editor", ("POST", "/api/v2/projects/{}/devices/{}/swap"): "editor",
     ("GET", "/api/v2/projects/{}/doc.json"): "viewer", ("GET", "/api/v2/projects/{}/history"): "viewer",
     ("GET", "/api/v2/projects/{}/history/{}"): "viewer", ("GET", "/api/v2/projects/{}/history/{}/diff"): "viewer",
     ("POST", "/api/v2/projects/{}/history/{}/restore"): "editor", ("GET", "/api/v2/projects/{}/overlay"): "viewer",
     ("GET", "/api/v2/projects/{}/offline-manifest"): "viewer", ("GET", "/api/v2/projects/{}/shares"): "editor",
     ("POST", "/api/v2/projects/{}/shares"): "editor", ("DELETE", "/api/v2/projects/{}/shares/{}"): "editor",
-    # gallery folders, Move to, access, Make private (FR-GAL)
+    # gallery folders, Move to, access, Make signed-in only (FR-GAL)
     ("GET", "/api/v2/folders"): "viewer", ("POST", "/api/v2/folders"): "editor", ("PATCH", "/api/v2/folders/{}"): "editor",
     ("DELETE", "/api/v2/folders/{}"): "editor", ("PUT", "/api/v2/projects/{}/folder"): "editor",
     ("GET", "/api/v2/projects/{}/access"): "editor", ("POST", "/api/v2/projects/{}/make-private"): "editor",
@@ -101,6 +104,9 @@ SPEC_ROLES = {
     ("GET", "/api/v2/projects/{}/search"): "viewer", ("POST", "/api/v2/projects/{}/assistant"): "viewer",
     # phase4 P4B
     ("POST", "/api/v2/projects/{}/assistant/apply"): "editor",
+    # inventory photo import (FR-INV-14..16)
+    ("GET", "/api/v2/projects/{}/inventory/photo-import"): "viewer", ("POST", "/api/v2/projects/{}/inventory/photo-import"): "editor",
+    ("POST", "/api/v2/projects/{}/inventory/photo-import/apply"): "editor",
     ("GET", "/api/v2/projects/{}/pages"): "viewer", ("POST", "/api/v2/projects/{}/pages/preview"): "editor",
     ("GET", "/api/v2/projects/{}/pages/{}"): "viewer", ("PUT", "/api/v2/projects/{}/pages/{}"): "editor",
     ("DELETE", "/api/v2/projects/{}/pages/{}"): "editor", ("POST", "/api/v2/projects/{}/pages/{}/move"): "editor",

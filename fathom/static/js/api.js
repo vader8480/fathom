@@ -92,6 +92,9 @@ export function createApi(opts) {
     createProject: function (o) { return send('POST', 'api/v2/projects', { name: o.name, template: o.template || 'blank', org: o.org || '' }); },
     // Moves the project to the trash (restorable from Settings › Trash); {purge: true} deletes it for good.
     deleteProject: function (name, o) { o = o || {}; return send('DELETE', proj(name), undefined, { confirm: name, purge: o.purge ? 1 : '' }); },
+    duplicateProject: function (name, o) { o = o || {}; return send('POST', proj(name) + '/duplicate', { name: o.name, title: o.title || '' }); },
+    // Totals per readable project and units (asset tag / serial) listed in more than one project.
+    crossInventory: function () { return get('api/v2/inventory'); },
     listTrash: function () { return get('api/v2/trash'); },
     restoreTrash: function (name) { return send('POST', 'api/v2/trash/' + enc(name) + '/restore', {}); },
     purgeTrash: function (name) { return send('DELETE', 'api/v2/trash/' + enc(name)); },
@@ -126,6 +129,8 @@ export function createApi(opts) {
     mergeDevices: function (name, survivor, duplicates, choices, baseRevision) {
       return send('POST', proj(name) + '/devices/merge', { survivor: survivor, duplicates: duplicates, choices: choices || {}, base_revision: baseRevision });
     },
+    swapPreview: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap/preview', { template: o.template, ports: o.ports || {}, rename: !!o.rename }); },
+    swapDevice: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap', { template: o.template, ports: o.ports || {}, rename: !!o.rename, base_revision: o.baseRevision }); },
     channels: function (name, device) { return get(proj(name) + '/devices/' + enc(device) + '/channels'); },
     applyChannels: function (name, device) { return send('POST', proj(name) + '/devices/' + enc(device) + '/channels/apply', {}); },
     offlineManifest: function (name) { return get(proj(name) + '/offline-manifest'); },
@@ -166,6 +171,11 @@ export function createApi(opts) {
     ask: function (name, payload) { return send('POST', proj(name) + '/assistant', payload); },
     // Applies a proposal the assistant returned: body {proposal | id, base_revision} -> {revision, applied, summary}; 423 when locked.
     applyProposal: function (name, body) { return send('POST', proj(name) + '/assistant/apply', body || {}); },
+    // Inventory photo import (FR-INV-14..16, §5.10.2): availability + destination, read photos (after consent) -> proposals,
+    // apply reviewed items -> {revision, devices, units, summary}; 423 when locked.
+    photoImportStatus: function (name) { return get(proj(name) + '/inventory/photo-import'); },
+    photoImport: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import', body || {}); },
+    photoImportApply: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import/apply', body || {}); },
     // Language-model settings (P4A, admin): providers catalogue, saved settings, model list and a connection test.
     llmProviders: function () { return get('api/v2/llm/providers'); },
     llmSettings: function () { return get('api/v2/llm/settings'); },
@@ -240,7 +250,7 @@ export function createApi(opts) {
     shares: function (name) { return get(proj(name) + '/shares'); },
     createShare: function (name, o) { return send('POST', proj(name) + '/shares', o || {}); },
     deleteShare: function (name, token) { return send('DELETE', proj(name) + '/shares/' + enc(token)); },
-    // Gallery folders, Move to, access and Make private (§5.17).
+    // Gallery folders, Move to, access and Make signed-in only (§5.17).
     folders: function () { return get('api/v2/folders'); },
     // fid recreates a deleted folder under its old id (gallery Undo).
     createFolder: function (folderName, fid) { return send('POST', 'api/v2/folders', fid ? { name: folderName, id: fid } : { name: folderName }); },

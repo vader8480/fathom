@@ -1,7 +1,7 @@
 // Patch table core (§6.6): PatchBlock rows from doc + overlay, filters, CSV,
 // cell edits -> ops. Pure; imports in Node.
 
-import { devicePorts, disciplineOf, mediumDiscipline, portLabel, renameOps, connectOps, repatchOps, disconnectOps, stateIncludes } from './model-core.js';
+import { devicePorts, disciplineOf, mediumDiscipline, portLabel, renameOps, connectOps, repatchOps, disconnectOps, stateIncludes, setPortsOps } from './model-core.js';
 
 export const PATCH_COLUMNS = [
   { key: 'room', label: 'Room' },
@@ -42,7 +42,7 @@ function normFilter(filter) {
 }
 
 function emptyRow(port) {
-  return {
+  const row = {
     port: port ? port.id : null,
     port_name: port ? (port.name || port.id) : null,
     label: port && port.label ? port.label : null,
@@ -51,6 +51,9 @@ function emptyRow(port) {
     medium: port ? (port.medium || null) : null,
     source: null,
   };
+  // Only rows of ports with custom-column values carry `fields` (keeps PatchBlock rows as in §6.6).
+  if (port && port.fields && typeof port.fields === 'object' && Object.keys(port.fields).length) row.fields = Object.assign({}, port.fields);
+  return row;
 }
 
 export function buildPatchTable(doc, overlay, vocab, filter) {
@@ -205,18 +208,182 @@ export function patchTableRows(blocks) {
           medium: r.medium || '',
           source: r.source || '',
         });
+        Object.defineProperty(rows[rows.length - 1], '_dir', { value: s.dir || '' });
+        Object.defineProperty(rows[rows.length - 1], '_fields', { value: r.fields || null });
       });
     });
   });
   return rows;
 }
 
-export function patchTableCsv(blocks) {
-  const lines = [PATCH_COLUMNS.map(function (c) { return csvField(c.label); }).join(',')];
+// Custom columns (Knox "+ Column"): `settings.patch_columns = {in: [{id, label}], out: [...]}`;
+// the values live on the port as `port.fields[<id>]`. In and Out columns are separate lists.
+export const PT_SIDES = ['in', 'out'];
+const COL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+export function customColumns(doc) {
+  const raw = doc && doc.settings && doc.settings.patch_columns;
+  const out = { in: [], out: [] };
+  PT_SIDES.forEach(function (side) {
+    const seen = {};
+    ((raw && Array.isArray(raw[side])) ? raw[side] : []).forEach(function (c) {
+      if (!c || typeof c.id !== 'string' || !COL_ID_RE.test(c.id) || seen[c.id]) return;
+      seen[c.id] = true;
+      out[side].push({ id: c.id, label: String(c.label || c.id) });
+    });
+  });
+  return out;
+}
+
+// Which custom-column sides a row of direction `dir` fills (an I/O port fills both).
+export function sidesForDir(dir) {
+  return dir === 'in' ? ['in'] : dir === 'out' ? ['out'] : ['in', 'out'];
+}
+
+function columnId(label, taken) {
+  const base = String(label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'col';
+  let id = base, n = 2;
+  while (taken.indexOf(id) >= 0) id = base + '-' + (n++);
+  return id;
+}
+
+function columnsOp(cols) {
+  return [{ op: 'root', key: 'settings', value: { patch_columns: { in: cols.in, out: cols.out } } }];
+}
+
+export function addColumnOps(doc, side, label) {
+  const text = String(label || '').trim().slice(0, 40);
+  if (!text || PT_SIDES.indexOf(side) < 0) return { ops: [], id: null };
+  const cols = customColumns(doc);
+  const id = columnId(text, cols.in.concat(cols.out).map(function (c) { return c.id; }));
+  cols[side] = cols[side].concat([{ id: id, label: text }]);
+  return { ops: columnsOp(cols), id: id };
+}
+
+export function renameColumnOps(doc, side, id, label) {
+  const text = String(label || '').trim().slice(0, 40);
+  const cols = customColumns(doc);
+  let changed = false;
+  cols[side] = (cols[side] || []).map(function (c) {
+    if (c.id !== id || !text || c.label === text) return c;
+    changed = true;
+    return { id: c.id, label: text };
+  });
+  return changed ? columnsOp(cols) : [];
+}
+
+// Removes the column and clears its values on every port that has one.
+export function removeColumnOps(doc, side, id) {
+  const cols = customColumns(doc);
+  const before = (cols[side] || []).length;
+  cols[side] = (cols[side] || []).filter(function (c) { return c.id !== id; });
+  if (cols[side].length === before) return [];
+  let ops = columnsOp(cols);
+  const stillUsed = cols.in.concat(cols.out).some(function (c) { return c.id === id; });
+  if (stillUsed) return ops;
+  ((doc && doc.devices) || []).forEach(function (d) {
+    let hit = false;
+    const ports = devicePorts(d).map(function (p) {
+      if (!p.fields || !Object.prototype.hasOwnProperty.call(p.fields, id)) return p;
+      hit = true;
+      const np = Object.assign({}, p, { fields: Object.assign({}, p.fields) });
+      delete np.fields[id];
+      if (!Object.keys(np.fields).length) delete np.fields;
+      return np;
+    });
+    if (hit) ops = ops.concat(setPortsOps(doc, d.id, ports));
+  });
+  return ops;
+}
+
+export function portFieldOps(doc, deviceId, portId, colId, value) {
+  const d = ((doc && doc.devices) || []).filter(function (x) { return x.id === deviceId; })[0];
+  if (!d || !portId) return [];
+  const text = value == null ? '' : String(value).trim().slice(0, 500);
+  let changed = false;
+  const ports = devicePorts(d).map(function (p) {
+    if (p.id !== portId) return p;
+    const cur = (p.fields && p.fields[colId]) || '';
+    if (cur === text) return p;
+    changed = true;
+    const np = Object.assign({}, p, { fields: Object.assign({}, p.fields || {}) });
+    if (text) np.fields[colId] = text; else delete np.fields[colId];
+    if (!Object.keys(np.fields).length) delete np.fields;
+    return np;
+  });
+  return changed ? setPortsOps(doc, d.id, ports) : [];
+}
+
+// Inline "change cable type" (Knox per-row cable-type dot).
+export function cableMediumOps(doc, cableId, medium) {
+  const c = ((doc && doc.cables) || []).filter(function (x) { return x.id === cableId; })[0];
+  if (!c || !medium || c.medium === medium) return [];
+  return [{ op: 'merge', coll: 'cables', id: cableId, value: { medium: medium } }];
+}
+
+// Flat CSV header + cells for the custom columns: "<label> (in)" / "<label> (out)".
+export function customCsvColumns(cols) {
+  const c = cols || { in: [], out: [] };
+  return (c.in || []).map(function (x) { return { side: 'in', id: x.id, label: x.label + ' (in)' }; })
+    .concat((c.out || []).map(function (x) { return { side: 'out', id: x.id, label: x.label + ' (out)' }; }));
+}
+
+function customCell(col, dir, fields) {
+  if (!fields || sidesForDir(dir).indexOf(col.side) < 0) return '';
+  return fields[col.id] || '';
+}
+
+export function patchTableCsv(blocks, cols) {
+  const extra = customCsvColumns(cols);
+  const lines = [PATCH_COLUMNS.map(function (c) { return csvField(c.label); }).concat(extra.map(function (c) { return csvField(c.label); })).join(',')];
   patchTableRows(blocks).forEach(function (r) {
-    lines.push(PATCH_COLUMNS.map(function (c) { return csvField(r[c.key]); }).join(','));
+    lines.push(PATCH_COLUMNS.map(function (c) { return csvField(r[c.key]); }).concat(extra.map(function (c) { return csvField(customCell(c, r._dir, r._fields)); })).join(','));
   });
   return lines.join('\r\n') + '\r\n';
+}
+
+// ------------------------------------------------------------ block order and stats (Knox sort / collapse)
+
+export const PT_SORTS = ['map', 'name', 'category', 'patched'];
+export const PT_SORT_LABELS = { map: 'Map order', name: 'Device name', category: 'Category', patched: 'Most patched' };
+
+export function blockStats(block) {
+  let ports = 0, patched = 0;
+  ((block && block.sections) || []).forEach(function (s) {
+    (s.rows || []).forEach(function (r) {
+      if (r.port) ports += 1;
+      if (r.peer_device) patched += 1;
+    });
+  });
+  return { ports: ports, patched: patched };
+}
+
+// Stable: equal keys keep map (document) order.
+export function sortBlocks(blocks, mode, vocab) {
+  const list = (blocks || []).map(function (b, i) { return { b: b, i: i }; });
+  if (PT_SORTS.indexOf(mode) < 1) return list.map(function (x) { return x.b; });
+  const discs = (vocab && vocab.disciplines) || {};
+  const kinds = (vocab && vocab.kinds) || {};
+  const discOrder = Object.keys(discs);
+  function name(b) { return String(b.name || b.device || '').toLowerCase(); }
+  function cmpName(a, b) { return name(a).localeCompare(name(b), undefined, { numeric: true }); }
+  list.sort(function (x, y) {
+    const a = x.b, b = y.b;
+    let c = 0;
+    if (mode === 'category') {
+      const da = discOrder.indexOf(a.discipline), db = discOrder.indexOf(b.discipline);
+      c = (da < 0 ? 99 : da) - (db < 0 ? 99 : db);
+      if (!c) c = String((kinds[a.kind] && kinds[a.kind].label) || a.kind || '').localeCompare(String((kinds[b.kind] && kinds[b.kind].label) || b.kind || ''));
+      if (!c) c = cmpName(a, b);
+    } else if (mode === 'patched') {
+      c = blockStats(b).patched - blockStats(a).patched;
+      if (!c) c = cmpName(a, b);
+    } else {
+      c = cmpName(a, b);
+    }
+    return c || x.i - y.i;
+  });
+  return list.map(function (x) { return x.b; });
 }
 
 export function patchCellOps(doc, rowRef, field, value) {
@@ -318,6 +485,8 @@ export function patchRows(blocks, doc, vocab) {
           cable: r.cable || null,
           tag: r.tag || '',
           source: r.source || null,
+          dir_key: dir,
+          fields: r.fields || null,
         });
       });
     });

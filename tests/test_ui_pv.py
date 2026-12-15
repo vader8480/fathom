@@ -262,6 +262,8 @@ class PatchViewUi(UiCase):
             self.assertLessEqual(pg.page_hscroll(), 0)
 
     def _context(self, pg, device):
+        # Focus scrolls the card into view; at the minimum zoom a tall room overflows the viewport.
+        pg.js("document.querySelector('.pv-card[data-device=%s]').focus(); 1" % device)
         r = pg.rect(".pv-card[data-device=%s] .pv-title" % device)
         x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
         pg.command("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "right", "buttons": 2, "clickCount": 1})

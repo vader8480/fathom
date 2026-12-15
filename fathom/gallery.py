@@ -195,7 +195,7 @@ def set_folder(project: str, fid: str, by: str = "") -> str:
     return fid
 
 
-# ------------------------------------------------------------ make private: revoked share links kept for Undo
+# ------------------------------------------------------------ Make signed-in only: revoked share links kept for Undo
 
 
 def read_revoked(pdir: Path) -> Dict[str, Any]:
@@ -218,7 +218,7 @@ def clear_revoked(pdir: Path) -> None:
 
 
 def make_private_support(auth_enabled: bool, public_view: bool) -> Dict[str, Any]:
-    """Whether "Make private" can mean anything on this server, and why not."""
+    """Whether "Make signed-in only" can mean anything on this server, and why not."""
     if not auth_enabled:
         return {"supported": False, "code": "auth_off",
                 "reason": "Sign-in is off on this server, so anyone who can reach it has full access to every project. "

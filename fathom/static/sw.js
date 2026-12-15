@@ -5,7 +5,7 @@
  * own runtime cache, which outlives VERSION bumps. */
 'use strict';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const SHELL_CACHE = 'fathom-shell-' + VERSION;
 const PAGES_CACHE = 'fathom-pages-' + VERSION;
 const IMAGES_CACHE = 'fathom-images-1';
@@ -14,7 +14,7 @@ const NETWORK_TIMEOUT_MS = 3000;
 const PRECACHE = [
   './', 'static/app.html', 'static/login.html', 'static/css/app.css', 'static/css/patchview.css', 'static/css/plan.css',
   'static/js/app.js', 'static/js/api.js', 'static/js/model-core.js', 'static/js/inspector.js', 'static/js/assistant-ui.js',
-  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js',
+  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js', 'static/js/patch-frames-core.js',
   'static/js/floorplan.js', 'static/js/floorplan-core.js', 'static/js/rack.js', 'static/js/rack-core.js',
   'static/js/schedules.js', 'static/js/inventory.js', 'static/js/views-admin.js', 'static/js/presets-core.js', 'static/js/suggest-ui.js',
   'static/js/views-sop.js', 'static/css/sop.css', 'static/js/console-core.js', 'static/js/trace-ui.js', 'static/css/trace.css',
@@ -36,7 +36,9 @@ const PRECACHE = [
   'static/js/rack-elevation.js', 'static/js/rack-display.js', 'static/js/rack-display-core.js',
   'static/js/rack-palette.js', 'static/js/rack-palette-core.js', 'static/js/rack-export.js', 'static/js/rack-export-core.js',
   'static/css/rack-toolbar.css', 'static/css/rack-palette.css', 'static/css/rack-export.css', 'static/css/page-rack.css',
-  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css'
+  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css',
+  'static/js/swap-ui.js', 'static/js/swap-core.js', 'static/css/swap.css',
+  'static/js/photo-import.js', 'static/js/photo-import-core.js', 'static/css/photo-import.css'
 ];
 
 const SCOPE = new URL(self.registration ? self.registration.scope : self.location.href);

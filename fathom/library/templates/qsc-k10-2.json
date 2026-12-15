@@ -1,0 +1,50 @@
+{
+  "id": "qsc-k10-2",
+  "manufacturer": "QSC",
+  "model": "K10.2",
+  "name": "K10.2",
+  "kind": "speaker",
+  "brand": "qsc",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Input",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR/TRS combo",
+      "count": 2
+    },
+    {
+      "group": "Stereo In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "TRS 3.5mm"
+    },
+    {
+      "group": "Thru",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 2
+    },
+    {
+      "group": "Mix Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M"
+    },
+    {
+      "group": "Power In",
+      "dir": "in",
+      "medium": "power",
+      "connector": "IEC C14"
+    }
+  ],
+  "tags": [
+    "powered speaker"
+  ],
+  "source_url": "https://www.qscaudio.com/resource-files/productresources/spk/k.2/q_spk_k2_specs.pdf",
+  "notes": "Input 1 = A (mic/line), Input 2 = B (Hi-Z/line); each Thru loops its input; Mix Out is post-gain (A + B + stereo in). Locking IEC inlet."
+}

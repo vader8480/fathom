@@ -250,7 +250,9 @@ def suggest_models(manufacturer: str = "", model: str = "", text: str = "", kind
             "kind": t.get("kind", ""), "source": t.get("source") or "builtin", "score": score, "level": level_for(score), "evidence": why,
             "kind_matches": (not kind or not t.get("kind") or kind in ("other", "") or t.get("kind") == kind),
         })
-    out.sort(key=lambda s: (-s["score"], not s["kind_matches"], str(s["manufacturer"]).lower(), str(s["model"]).lower(), s["template"]))
+    # equal scores: the longer model covers more of the query ("X32 Compact" over "X32" when the text says both)
+    out.sort(key=lambda s: (-s["score"], not s["kind_matches"], -len(_compact(_tokens(s["model"]))), str(s["manufacturer"]).lower(),
+                            str(s["model"]).lower(), s["template"]))
     return out[: max(1, int(limit or 5))]
 
 

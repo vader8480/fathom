@@ -460,6 +460,78 @@ def restore_project(tname: str) -> None:
     shutil.move(str(tdir), str(target))
 
 
+#: what a duplicate copies besides the model; history, share links, locks and v1 originals stay behind
+DUPLICATE_DIRS = ("files", "exports")
+ACCESS_FILE = "access.json"
+
+
+def members_only(pdir: Path) -> bool:
+    """``projects/<n>/access.json`` ``{"members_only": true}``: only the project's members and admins open it."""
+    try:
+        data = json.loads((pdir / ACCESS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("members_only") is True
+
+
+
+def duplicate_project(src: str, dest: str, title: str = "") -> Path:
+    """Copy ``projects/<src>`` to ``projects/<dest>``: the model and its files, without history,
+    share links or the editing lock. Devices get fresh short codes so ``/c/<code>`` stays unique (``inventory.item``
+    links are kept), and the copy starts as an inventory draft so its gear is not booked twice. A members-only
+    source gives a members-only copy (the flag alone, written before the copy appears)."""
+    from . import schema
+
+    if not safe_name(src) or not safe_name(dest):
+        raise ValueError("bad project name")
+    sdir = projects_root() / src
+    pf = find_project_file(sdir) if sdir.is_dir() else None
+    if pf is None:
+        raise FileNotFoundError(f"project '{src}' not found")
+    ddir = projects_root() / dest
+    if ddir.exists():
+        raise ProjectExists(f"a project named '{dest}' already exists")
+    with project_lock(sdir):
+        data = load_dict(pf)
+        tmp = projects_root() / f".{dest}.{os.getpid()}.{threading.get_ident()}.dup"
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        tmp.mkdir(parents=True)
+        try:
+            for sub in DUPLICATE_DIRS:
+                if (sdir / sub).is_dir():
+                    shutil.copytree(sdir / sub, tmp / sub)
+            (tmp / "exports").mkdir(exist_ok=True)
+            if isinstance(data, dict) and schema.doc_version(data) == 2:
+                data.pop("revision", None)
+                for dev in data.get("devices") or []:
+                    if isinstance(dev, dict):
+                        dev.pop("short_code", None)
+                settings = data.get("settings")
+                if isinstance(settings, dict):
+                    for k in ("locked", "locked_by", "locked_at", "scene"):
+                        settings.pop(k, None)
+                if not isinstance(settings, dict):
+                    settings = data["settings"] = {}
+                settings["inventory_mode"] = "draft"  # a copy never reserves the source's gear until someone switches it to live
+                if title:
+                    data.setdefault("meta", {})["title"] = title
+                if schema.short_codes_enabled(data):
+                    schema.ensure_short_codes(data)
+            _atomic_write_json(tmp / "project.json", data)
+            if members_only(sdir):
+                # Only the flag: a copy of a members-only project is never briefly open to everyone,
+                # and its members (stored per name) are not carried over.
+                _atomic_write_json(tmp / ACCESS_FILE, {"members_only": True})
+            if ddir.exists():
+                raise ProjectExists(f"a project named '{dest}' already exists")
+            os.replace(tmp, ddir)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    return ddir
+
+
 def purge_project(tname: str) -> None:
     """Delete a trashed project for good."""
     if trash_info(tname) is None:

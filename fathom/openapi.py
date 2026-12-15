@@ -145,6 +145,17 @@ def _components() -> Dict[str, Any]:
         "ProposalApply": {"type": "object", "properties": {"id": {"type": "string", "description": "cached proposal id (pp-…)"},
                                                            "proposal": {"type": "object", "description": "the proposal as returned by the assistant (stateless clients)"},
                                                            "base_revision": {"type": "integer"}}},
+        "PhotoImport": {"type": "object", "required": ["images", "consent"], "properties": {
+            "images": {"type": "array", "maxItems": 4, "items": {"type": "object", "properties": {
+                "name": {"type": "string"}, "data": {"type": "string", "description": "base64 or data: URL; JPEG, PNG, WebP or GIF, ≤ 4 MB"}}}},
+            "consent": {"type": "object", "description": "the destination the user confirmed (from GET …/inventory/photo-import)",
+                        "properties": {"accepted": {"type": "boolean"}, "provider": {"type": "string"}, "model": {"type": "string"},
+                                       "host": {"type": "string"},
+                                       "plain_text": {"type": "boolean", "description": "the user chose to send again without tool calls after 422 tools_unsupported"}}},
+            "hint": {"type": "string"}, "room": {"type": "string"}}},
+        "PhotoImportApply": {"type": "object", "required": ["items"], "properties": {
+            "items": {"type": "array", "items": obj, "description": "reviewed items as returned (name, quantity, serials, asset_tags, …)"},
+            "room": {"type": "string"}, "status": {"type": "string"}, "base_revision": {"type": "integer"}}},
         "Error": {"type": "object", "required": ["error"], "properties": {
             "error": {"type": "string"}, "code": {"type": "string"}, "details": obj, "id": {"type": "string"}}},
         "Floorplan": obj, "Attachment": obj, "Import": obj,
@@ -176,6 +187,16 @@ def _components() -> Dict[str, Any]:
                                                   "projects": {"type": "object", "additionalProperties": {"type": "string", "enum": ["viewer", "editor"]}, "description": "per-project role overrides"},
                                                   "ttl_hours": {"type": "integer", "minimum": 1, "maximum": 720, "default": 72}, "note": {"type": "string"}}},
         "PasswordChange": {"type": "object", "required": ["old", "new"], "properties": {"old": {"type": "string"}, "new": {"type": "string"}}},
+        "ProjectDuplicate": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "description": "name of the new project"}, "title": {"type": "string", "description": "meta.title of the copy"}}},
+        "CrossInventory": {"type": "object", "required": ["projects", "conflicts"], "properties": {
+            "projects": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "mode": {"type": "string", "enum": ["live", "draft"]},
+                                                                                    "summary": {"type": "object"}}}},
+            "conflicts": {"type": "array", "items": {"type": "object", "properties": {
+                "match": {"type": "string", "enum": ["asset", "serial", "item"]}, "value": {"type": "string"},
+                "kind": {"type": "string", "enum": ["double_booked", "listed_twice", "pooled"]},
+                "pool": {"type": ["integer", "null"], "description": "item matches: units owned, when the shelf catalog knows"},
+                "in_use": {"type": "integer", "description": "item matches: device.count installed across live projects"},
+                "entries": {"type": "array", "items": {"type": "object"}}}}}}},
         "ProjectCreate": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "template": {"type": "string", "description": "blank, a sample name, or a saved starter id (user-<slug>)"}, "org": {"type": "string"}}},
         "DocPut": {"type": "object", "required": ["doc"], "properties": {"doc": _ref("Doc"), "summary": {"type": "string"}, "base_revision": {"type": "integer"}}},
         "Changes": {"type": "object", "required": ["base_revision", "ops"], "properties": {
@@ -202,7 +223,7 @@ def _components() -> Dict[str, Any]:
             "editor": {"type": "object"}, "viewer": {"type": "object"}, "disabled": {"type": "integer"}, "overrides": {"type": "integer"},
             "share_links": {"type": "array", "items": {"type": "object"}}, "active_links": {"type": "integer"},
             "make_private": {"type": "object", "description": "{supported, code (auth_off | public_view), reason}"},
-            "revoked": {"type": "object", "description": "{count, at, by}: links Make private revoked that Undo can bring back"}}},
+            "revoked": {"type": "object", "description": "{count, at, by}: links Make signed-in only revoked that Undo can bring back"}}},
         "Share": {"type": "object", "properties": {"label": {"type": "string"}, "expires": {"type": "string"},
                                                   "scope": {"type": "string", "enum": ["all", "sop"], "default": "all",
                                                             "description": "all: whole viewer tree; sop: only /sop/… pages and the files they embed"}}},
@@ -237,6 +258,12 @@ def _components() -> Dict[str, Any]:
             "choices": {"type": "object", "additionalProperties": {"type": "string"},
                         "description": "field key → device id whose value wins (or 'union' for list / text fields)"},
             "base_revision": {"type": "integer", "description": "merge only; defaults to the current revision"}}},
+        "SwapRequest": {"type": "object", "required": ["template"], "properties": {
+            "template": {"type": "string", "description": "library template id the device becomes"},
+            "ports": {"type": "object", "additionalProperties": {"type": ["string", "null"]},
+                      "description": "old port id → new port id, 'keep' (keep the old port), 'drop' (remove it and its cables) or 'auto'"},
+            "rename": {"type": "boolean", "description": "also give the device the template's name"},
+            "base_revision": {"type": "integer", "description": "swap only; defaults to the current revision"}}},
         "Template": obj, "V1Project": obj,
         "Page": {"type": "object", "required": ["title"], "properties": {
             "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"}, "title": {"type": "string"}, "parent": {"type": ["string", "null"]},

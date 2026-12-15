@@ -1,6 +1,6 @@
-"""HOME gallery (SPEC §6.13.7a, FR-GAL-01..06) in the app: folders, Move to, Make private, Who has access, Undo / Redo
-and the trash on the home project cards, with login off (everyone is admin, Make private explained as unavailable) and
-with login on (per-project roles decide each menu item; Make private revokes the share links, Undo brings them back)."""
+"""HOME gallery (SPEC §6.13.7a, FR-GAL-01..06) in the app: folders, Move to, Make signed-in only, Who has access, Undo / Redo
+and the trash on the home project cards, with login off (everyone is admin, Make signed-in only explained as unavailable) and
+with login on (per-project roles decide each menu item; Make signed-in only revokes the share links, Undo brings them back)."""
 from __future__ import annotations
 
 import base64
@@ -66,9 +66,9 @@ class GalleryLoginOff(GalleryUi):
                 # Move to…
                 self.menu(pg, "sunday-demo")
                 self.assertEqual(pg.js("[].map.call(document.querySelectorAll('.hm-gal-menu button'), function (b) { return b.dataset.action; })"),
-                                 ["open", "move", "private", "access", "trash"])
+                                 ["open", "move", "duplicate", "private", "access", "trash"])
                 why = pg.js("(document.querySelector('.hm-gal-why[data-why=private]') || {}).textContent || ''")
-                self.assertIn("Sign-in is off", why, "Make private explains why it is unavailable")
+                self.assertIn("Sign-in is off", why, "Make signed-in only explains why it is unavailable")
                 self.assertTrue(pg.js("document.querySelector('.hm-gal-menu button[data-action=private]').disabled"))
                 pg.click(".hm-gal-menu button[data-action=move]")
                 pg.wait_for("!!document.querySelector('#hm-move-to')")
@@ -204,7 +204,7 @@ class GallerySignedIn(GalleryUi):
         self.assertIsNone(pg.js("document.querySelector('.hm-gal-card[data-project=sunday-demo] .hm-gal-badge')"), "no share count for a viewer")
         self.menu(pg, "sunday-demo")
         st = pg.js("""(function () { var o = {}; [].forEach.call(document.querySelectorAll('.hm-gal-menu button'), function (b) { o[b.dataset.action] = b.disabled; }); return o; })()""")
-        self.assertEqual(st, {"open": False, "move": True, "private": True, "access": True, "trash": True})
+        self.assertEqual(st, {"open": False, "move": True, "duplicate": True, "private": True, "access": True, "trash": True})
         self.assertIn("Only admins", pg.js("document.querySelector('.hm-gal-why[data-why=trash]').textContent"))
         self.assertIn("Your access: Viewer", pg.js("document.querySelector('.hm-gal-why[data-why=access]').textContent"))
         pg.press("Escape")
@@ -212,7 +212,7 @@ class GallerySignedIn(GalleryUi):
         self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=move]').disabled"), "editor override: Move to allowed")
         links = api(self.base, "GET", "/api/v2/projects/campus-demo/shares", auth=("ada", "ada-password-1"))["shares"]
         if links:
-            self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=private]').disabled"), "editor override + links: Make private")
+            self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=private]').disabled"), "editor override + links: Make signed-in only")
         else:
             self.assertIn("Already signed-in only", pg.js("document.querySelector('.hm-gal-why[data-why=private]').textContent"))
         pg.press("Escape")
@@ -237,7 +237,7 @@ class GallerySignedIn(GalleryUi):
                 pg.shot("gallery-access-" + size)
                 pg.press("Escape")
                 pg.wait_for("!document.querySelector('.app-dialog')")
-                # Make private…
+                # Make signed-in only…
                 self.menu(pg, "campus-demo")
                 pg.click(".hm-gal-menu button[data-action=private]")
                 pg.wait_for("!!document.querySelector('.app-dialog .hm-gal-access')")
@@ -262,3 +262,46 @@ class GallerySignedIn(GalleryUi):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GalleryDuplicate(GalleryUi):
+    """FR-GAL-07 on its own server: Duplicate from the card menu (createGallery extraItems)."""
+
+    def hist(self, pg, d: str) -> None:
+        GalleryLoginOff.hist(self, pg, d)
+
+    def server_folder(self, project: str):
+        return GalleryLoginOff.server_folder(self, project)
+
+    def test_duplicate_lands_in_the_folder_and_leaves_undo_alone(self):
+        fid = api(self.base, "POST", "/api/v2/folders", {"name": "Dup wing"})["folder"]["id"]
+        with self.open(HOME, "d") as pg:
+            self.home(pg)
+            self.menu(pg, "sunday-demo")
+            pg.click(".hm-gal-menu button[data-action=move]")
+            pg.wait_for("!!document.querySelector('#hm-move-to')")
+            pg.js("(function (s) { s.value = %s; s.dispatchEvent(new Event('change')); })(document.querySelector('#hm-move-to')); 1" % q(fid))
+            self.dialog_ok(pg)
+            pg.wait_for("(function (el) { return el && el.closest('.hm-folder').dataset.folder === %s; })(document.querySelector('.hm-gal-card[data-project=sunday-demo]'))" % q(fid))
+            self.menu(pg, "sunday-demo")
+            self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=duplicate]').disabled"))
+            pg.click(".hm-gal-menu button[data-action=duplicate]")
+            pg.wait_for("!!document.querySelector('.app-dialog input')")
+            body = pg.js("document.querySelector('.app-dialog').textContent")
+            self.assertIn("draft inventory", body)
+            self.assertIn("share links and per-project access settings stay with the original", body)
+            self.assertNotIn("private", body.lower())
+            self.assertEqual(pg.js("document.querySelector('.app-dialog input').value"), "sunday-demo-copy")
+            self.dialog_ok(pg)
+            pg.wait_for("!!document.querySelector('.hm-gal-card[data-project=sunday-demo-copy]')", 10)
+            self.assertEqual(self.folder_of(pg, "sunday-demo-copy"), fid, "the copy sits next to the source")
+            self.assertEqual(self.server_folder("sunday-demo-copy"), fid)
+            pg.shot("gallery-duplicate-d")
+            # Undo steps back through the move only; the copy is not an undo step
+            self.hist(pg, "undo")
+            pg.wait_for("(function (el) { return el && el.closest('.hm-folder').dataset.folder === 'none'; })(document.querySelector('.hm-gal-card[data-project=sunday-demo]'))")
+            self.assertEqual(self.server_folder("sunday-demo-copy"), fid, "Undo leaves the copy alone")
+            self.assertTrue(pg.js("!!document.querySelector('.hm-gal-card[data-project=sunday-demo-copy]')"))
+            self.hist(pg, "redo")
+            pg.wait_for("(function (el) { return el && el.closest('.hm-folder').dataset.folder === %s; })(document.querySelector('.hm-gal-card[data-project=sunday-demo]'))" % q(fid))
+            self.assertEqual(pg.js("window.__fathomErrors || []"), [])

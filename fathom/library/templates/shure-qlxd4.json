@@ -1,0 +1,48 @@
+{
+  "id": "shure-qlxd4",
+  "manufacturer": "Shure",
+  "model": "QLXD4",
+  "name": "QLXD4",
+  "kind": "wireless_rx",
+  "brand": "shure",
+  "ru": 1,
+  "width": "half",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Antenna",
+      "dir": "in",
+      "medium": "rf",
+      "connector": "BNC",
+      "names": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "group": "XLR Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M"
+    },
+    {
+      "group": "Instrument Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    },
+    {
+      "group": "Network",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45"
+    }
+  ],
+  "tags": [
+    "wireless"
+  ],
+  "source_url": "https://www.shure.com/en-US/products/wireless-systems/qlx-d_digital_wireless/qlxd4",
+  "notes": "XLR output is switchable mic/line; the 1/4\" output is instrument/aux level."
+}

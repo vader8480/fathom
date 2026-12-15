@@ -16,12 +16,17 @@ volunteers.
 
 ![Fathom demo](docs/demo.png)
 
-- **App** (`/`): rooms, patch view (drag port to port), patch table, floor
+- **App** (`/`): rooms, patch view (drag port to port; racks fold into rack
+  cards with U slots and fan back out, group frames, system tabs, expand /
+  collapse all I/O), patch table, floor
   plans with device markers, rack elevations, schedules, inventory, imports,
   history, assistant. Works on desktop, iPad and phones; installable (PWA).
 - **Viewer** (`/p/<project>`): the rendered map per room, device pages (the
   QR target), read-only patch tables. Hover or tap a card for details, click
   to light every path it is part of.
+- **Device labels**: QR labels at true size for the Brady M511 (seven
+  cartridge sizes) or on Avery 5160 / 8160 Letter sheets (30 per page, with a
+  start position to reuse a partly used sheet), from Schedules › Labels.
 - **Builds**: dated packages (maps, schedules as CSV, label sheet, rack and
   floor-plan SVGs, device pages, QR codes, report, zip) for handing out.
 - **CLI**: everything from the terminal (`fathom build`, `fathom trace
@@ -191,20 +196,25 @@ writes schema 2 and keeps `project.v1.json`. `fathom migrate <project>`
 shows what changes.
 
 - **34 device kinds** in 7 disciplines (audio, video, lighting, network,
-  control, power, other) and **41 media** (Dante, analog, AES3, MADI, SDI,
+  control, power, other) and **43 media** (Dante, analog, AES3, MADI, OptoCore, Ultranet, SDI,
   HDMI, HDBaseT, NDI, ST 2110, DMX, sACN, Art-Net, RS-232, GPIO, power …),
   each with a colour and line style: `fathom vocab`.
 - Status `installed`, `planned`, `spare`, `retired`; builds and schedules
   can be cut to *as built* or *planned*.
-- **Equipment library**: 57 starter templates (consoles, stage boxes,
+- **Equipment library**: 76 built-in templates (consoles, stage boxes,
   wireless, amps, switchers, routers, cameras, projectors, lighting desks and
-  fixtures, switches, control processors …) with real port lists. Add your
+  fixtures, switches, control processors …) with real port lists, including
+  church staples checked against the manufacturer's published specs
+  (Behringer X32 Rack / Compact, S16, WING Rack; Allen & Heath SQ-6 / SQ-7;
+  Shure QLXD4 / SLXD4; ChamSys QuickQ 10 / 20 / 30; QSC K8.2 / K10.2 / K12.2;
+  PTZOptics Move 4K). Add your
   own globally (`<data>/library/*.json`), per project, or from a directory
   (`FATHOM_LIBRARY`). `fathom library list -q rio`.
 - **Device type presets**: *Add gear* opens on a searchable, grouped list of
-  27 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
+  30 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
   48-port switches, router/firewall, access point, server, NAS, KVM, media
-  converter, Dante/AES67 interface, stagebox, audio console, amplifier, DSP,
+  converter, Dante/AES67 interface, stage boxes (Dante, AES50, digital snake,
+  analog snake / multicore), audio console, amplifier, DSP,
   wireless mic receiver, IEM transmitter, video switcher, projector, display,
   camera, encoder/decoder, lighting console, dimmer/relay pack, DMX node —
   each with default ports and rack units. Picking one pre-fills a form (name,
@@ -212,6 +222,14 @@ shows what changes.
   The same presets are `Generic` templates in the library (`generic-ups`,
   `generic-switch-24`, …) and work as a `kind` in device CSV imports
   (`ups`, `pdu`, `network switch`, `access point` …). `GET /api/v2/presets`.
+- **Swap device**: give an existing device another template (*Swap…* in the
+  inspector, *Swap device…* on the device page and in the patch canvas menu)
+  and it keeps its id, name, room, rack spot, inventory, short code, notes and
+  network settings. A preview maps every port to the new model by id, name,
+  group and number, or signal type, checks each connection (direction,
+  medium, channels, connector) and lists connected ports without a match; you
+  pick a port, keep the old port or drop it with its cables before anything
+  changes. One undoable step; scenes follow. `POST …/devices/<id>/swap/preview`.
 - **Racks**: front and rear elevations in 10, 19, 21 or 23 inch widths with
   a form factor, a starting unit, a row, an empty weight and load and power
   limits. Accessories (blank and vent panels, shelves with up to four cells,
@@ -232,6 +250,22 @@ shows what changes.
   are adapted from [Rackula](https://github.com/RackulaLives/Rackula) (MIT),
   whose device data comes from the NetBox devicetype-library (CC0) and whose
   images mostly come from vastoholic/draw-io; see `THIRD_PARTY_NOTICES.md`.
+- **Patch table**: Blocks or Rows, sorted by map order, name, category or
+  most patched, with *Collapse all* (`c`), your own input and output columns
+  (*+ Column*; the values travel in the CSV) and a click on a cable's dot to
+  change its type. The patch canvas can draw right-angle wires (also in its
+  SVG export, `?wires=angles`).
+- **Inventory**: quantities (`device.count`, the same number the BOM uses),
+  tiles for units, gear value, in use and free to use, location chips with
+  counts and due dates for temporary locations, and a flag on units whose
+  asset tag or serial also appears in another project (*Double-booked* when
+  two projects have it installed; `GET /api/v2/inventory`).
+- **Duplicate project** (Settings › Project, or *Duplicate…* on a Home
+  project card): copies the model, files and exports into a new project in
+  the same folder, with fresh label codes and draft inventory. Share links,
+  history and per-project access settings are never copied; a members-only
+  project gives a members-only copy with no members, so only admins can
+  duplicate one.
 - **Project gallery**: Home › Projects groups projects into folders (shared
   by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
   signed-in only…* and *Who has access…*. Folders never change access and deleting
@@ -375,7 +409,7 @@ $FATHOM_DATA/
   projects/<name>/discovery-secrets.json     UniFi / SNMP / QRC credentials (mode 0600; excluded from the project file)
   projects/<name>/files/<att-id>/<file>      photos, documents, floor-plan sources and renders
   projects/<name>/history/                   index.jsonl, ops/<rev>.json, snap/<rev>.json
-  projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make private revoked
+  projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make signed-in only revoked
   projects/<name>/folder.json                the gallery folder the project is in
   builds/<name>/<YYYY-MM-DD_HHMMSS>_<slug>/  build packages (below)
 ```
@@ -446,9 +480,9 @@ python -m fathom serve --open
 Module map: `vocab.py` (kinds, media, disciplines), `schema.py` (model v2,
 migration, ops, validation), `project.py` / `history.py` / `users.py`
 (storage, revisions, logins), `gallery.py` (gallery folders, access summary,
-Make private), `plugins.py` + `parsers/` (importers),
+Make signed-in only), `plugins.py` + `parsers/` (importers),
 `merge.py` (0.2 merge + import overlay), `dedupe.py` (duplicate-device
-suggestions and merge plans), `library/` (templates; `library/rackula/catalog.json`
+suggestions and merge plans), `swap.py` (device swap / re-template plans), `library/` (templates; `library/rackula/catalog.json`
 is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
@@ -460,9 +494,10 @@ page), `parsers/rackula.py` (Rackula layouts and share links),
 `parsers/netbox_devicetype.py` (NetBox device-type YAML both ways),
 `parsers/mini_yaml.py` (stdlib YAML subset), `dmx.py`, `patch.py`, `trace.py`, `search.py`,
 `markdown.py` (SOP wiki renderer + sanitizer),
-`assistant.py` / `llm.py`, `layout.py` / `render_html.py` / `render_svg.py`
+`assistant.py` / `llm.py`, `photo_import.py` (inventory from receipt and equipment photos through the configured model; opt-in), `layout.py` / `render_html.py` / `render_svg.py`
 (maps, viewer pages, public SOP pages with the "Report a problem" sheet, QR sheets, report sections),
-`export.py` (builds, offline SOP bundle), `server.py` (WSGI app),
+`export.py` (builds, offline SOP bundle), `patch_svg.py` + `patch_frames.py`
+(patch canvas SVG with rack cards and frames), `server.py` (WSGI app),
 `static/` (app). Samples: `samples/rrc-littleton` (0.2 project),
 `samples/campus-demo` (three rooms, audio/video/lighting, every importer),
 `samples/floorplans` (one file per supported format). `tools/rackula_catalog.py
@@ -486,12 +521,14 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/drawer.js`, `js/drawer-core.js`, `css/drawer.css` | inspector drawer: docked / sheet / full, Esc order, `sel`/`sec`/`drawer` |
 | `js/search.js`, `js/search-core.js`, `css/search.css` | search palette, categories, recents, targets |
 | `js/home.js`, `js/home-core.js`, `css/home.css` | Home view (launchpad) |
-| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make private, Who has access, Undo / Redo, trash |
+| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make signed-in only, Who has access, Undo / Redo, trash |
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
+| `js/photo-import.js`, `js/photo-import-core.js`, `css/photo-import.css` | inventory import from photos: destination and consent, review and edit, apply (prefix `pi-`) |
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |
 | `js/page-rack.js`, `css/page-rack.css` | rack page: totals cards, elevation with faces / display / annotation, accessories table, export, QR, duplicate (prefix `rp-`) |
 | `js/patchview*.js`, `js/patchtable*.js`, `css/patchview.css`, `css/patchtable.css` | patch view and patch table |
+| `js/patch-frames-core.js` | patch canvas racks (rack cards with U slots, expand / drop ops), group frames, system tabs (pure; mirrored by `patch_frames.py`) |
 | `js/floorplan*.js`, `css/plan.css` | floor plans |
 | `js/rack-core.js` | rack geometry, accessories, shelves, totals and ops (pure) |
 | `js/rack-elevation.js`, `css/rack.css` | rack elevation: faces, images, annotations, accessories and shelf cells, drag and external drop, keys, block menu (prefix `rk-`) |
@@ -502,7 +539,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Discovery, SOPs |
-| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, presets, suggestions, assistant |
+| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |
 | `dev/*.html`, `dev/*-harness.js`, `dev/fixture-gen.js`, `dev/fixture-v2.json` | harnesses (index at `/static/dev/index.html`): patchview, patchtable, floorplan, rack, schedules, datatable, explorer, entity, drawer, search, feedback, wizard, rack-palette, rack-export |
 
 Tests: `tests/test_*.py` (backend, `unittest`), `tests/js/*.test.mjs`

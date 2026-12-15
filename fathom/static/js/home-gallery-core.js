@@ -61,7 +61,7 @@ export function folderGroups(projects, folders, current) {
   return groups.filter(function (g) { return g.id || g.cards.length; });
 }
 
-// Whether "Make private" can mean anything here (mirrors gallery.make_private_support).
+// Whether "Make signed-in only" can mean anything here (mirrors gallery.make_private_support).
 export function privateSupport(session) {
   const s = session || {};
   if (!s.auth_enabled) {
@@ -106,6 +106,31 @@ export function cardMenu(card, session, extra) {
   items.push({ key: 'trash', label: 'Move to trash\u2026', danger: true, disabled: !!trash, reason: trash });
   return items;
 }
+
+// Duplicate (FR-GAL-07), passed to cardMenu as an extra item by home.js. The copy needs the editor
+// role on the project and, with sign-in on, the server-wide editor role (it creates a project).
+// guess: the first free "<name>-copy[-n]".
+export function duplicateItem(card, session, taken) {
+  const role = str(card && card.role) || 'viewer';
+  const used = {};
+  arr(taken).forEach(function (n) { used[str(n)] = true; });
+  const base = str(card && card.name);
+  let guess = base + '-copy';
+  for (let i = 2; used[guess]; i++) guess = base + '-copy-' + i;
+  let reason = '';
+  if (!atLeast(role, 'editor')) reason = 'Duplicating needs the editor role on this project.';
+  else if (!atLeast(serverRole(session), 'editor')) reason = 'Creating projects needs the editor role on this server.';
+  else if (card.members_only === true && serverRole(session) !== 'admin') reason = MEMBERS_ONLY_DUP;
+  return { key: 'duplicate', label: 'Duplicate\u2026', disabled: !!reason, reason: reason, guess: guess,
+    notice: card.members_only === true ? MEMBERS_ONLY_COPY : '' };
+}
+
+const MEMBERS_ONLY_DUP = 'Only admins can duplicate a members-only project: the copy is members-only too and starts with no members.';
+const MEMBERS_ONLY_COPY = 'This project is members-only, so the copy is members-only too and starts with no members: only admins can open it until you add members.';
+
+// What the copy gets and what stays behind, for the prompt and the toast.
+export const DUPLICATE_NOTE = 'The copy gets the model and files, lands in the same folder and starts with draft inventory. ' +
+  'History, share links and per-project access settings stay with the original; devices get new label codes.';
 
 // ---------------------------------------------------------------- undo / redo (FR-GAL-06)
 // Organisational actions only: folder create / rename / delete, Move to, Move to trash and
@@ -309,7 +334,7 @@ export function accessLines(a) {
   return lines;
 }
 
-// The Make private confirmation: exactly what changes and what does not.
+// The Make signed-in only confirmation: exactly what changes and what does not.
 // {head, links: [text], notes: [text]}.
 export function privateConfirm(a) {
   a = a || {};

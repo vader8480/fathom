@@ -885,6 +885,36 @@
       "ip": false,
       "connector": "barrel",
       "short": "DC"
+    },
+    "optocore": {
+      "label": "OptoCore · fiber",
+      "color": "#0891b2",
+      "dash": "12 2 2 2",
+      "width": 1.6,
+      "arrow": false,
+      "discipline": "audio",
+      "carries": [
+        "audio",
+        "video",
+        "control"
+      ],
+      "ip": false,
+      "connector": "opticalCON",
+      "short": "OPTO"
+    },
+    "ultranet": {
+      "label": "Ultranet · Cat5e",
+      "color": "#a5b4fc",
+      "dash": "2 2 6 2",
+      "width": 1.5,
+      "arrow": true,
+      "discipline": "audio",
+      "carries": [
+        "audio"
+      ],
+      "ip": false,
+      "connector": "RJ45",
+      "short": "ULTRA"
     }
   },
   "disciplines": {

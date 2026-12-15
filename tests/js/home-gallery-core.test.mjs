@@ -1,5 +1,5 @@
 // HOME gallery: js/home-gallery-core.js (SPEC §6.13.7a, FR-GAL-01..06): folder groups, the card menu and its
-// reasons, the privacy badge, Move to choices and the access / Make private wording.
+// reasons, the privacy badge, Move to choices and the access / Make signed-in only wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './fixtures/helpers.mjs';
@@ -48,7 +48,7 @@ T('privacyBadge', () => {
   assert.equal(mod.privacyBadge(c, { auth_enabled: false }).key, 'open');
 });
 
-T('cardMenu: order, role reasons, Make private only where supported, extra items slot in', () => {
+T('cardMenu: order, role reasons, Make signed-in only only where supported, extra items slot in', () => {
   const [a, b, c] = mod.folderGroups(PROJECTS, [], '')[0].cards;
   const m = mod.cardMenu(a, SIGNED_IN);
   assert.deepEqual(m.map((x) => x.key), ['open', 'move', 'private', 'access', 'trash']);
@@ -184,4 +184,24 @@ T('trashCards: retention countdown from trashed_at', () => {
   assert.equal(c[0].note, 'Deleted for good in 16 days.');
   assert.equal(c[0].counts, '1 room \u00b7 2 devices');
   assert.match(mod.trashCards([{ dir: 'x', trashed_at: '' }], 30, now)[0].note, /until an admin deletes/);
+});
+
+T('duplicateItem: roles, members-only notice, free name; slots into cardMenu (FR-GAL-07)', () => {
+  const on = (role) => ({ auth_enabled: true, user: { role: role } });
+  const card = { name: 'a', title: 'A', role: 'editor', share_links: 0 };
+  const it = mod.duplicateItem(card, on('editor'), ['a', 'a-copy']);
+  assert.deepEqual([it.key, it.disabled, it.guess, it.notice], ['duplicate', false, 'a-copy-2', '']);
+  assert.match(mod.duplicateItem(Object.assign({}, card, { role: 'viewer' }), on('editor'), []).reason, /editor role on this project/);
+  assert.match(mod.duplicateItem(card, on('viewer'), []).reason, /editor role on this server/);
+  const mo = Object.assign({}, card, { members_only: true });
+  const ed = mod.duplicateItem(mo, on('editor'), []);
+  assert.equal(ed.disabled, true);
+  assert.match(ed.reason, /Only admins/);
+  const ad = mod.duplicateItem(Object.assign({}, mo, { role: 'admin' }), on('admin'), []);
+  assert.equal(ad.disabled, false);
+  assert.match(ad.notice, /members-only too and starts with no members/);
+  assert.equal(mod.duplicateItem(mo, {}, []).disabled, false, 'sign-in off: everyone is admin');
+  const keys = mod.cardMenu(card, on('editor'), [it]).map((x) => x.key);
+  assert.deepEqual(keys.slice(0, 3), ['open', 'move', 'duplicate']);
+  assert.doesNotMatch(mod.DUPLICATE_NOTE + ad.notice, /\bprivate\b/i);
 });

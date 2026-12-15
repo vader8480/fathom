@@ -1,0 +1,22 @@
+{
+  "about": "plan_units contract for inventory photo import: fathom/photo_import.py plan_units and fathom/static/js/photo-import-core.js planUnits must agree. Units with distinct serials or asset tags become separate devices (count 1); only the identical remainder is grouped into one device with count.",
+  "plan_units": [
+    {"name": "single", "item": {"quantity": 1}, "units": [{"serial": "", "asset_tag": "", "count": 1}]},
+    {"name": "grouped", "item": {"quantity": 4}, "units": [{"serial": "", "asset_tag": "", "count": 4}]},
+    {"name": "all serialised", "item": {"quantity": 2, "serials": ["S1", "S2"]},
+     "units": [{"serial": "S1", "asset_tag": "", "count": 1}, {"serial": "S2", "asset_tag": "", "count": 1}]},
+    {"name": "serials plus identical rest", "item": {"quantity": 6, "serials": ["S1", "S2"]},
+     "units": [{"serial": "S1", "asset_tag": "", "count": 1}, {"serial": "S2", "asset_tag": "", "count": 1}, {"serial": "", "asset_tag": "", "count": 4}]},
+    {"name": "more serials than quantity raises quantity", "item": {"quantity": 1, "serials": ["S1", "S2", "S3"]},
+     "units": [{"serial": "S1", "asset_tag": "", "count": 1}, {"serial": "S2", "asset_tag": "", "count": 1}, {"serial": "S3", "asset_tag": "", "count": 1}]},
+    {"name": "serials and asset tags pair by position", "item": {"quantity": 3, "serials": ["S1"], "asset_tags": ["A1", "A2"]},
+     "units": [{"serial": "S1", "asset_tag": "A1", "count": 1}, {"serial": "", "asset_tag": "A2", "count": 1}, {"serial": "", "asset_tag": "", "count": 1}]},
+    {"name": "duplicate and blank serials collapse", "item": {"quantity": 2, "serials": ["S1", " S1 ", ""]},
+     "units": [{"serial": "S1", "asset_tag": "", "count": 1}, {"serial": "", "asset_tag": "", "count": 1}]},
+    {"name": "comma separated serial text", "item": {"quantity": 2, "serials": "S1, S2"},
+     "units": [{"serial": "S1", "asset_tag": "", "count": 1}, {"serial": "S2", "asset_tag": "", "count": 1}]},
+    {"name": "bad quantity is one", "item": {"quantity": "lots"}, "units": [{"serial": "", "asset_tag": "", "count": 1}]},
+    {"name": "zero quantity is one", "item": {"quantity": 0}, "units": [{"serial": "", "asset_tag": "", "count": 1}]},
+    {"name": "quantity is capped", "item": {"quantity": 9999}, "units": [{"serial": "", "asset_tag": "", "count": 500}]}
+  ]
+}

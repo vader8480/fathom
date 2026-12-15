@@ -1,5 +1,5 @@
 // Home project gallery (SPEC §6.13.7a, FR-GAL-01..06): project cards grouped by folder, a ⋯ menu
-// per card (Open, Move to…, Make private…, Who has access…, Move to trash…), folder actions (New
+// per card (Open, Move to…, Make signed-in only…, Who has access…, Move to trash…), folder actions (New
 // folder…, Rename…, Delete…), Undo / Redo of those organisational actions and, for admins, the
 // trash with Restore. The server decides every permission; the menu only explains it up front.
 // Data shaping lives in home-gallery-core.js.

@@ -472,12 +472,33 @@ function rowKey(kind, r) {
 
 function money(v) { return v === '' || v == null ? '' : Number(v).toFixed(2); }
 
-// Device label presets (Brady M511 cartridge sizes, §5.8 GET /api/v2/labels/presets).
+// Device label presets (Brady M511 cartridges and sheet stock, §5.8 GET /api/v2/labels/presets).
 // Fetched once per page; api.request is the generic helper (api.js is not ours to extend).
 let LABEL_PRESETS = null;
 
 export function presetOptionText(p) {
   return p.label + ' \u2014 ' + Number(p.width_mm) + '\u00d7' + Number(p.height_mm) + ' mm';
+}
+
+const PRESET_GROUPS = [['brady-m511', 'Brady M511 cartridges'], ['sheet', 'Sheet labels (laser / inkjet)']];
+
+// [{label, presets}] in PRESET_GROUPS order; presets without a known printer join the first group.
+export function labelPresetGroups(presets) {
+  const groups = PRESET_GROUPS.map(function (g) { return {printer: g[0], label: g[1], presets: []}; });
+  (presets || []).forEach(function (p) {
+    const g = groups.filter(function (x) { return x.printer === p.printer; })[0] || groups[0];
+    g.presets.push(p);
+  });
+  return groups.filter(function (g) { return g.presets.length; });
+}
+
+// ?skip= for a sheet preset: start position 1..per_page → positions left empty; 0 for cartridges or bad input.
+export function labelSkip(preset, start) {
+  if (!preset || !preset.sheet) return 0;
+  const n = parseInt(start, 10);
+  const per = Number(preset.sheet.per_page) || 1;
+  if (!(n >= 1)) return 0;
+  return Math.min(n, per) - 1;
 }
 
 function fetchLabelPresets(api) {
@@ -504,8 +525,8 @@ export function mount(el, ctx) {
   const ROUTED = !!(r0 && r0.view === 'schedules' && typeof ctx.navigateRoute === 'function' && typeof ctx.setParams === 'function');
   const S = {kind: (ROUTED && kindOf(r0.tab)) || 'cables', room: 'current', state: 'all', data: {}, gen: 0, reqId: 0,
     preview: null, rows: [], byId: {}, hl: null, pending: false,
-    // Device labels (Brady M511): preset id, scope all|room|selected, selected device ids, picker filter.
-    dl: {preset: '', scope: 'all', sel: {}, filter: '', error: ''}};
+    // Device labels: preset id, scope all|room|selected, selected device ids, picker filter, sheet start position.
+    dl: {preset: '', scope: 'all', sel: {}, filter: '', error: '', start: 1}};
   const offs = [];
   let table = null;
   let lastPick = null;
@@ -1107,10 +1128,16 @@ export function mount(el, ctx) {
     body.appendChild(grid);
   }
 
-  // ------------------------------------------------- device labels (Brady M511)
+  // ------------------------------------- device labels (Brady M511, Avery sheets)
   // Section "Device labels" under the cable-label controls: preset, scope (all /
-  // this room / selected devices) and plain links to the html, zip and csv
-  // formats of GET …/labels/devices. State lives in S.dl so re-renders keep it.
+  // this room / selected devices), the start position on a sheet, and plain links
+  // to the html, zip and csv formats of GET …/labels/devices. State lives in S.dl
+  // so re-renders keep it.
+  function dlPreset() {
+    const ps = (LABEL_PRESETS && LABEL_PRESETS.presets) || [];
+    return ps.filter(function (p) { return p.id === S.dl.preset; })[0] || null;
+  }
+
   function dlAllDevices() {
     return list(doc().devices).filter(function (d) { return d && d.id != null && !d.auto; });
   }
@@ -1143,6 +1170,8 @@ export function mount(el, ctx) {
     const scope = dlScope();
     if (scope === 'room') q.room = room();
     else if (scope === 'selected') q.devices = dlSelected().join(',');
+    const skip = format === 'csv' ? 0 : labelSkip(dlPreset(), S.dl.start);
+    if (skip) q.skip = skip;
     return q;
   }
 
@@ -1160,7 +1189,7 @@ export function mount(el, ctx) {
   function deviceLabelsSection() {
     const rooms = byId(doc().rooms);
     const curRoom = room();
-    const presetSel = h('select', {id: 'sch-dl-preset', 'aria-label': 'Label size (Brady M511 cartridge)', title: 'Brady M511 cartridge size'});
+    const presetSel = h('select', {id: 'sch-dl-preset', 'aria-label': 'Label size (Brady M511 cartridge or sheet)', title: 'Brady M511 cartridge or sheet label stock'});
     const scopeSel = h('select', {id: 'sch-dl-scope', 'aria-label': 'Which devices to label'}, [
       h('option', {value: 'all', text: 'All devices'}),
       h('option', {value: 'room', text: curRoom === '*' ? 'This room' : 'This room (' + roomName(rooms, curRoom) + ')', disabled: curRoom === '*'}),
@@ -1177,11 +1206,17 @@ export function mount(el, ctx) {
     const pickAll = h('button', {type: 'button', class: 'sch-btn sch-dl-all', text: 'Select shown'});
     const pickNone = h('button', {type: 'button', class: 'sch-btn sch-dl-none', text: 'Clear'});
     const pick = h('div', {class: 'sch-dl-pick', hidden: dlScope() !== 'selected'}, [h('div', {class: 'sch-dl-row'}, [filter, pickAll, pickNone]), listEl]);
-    const note = h('p', {class: 'sch-hint sch-dl-note', text: 'Print-ready artwork at exact size for the Brady M511: import the SVG/PNG files from the ZIP into Brady Express Labels or Brady Workstation, or print the preview at 100 %. The CSV is for Brady Workstation data import.'});
+    const startIn = h('input', {id: 'sch-dl-start', type: 'number', min: '1', step: '1', inputmode: 'numeric', value: String(S.dl.start || 1),
+      'aria-describedby': 'sch-dl-start-hint',
+      oninput: function () { S.dl.start = startIn.value; renderLinks(); }});
+    const startHint = h('span', {id: 'sch-dl-start-hint', class: 'sch-hint'});
+    const startRow = h('label', {class: 'sch-dl-row sch-dl-start', hidden: true}, [h('span', {text: 'Start at label'}), startIn, startHint]);
+    const note = h('p', {class: 'sch-hint sch-dl-note'});
     const err = h('p', {class: 'sch-error-note', role: 'status', hidden: true});
     const section = h('section', {class: 'sch-devlabels', 'aria-labelledby': 'sch-dl-title'}, [
       h('h3', {id: 'sch-dl-title', text: 'Device labels'}),
       h('div', {class: 'sch-dl-row sch-dl-controls'}, [presetSel, scopeSel, count]),
+      startRow,
       pick,
       h('div', {class: 'sch-dl-row sch-dl-actions'}, [preview, zip, csv]),
       err, note,
@@ -1228,6 +1263,19 @@ export function mount(el, ctx) {
         }
       });
       pick.hidden = dlScope() !== 'selected';
+      const p = dlPreset();
+      const sheet = p && p.sheet;
+      startRow.hidden = !sheet;
+      if (sheet) {
+        startIn.max = String(sheet.per_page);
+        const skip = labelSkip(p, S.dl.start);
+        startHint.textContent = 'of ' + sheet.per_page + ' (left to right, top to bottom)' + (skip ? '; ' + skip + ' left empty' : '');
+        note.textContent = 'Prints on ' + p.parts.map(function (x) { return 'Avery ' + x; }).join(' / ') + ' sheets: open the preview and print on Letter paper at 100 % ' +
+          '(\u201cActual size\u201d, margins None). Set the start label to reuse a partly used sheet. Try a plain-paper test page first. ' +
+          'The ZIP holds the printable page, one SVG per sheet and per device, and the CSV.';
+      } else {
+        note.textContent = 'Print-ready artwork at exact size for the Brady M511: import the SVG/PNG files from the ZIP into Brady Express Labels or Brady Workstation, or print the preview at 100 %. The CSV is for Brady Workstation data import.';
+      }
     }
 
     function toggle(li) {
@@ -1268,8 +1316,10 @@ export function mount(el, ctx) {
       presetSel.disabled = false;
       const ids = j.presets.map(function (p) { return p.id; });
       if (!S.dl.preset || ids.indexOf(S.dl.preset) < 0) S.dl.preset = ids.indexOf(j.default) >= 0 ? j.default : ids[0];
-      j.presets.forEach(function (p) {
-        presetSel.appendChild(h('option', {value: p.id, text: presetOptionText(p), selected: p.id === S.dl.preset}));
+      labelPresetGroups(j.presets).forEach(function (g) {
+        presetSel.appendChild(h('optgroup', {label: g.label}, g.presets.map(function (p) {
+          return h('option', {value: p.id, text: presetOptionText(p), selected: p.id === S.dl.preset});
+        })));
       });
       presetSel.value = S.dl.preset;
       renderLinks();

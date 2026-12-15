@@ -119,6 +119,11 @@ export function cardLayout(device, opts) {
   const showUnconnected = opts.showUnconnected !== false;
   const expanded = !!opts.expanded;
   const maxRows = opts.maxRows || g.maxRows;
+  if (opts.collapsed) {
+    // I/O collapsed to the header: wires land on the header anchors.
+    return {w: g.cardW, h: g.headerH + 4, rows: [], hidden: {left: 0, right: 0, io: 0}, more: {}, ioTop: null, colRows: 0,
+      geom: g, total: portsOf(device).length, collapsed: true};
+  }
   const cols = {left: [], right: [], both: []};
   portsOf(device).forEach(function (p) {
     const side = p.dir === 'in' ? 'left' : (p.dir === 'out' ? 'right' : 'both');
@@ -169,15 +174,17 @@ export function cardLayout(device, opts) {
 
 // ---------------------------------------------------------------- anchors & wires
 
-function findRow(card, portId) {
+// A rack card (patch-frames-core) carries one slot row per member device, keyed by device id.
+function findRow(card, portId, deviceId) {
+  if (card.slotRows && deviceId != null && deviceId !== card.id) return card.slotRows[deviceId] || null;
   const rows = card.layout.rows;
   for (let i = 0; i < rows.length; i++) if (rows[i].port.id === portId) return rows[i];
   return null;
 }
 
-export function portAnchor(card, portId, side) {
+export function portAnchor(card, portId, side, deviceId) {
   const g = card.layout.geom || GEOM;
-  const row = portId == null ? null : findRow(card, portId);
+  const row = portId == null && deviceId == null ? null : findRow(card, portId, deviceId);
   if (!row) {
     const s = side === 'left' ? 'left' : 'right';
     return {x: s === 'left' ? card.x : card.x + card.w, y: card.y + g.headerH / 2, side: s, header: true};
@@ -195,7 +202,35 @@ export function wireControls(a, b) {
   };
 }
 
-export function wirePath(a, b) {
+export const WIRE_STUB = 16;
+
+// Right-angle ("schematic") route: leave each port horizontally by WIRE_STUB, then run
+// horizontal / vertical segments. Facing ports meet at a shared vertical midway; ports on the
+// same edge loop out past the further one; ports facing away from each other jog through the
+// vertical middle.
+export function wireCorners(a, b) {
+  const ax = a.side === 'left' ? a.x - WIRE_STUB : a.x + WIRE_STUB;
+  const bx = b.side === 'left' ? b.x - WIRE_STUB : b.x + WIRE_STUB;
+  let mid;
+  if (a.side !== b.side && (a.side === 'right' ? ax <= bx : ax >= bx)) {
+    const mx = (ax + bx) / 2;
+    mid = [{x: mx, y: a.y}, {x: mx, y: b.y}];
+  } else if (a.side === b.side) {
+    const mx = a.side === 'right' ? Math.max(ax, bx) : Math.min(ax, bx);
+    mid = [{x: mx, y: a.y}, {x: mx, y: b.y}];
+  } else {
+    const my = (a.y + b.y) / 2;
+    mid = [{x: ax, y: a.y}, {x: ax, y: my}, {x: bx, y: my}, {x: bx, y: b.y}];
+  }
+  const pts = [{x: a.x, y: a.y}].concat(mid, [{x: b.x, y: b.y}]);
+  return pts.filter(function (p, i) { return i === 0 || p.x !== pts[i - 1].x || p.y !== pts[i - 1].y; });
+}
+
+// style: 'curves' (default) or 'angles'.
+export function wirePath(a, b, style) {
+  if (style === 'angles') {
+    return wireCorners(a, b).map(function (p, i) { return (i ? 'L ' : 'M ') + r1(p.x) + ' ' + r1(p.y); }).join(' ');
+  }
   const c = wireControls(a, b);
   return 'M ' + r1(a.x) + ' ' + r1(a.y) + ' C ' + r1(c.c1.x) + ' ' + r1(c.c1.y) + ' ' + r1(c.c2.x) + ' ' +
     r1(c.c2.y) + ' ' + r1(b.x) + ' ' + r1(b.y);
@@ -218,9 +253,14 @@ function segDist(p, a, b) {
   return Math.sqrt(x * x + y * y);
 }
 
-export function wireDistance(wire, pt) {
+export function wireDistance(wire, pt, style) {
   const a = wire.a, b = wire.b, c = wireControls(a, b);
   let prev = a, best = Infinity;
+  if (style === 'angles') {
+    const pts = wireCorners(a, b);
+    for (let j = 1; j < pts.length; j++) best = Math.min(best, segDist(pt, pts[j - 1], pts[j]));
+    return best;
+  }
   for (let i = 1; i <= 24; i++) {
     const p = bezierAt(a, c.c1, c.c2, b, i / 24);
     const d = segDist(pt, prev, p);
@@ -239,11 +279,14 @@ function pickSide(card, row, other, defSide) {
   return ox > cx ? 'right' : 'left';
 }
 
-export function wireAnchors(fromCard, fromPort, toCard, toPort) {
-  const fr = fromPort == null ? null : findRow(fromCard, fromPort);
-  const tr = toPort == null ? null : findRow(toCard, toPort);
-  const a = portAnchor(fromCard, fr ? fromPort : null, pickSide(fromCard, fr, toCard, 'right'));
-  const b = portAnchor(toCard, tr ? toPort : null, pickSide(toCard, tr, fromCard, 'left'));
+// fromDev / toDev (optional) name the devices when a card stands in for several (a collapsed rack).
+export function wireAnchors(fromCard, fromPort, toCard, toPort, fromDev, toDev) {
+  const fs = fromCard.slotRows && fromDev != null && fromDev !== fromCard.id;
+  const ts = toCard.slotRows && toDev != null && toDev !== toCard.id;
+  const fr = fs ? findRow(fromCard, fromPort, fromDev) : (fromPort == null ? null : findRow(fromCard, fromPort));
+  const tr = ts ? findRow(toCard, toPort, toDev) : (toPort == null ? null : findRow(toCard, toPort));
+  const a = portAnchor(fromCard, fr ? fromPort : null, pickSide(fromCard, fr, toCard, 'right'), fr && fs ? fromDev : undefined);
+  const b = portAnchor(toCard, tr ? toPort : null, pickSide(toCard, tr, fromCard, 'left'), tr && ts ? toDev : undefined);
   return {a: a, b: b};
 }
 
@@ -346,7 +389,8 @@ export function buildScene(doc, overlay, vocab, filter, opts) {
     const ext = !primary[d.id] && !!ghosts[d.id];
     if (!primary[d.id] && !ext) return;
     const layout = cardLayout(d, {connected: connected[d.id] || new Set(), labels: labelsAll[d.id] || {},
-      showUnconnected: showUnconnected, expanded: has(expanded, d.id), maxRows: opts.maxRows, geom: opts.geom});
+      showUnconnected: showUnconnected, expanded: has(expanded, d.id), collapsed: has(opts.collapsed, d.id),
+      maxRows: opts.maxRows, geom: opts.geom});
     let pos = null;
     if (d.patch && num(d.patch.x) && num(d.patch.y)) pos = d.patch;
     else if (positions[d.id]) pos = positions[d.id];
@@ -454,7 +498,8 @@ export function updateWires(scene, deviceIds) {
       if (seen[wid]) return;
       seen[wid] = true;
       const w = scene.wireById[wid];
-      const an = wireAnchors(scene.cardById[w.from.device], w.from.port, scene.cardById[w.to.device], w.to.port);
+      const an = wireAnchors(scene.cardById[w.from.device], w.from.port, scene.cardById[w.to.device], w.to.port,
+        w.from.device, w.to.device);
       w.a = an.a; w.b = an.b;
       out.push(w);
     });

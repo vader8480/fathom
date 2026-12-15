@@ -19,6 +19,7 @@ import { createTable, openTableDialog } from './datatable.js';
 import { inlineError, reviewBadge, confirmScope, skeleton, emptyState } from './feedback.js';
 import { bulkAdd } from './wizard.js';
 import { fetchDuplicates, openMergeDialog } from './merge-ui.js';
+import { openSwapDialog } from './swap-ui.js';
 import { openTraceDrawer } from './trace-ui.js';
 import { pagesForDevice } from './views-sop.js';
 import { channelLabel, groupOf, GROUPS, sortChannels } from './console-core.js';
@@ -418,6 +419,7 @@ export function mount(el, ctxIn) {
     const overflow = [];
     if (!ro()) overflow.push({ key: 'duplicate', label: 'Duplicate', run: function () { duplicate(d); } });
     if (!ro() && ctx.api) overflow.push({ key: 'merge', label: 'Merge\u2026', run: function () { merge(d); } });
+    if (!ro() && ctx.api) overflow.push({ key: 'swap', label: 'Swap device\u2026', run: function () { openSwapDialog(ctx, d.id); } });
     if (ctx.api && typeof ctx.api.qrUrl === 'function') overflow.push({ key: 'qr', label: 'QR code', href: ctx.api.qrUrl(ctx.project, d.id), target: '_blank' });
     if (!ro()) {
       if (overflow.length) overflow.push({ separator: true });

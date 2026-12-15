@@ -10,6 +10,7 @@ import {
   sectionCards, roomCards, recentStrip, recentInput, recentKey, projectTitle, RECENT_TYPES,
 } from './home-core.js';
 import { createGallery } from './home-gallery.js';
+import { duplicateItem, DUPLICATE_NOTE } from './home-gallery-core.js';
 
 const LEDE = 'Fathom documents this venue\'s audio, video and lighting: what is installed, where it is, and how it is wired.';
 const RECENT_GLYPH = { device: '\u25EB', room: '\u25A3', rack: '\u25A3', page: '\u2611' };
@@ -192,7 +193,31 @@ export function mount(el, ctx) {
     go: function (name) { go(ctx, projectRoute(name)); },
     refresh: function () { schedule(); },
     trashHref: function () { return hrefFor(ctx, { view: 'settings', tab: 'trash', query: {} }); },
+    extraItems: function (card) {
+      if (!ctx.api || typeof ctx.api.duplicateProject !== 'function') return null;
+      const taken = (ctx.projects || []).map(function (p) { return p && (p.name || p); });
+      const it = duplicateItem(card, ctx.session || {}, taken);
+      it.run = function () { duplicateFrom(card, it.guess, it.notice); };
+      return [it];
+    },
   });
+
+  function duplicateFrom(card, guess, notice) {
+    if (typeof ctx.prompt !== 'function') return;
+    ctx.prompt('Name of the copy (letters, digits, dot, dash, underscore). ' + DUPLICATE_NOTE + (notice ? ' ' + notice : ''), guess,
+      { title: 'Duplicate ' + (card.title || card.name), ok: 'Duplicate' }).then(function (v) {
+      if (v === null || v === undefined) return;
+      const n = String(v).trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) { toast('Use letters, digits, dot, dash or underscore', 'warn'); return; }
+      ctx.api.duplicateProject(card.name, { name: n, title: card.title && card.title !== card.name ? card.title + ' (copy)' : '' }).then(function (r) {
+        toast('Copied ' + (card.title || card.name) + ' to ' + ((r && r.name) || n) + ' (draft inventory)', 'ok');
+        gallery.reload();
+      }, function (e) {
+        toast('Could not duplicate ' + (card.title || card.name) + ': ' + ((e && e.message) || e), 'err');
+      });
+    });
+  }
+  function toast(msg, kind) { if (typeof ctx.toast === 'function') ctx.toast(msg, kind); }
 
   function render() {
     pending = false;
