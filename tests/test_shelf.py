@@ -1,6 +1,6 @@
 """Equipment shelf (SPEC FR-SHELF, §4.14, §5.17): org-wide inventory outside every project, live
 allocations from ``device.inventory.item`` × ``device.count``, draft exclusion, conflicts,
-placement into a project, roles and private-project redaction."""
+placement into a project, roles and redaction of projects the caller has no access to."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ import contextlib
 import json
 import threading
 import unittest
+from unittest import mock
+
+from fathom import users
 
 try:
     from _helpers import basic, call, get_app, install_project, install_sunday, jbody, requires, sunday_doc, temp_data_dir
@@ -25,15 +28,24 @@ def _h(user=None):
     return h
 
 
-def _doc(mode=None, private=False, devices=None):
+def _doc(mode=None, devices=None):
     doc = sunday_doc()
     if mode:
         doc["settings"]["inventory_mode"] = mode
-    if private:
-        doc["settings"]["private"] = True
     if devices is not None:
         doc["devices"] = devices
     return doc
+
+
+def _without_access(*projects):
+    """Stand-in for a stricter ``users.effective_role`` (no role on ``projects`` unless admin or
+    invited per project): the shelf must take every visibility decision from that one function."""
+    def role(user, project=""):
+        r = users.effective_role(user, project)
+        if project in projects and r != "admin" and project not in ((user or {}).get("projects") or {}):
+            return ""
+        return r
+    return mock.patch("fathom.shelf.effective_role", role)
 
 
 def _placed(dev_id, item, count=None, status=None, room="main"):
@@ -145,13 +157,13 @@ class ShelfModule(unittest.TestCase):
             self.assertEqual((rows[pool["id"]]["allocated"], rows[pool["id"]]["available"], rows[pool["id"]]["conflict"]), (11, -1, "over_allocated"))
             self.assertEqual(S.listing(admin)["totals"]["conflicts"], 2)
 
-    def test_private_projects_are_folded_into_hidden(self):
+    def test_inaccessible_projects_are_folded_into_hidden(self):
         S = self.S
-        with temp_data_dir() as data:
+        with temp_data_dir() as data, _without_access("secret-gala", "secret-draft"):
             pool = S.create_item({"name": "SM58", "quantity": 10})
             install_project(data, "open", _doc(devices=[_placed("mics", pool["id"], count=2)]))
-            install_project(data, "secret-gala", _doc(private=True, devices=[_placed("gala-mics", pool["id"], count=3)]))
-            install_project(data, "secret-draft", _doc(mode="draft", private=True, devices=[_placed("m", pool["id"], count=1)]))
+            install_project(data, "secret-gala", _doc(devices=[_placed("gala-mics", pool["id"], count=3)]))
+            install_project(data, "secret-draft", _doc(mode="draft", devices=[_placed("m", pool["id"], count=1)]))
             editor = {"username": "eve", "role": "editor", "projects": {}}
             a = S.listing(editor)["items"][0]["allocation"]
             self.assertEqual((a["allocated"], a["available"], a["hidden"], a["draft"]), (5, 5, 3, 0), "hidden units still count against availability")
@@ -280,10 +292,10 @@ class ShelfApi(unittest.TestCase):
             st, _, err = self.req("DELETE", "/api/v2/shelf/items/" + unit["id"], user="ada")
             self.assertEqual((st, err["code"], err["details"]), (409, "in_use", {"units": 2}))
 
-    def test_private_project_names_never_leak(self):
-        with self.env() as data:
+    def test_inaccessible_project_names_never_leak(self):
+        with self.env() as data, _without_access("board-retreat"):
             _, _, pool = self.req("POST", "/api/v2/shelf/items", {"name": "SM58", "quantity": 4})
-            install_project(data, "board-retreat", _doc(private=True, devices=[_placed("retreat-mics", pool["id"], count=3)]))
+            install_project(data, "board-retreat", _doc(devices=[_placed("retreat-mics", pool["id"], count=3)]))
             for user in ("eve", "vic", "pat"):
                 st, _, body = call(self.app, "GET", "/api/v2/shelf", None, _h(user))
                 self.assertEqual(st, 200)
@@ -296,7 +308,7 @@ class ShelfApi(unittest.TestCase):
             self.assertEqual((st, err["details"]["available"]), (409, 1))
             self.assertNotIn("board-retreat", json.dumps(err))
             _, _, out = self.req("GET", "/api/v2/shelf/items/" + pool["id"], user="ada")
-            self.assertEqual([d["project"] for d in out["allocation"]["deployments"]], ["board-retreat"], "admins see private projects")
+            self.assertEqual([d["project"] for d in out["allocation"]["deployments"]], ["board-retreat"], "admins see every project")
 
     def test_stable_link(self):
         with self.env():

@@ -353,7 +353,7 @@ _SCAN_CACHE: Dict[str, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
 
 
 def _scan_project(name: str) -> Optional[Dict[str, Any]]:
-    """{title, mode, private, rows: [{item, count, device, name, room, status}]} for one project, cached on mtime."""
+    """{title, mode, rows: [{item, count, device, name, room, status}]} for one project, cached on mtime."""
     pf = find_project_file(projects_root() / name)
     if pf is None:
         return None
@@ -383,8 +383,7 @@ def _scan_project(name: str) -> Optional[Dict[str, Any]]:
         rows.append({"item": iid, "count": device_count(d), "device": str(d.get("id") or ""), "name": str(d.get("name") or ""),
                      "room": str(d.get("room") or ""), "status": str(d.get("status") or "installed")})
     out = {"title": str((raw.get("meta") or {}).get("title") or "") if isinstance(raw.get("meta"), dict) else "",
-           "mode": "draft" if settings.get("inventory_mode") == "draft" else "live",
-           "private": settings.get("private") is True, "rows": rows}
+           "mode": "draft" if settings.get("inventory_mode") == "draft" else "live", "rows": rows}
     with _SCAN_LOCK:
         if len(_SCAN_CACHE) > 512:
             _SCAN_CACHE.clear()
@@ -405,34 +404,31 @@ def device_count(dev: Dict[str, Any]) -> int:
 
 
 def _placements(names: Optional[List[str]] = None) -> Dict[str, List[Dict[str, Any]]]:
-    """item id → every placement in every project: rows plus ``project``, ``title``, ``mode``, ``private``."""
+    """item id → every placement in every project: rows plus ``project``, ``title``, ``mode``."""
     out: Dict[str, List[Dict[str, Any]]] = {}
     for name in names if names is not None else list_projects():
         scan = _scan_project(name)
         if scan is None:
             continue
         for r in scan["rows"]:
-            ent = dict(r, project=name, title=scan["title"], mode=scan["mode"], private=scan["private"])
+            ent = dict(r, project=name, title=scan["title"], mode=scan["mode"])
             out.setdefault(r["item"], []).append(ent)
     return out
 
 
-def can_view(user: Optional[Dict[str, Any]], project: str, private: bool = False) -> bool:
-    """Whether ``user`` may see ``project`` at all. A project with ``settings.private: true`` is
-    visible to admins and to users with an explicit per-project role only."""
+def can_view(user: Optional[Dict[str, Any]], project: str) -> bool:
+    """Whether ``user`` may see ``project``: ``users.effective_role`` at viewer or above, the same
+    check every project route makes, so any access rule added there applies to the shelf too."""
     if user is None:
         return False
-    role = effective_role(user, project)
-    if private and role != "admin" and project not in (user.get("projects") or {}):
-        return False
-    return role_at_least(role, "viewer")
+    return role_at_least(effective_role(user, project), "viewer")
 
 
 def visible_projects(user: Optional[Dict[str, Any]]) -> List[str]:
     out = []
     for name in list_projects():
         scan = _scan_project(name)
-        if scan is not None and can_view(user, name, scan["private"]):
+        if scan is not None and can_view(user, name):
             out.append(name)
     return out
 
@@ -448,7 +444,7 @@ def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Opt
     for p in placements:
         if p["status"] == "retired":
             continue
-        if not can_view(user, p["project"], p["private"]):
+        if not can_view(user, p["project"]):
             if p["mode"] == "live":
                 hidden += p["count"]
             continue
