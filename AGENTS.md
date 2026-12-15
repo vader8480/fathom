@@ -208,7 +208,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
  changes need only a reload. The editor UI is at `/` (there is no `/ui`).
 - **Backend tests:**
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -q`
-  (1504 tests, about 24 min, most of it the `test_ui_*.py` Chrome suites; all
+  (1762 tests, about 31 min, most of it the `test_ui_*.py` Chrome suites; all
   pass with 9 skips when the `discovery` extra is installed, as in CI: the
   six `fits` cases of `test_rack_contract` (fit checks are JS only), the
   catalog regeneration check in `test_rack_catalog` (needs a
