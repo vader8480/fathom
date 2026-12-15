@@ -215,7 +215,7 @@ export function createGallery(ctx, opts) {
       const body = [linesEl(accessLines(a))];
       const buttons = [{ label: 'Close', value: null }];
       if (a.revoked && a.revoked.count) {
-        body.push(h('p', { class: 'muted', 'data-line': 'revoked' }, 'Make private revoked ' + a.revoked.count + ' share link' + (a.revoked.count === 1 ? '' : 's') +
+        body.push(h('p', { class: 'muted', 'data-line': 'revoked' }, 'Make signed-in only revoked ' + a.revoked.count + ' share link' + (a.revoked.count === 1 ? '' : 's') +
           (a.revoked.by ? ' (' + a.revoked.by + ')' : '') + '; they can be brought back.'));
         buttons.unshift({ label: 'Bring back links', value: 'undo' });
       }
@@ -231,21 +231,21 @@ export function createGallery(ctx, opts) {
       if (!a.make_private.supported) { ctx.toast(a.make_private.reason, 'warn'); return; }
       const c = privateConfirm(a);
       return ctx.openDialog({
-        title: 'Make "' + card.title + '" private?',
+        title: 'Make "' + card.title + '" signed-in only?',
         body: h('div', { class: 'hm-gal-form' }, [
-          h('p', null, 'Afterwards only signed-in accounts can open it, each with the role they have now.'),
+          h('p', null, 'Afterwards only signed-in accounts can open it. This does not hide it from them: every enabled account can still view it, and editing stays as it is now.'),
           h('div', { class: 'hm-gal-revoke' }, [
             h('p', null, c.head),
             c.links.length ? h('ul', { class: 'hm-gal-access' }, c.links.map(function (t) { return h('li', { 'data-line': 'link' }, t); })) : null,
           ]),
           linesEl(c.notes.map(function (t, i) { return { key: 'note' + i, text: t }; })),
         ]),
-        buttons: [{ label: 'Cancel', value: false }, { label: 'Make private', primary: true, value: true }],
+        buttons: [{ label: 'Cancel', value: false }, { label: 'Revoke links', primary: true, value: true }],
       }).then(function (ok) {
         if (!ok) return;
         return ctx.api.makePrivate(card.name).then(function (r) {
           const n = ((r && r.revoked) || []).length;
-          const t = ctx.toast('"' + card.title + '" is private' + (n ? '; ' + n + ' share link' + (n === 1 ? '' : 's') + ' revoked' : ''));
+          const t = ctx.toast('"' + card.title + '" is signed-in only' + (n ? '; ' + n + ' share link' + (n === 1 ? '' : 's') + ' revoked' : ''));
           if (n && t && t.appendChild) {
             t.appendChild(h('button', { type: 'button', class: 'hm-gal-undo', onclick: function (e) { e.stopPropagation(); t.remove(); undo(card); } }, 'Undo'));
           }

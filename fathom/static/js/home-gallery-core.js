@@ -68,7 +68,7 @@ export function privateSupport(session) {
     return { supported: false, code: 'auth_off', reason: 'Sign-in is off on this server, so anyone who can reach it has full access to every project.' };
   }
   if (s.public_view) {
-    return { supported: false, code: 'public_view', reason: 'This server\u2019s public viewer shows every project read-only to anyone, so no project can be private.' };
+    return { supported: false, code: 'public_view', reason: 'This server\u2019s public viewer shows every project read-only to anyone, so no project can be limited to signed-in accounts.' };
   }
   return { supported: true, code: '', reason: '' };
 }
@@ -80,7 +80,7 @@ export function privacyBadge(card, session) {
   if (sup.code === 'public_view') return { key: 'public', text: 'Public viewer' };
   if (!card || card.share_links === null || card.share_links === undefined) return null;
   if (card.share_links > 0) return { key: 'shared', text: plural(card.share_links, 'share link', 'share links') };
-  return { key: 'private', text: 'Private' };
+  return { key: 'private', text: 'Signed-in only' };
 }
 
 // Card menu items, in order. `extra` lets another unit add items (e.g. Duplicate) without editing
@@ -95,10 +95,10 @@ export function cardMenu(card, session, extra) {
   ];
   arr(extra).forEach(function (x) { if (x && x.key) items.push(x); });
   let reason = '';
-  if (!edit) reason = 'Making a project private needs the editor role on it.';
+  if (!edit) reason = 'Revoking share links needs the editor role on this project.';
   else if (!sup.supported) reason = sup.reason;
-  else if (card.share_links === 0) reason = 'Already private: it has no share links.';
-  items.push({ key: 'private', label: 'Make private\u2026', disabled: !!reason, reason: reason });
+  else if (card.share_links === 0) reason = 'Already signed-in only: it has no share links.';
+  items.push({ key: 'private', label: 'Make signed-in only\u2026', disabled: !!reason, reason: reason });
   items.push({ key: 'access', label: 'Who has access\u2026', disabled: !edit, reason: edit ? '' : 'Your access: ' + ROLE_LABELS[role] + '. Ask an editor or admin for the full list.' });
   let trash = '';
   if (role !== 'admin') trash = 'Only admins can move a project to the trash.';
@@ -291,7 +291,7 @@ export function accessLines(a) {
     lines.push({ key: 'auth_off', text: 'Sign-in is off on this server: anyone who can reach it opens this project with full (admin) access.' });
     return lines;
   }
-  lines.push({ key: 'admin', text: 'Full access, always: ' + who(a.admin) + ' (admins; Make private never changes this).' });
+  lines.push({ key: 'admin', text: 'Full access, always: ' + who(a.admin) + ' (admins; Make signed-in only never changes this).' });
   if (a.editor && a.editor.count) lines.push({ key: 'editor', text: 'Can edit: ' + who(a.editor) + '.' });
   if (a.viewer && a.viewer.count) lines.push({ key: 'viewer', text: 'Can view: ' + who(a.viewer) + '.' });
   if (a.overrides) lines.push({ key: 'overrides', text: plural(a.overrides, 'person has', 'people have') + ' a role set for this project only (Settings \u203a Users \u203a Access).' });

@@ -43,7 +43,7 @@ T('privacyBadge', () => {
   const [a, b, c] = mod.folderGroups(PROJECTS, [], '')[0].cards;
   assert.deepEqual(mod.privacyBadge(a, SIGNED_IN), { key: 'shared', text: '2 share links' });
   assert.equal(mod.privacyBadge(b, SIGNED_IN), null);
-  assert.deepEqual(mod.privacyBadge(c, SIGNED_IN), { key: 'private', text: 'Private' });
+  assert.deepEqual(mod.privacyBadge(c, SIGNED_IN), { key: 'private', text: 'Signed-in only' });
   assert.equal(mod.privacyBadge(c, { auth_enabled: true, public_view: true }).key, 'public');
   assert.equal(mod.privacyBadge(c, { auth_enabled: false }).key, 'open');
 });
@@ -58,7 +58,9 @@ T('cardMenu: order, role reasons, Make private only where supported, extra items
   assert.deepEqual(v.filter((x) => x.disabled).map((x) => x.key), ['move', 'private', 'access', 'trash']);
   assert.match(v.find((x) => x.key === 'move').reason, /editor role/);
   assert.match(v.find((x) => x.key === 'access').reason, /Your access: Viewer/);
-  assert.match(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'private').reason, /Already private/);
+  assert.match(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'private').reason, /Already signed-in only/);
+  assert.equal(mod.cardMenu(c, SIGNED_IN).find((x) => x.key === 'private').label, 'Make signed-in only\u2026', 'never promises privacy');
+  assert.ok(mod.cardMenu(a, SIGNED_IN).every((x) => !/\bprivate\b/i.test(x.label + ' ' + (x.reason || ''))), 'no menu text says private');
   assert.match(mod.cardMenu(a, { auth_enabled: true, public_view: true }).find((x) => x.key === 'private').reason, /public viewer/);
   assert.match(mod.cardMenu(a, { auth_enabled: false }).find((x) => x.key === 'private').reason, /Sign-in is off/);
   const dup = mod.cardMenu(a, SIGNED_IN, [{ key: 'duplicate', label: 'Duplicate' }]);

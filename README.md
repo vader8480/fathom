@@ -234,15 +234,16 @@ shows what changes.
   images mostly come from vastoholic/draw-io; see `THIRD_PARTY_NOTICES.md`.
 - **Project gallery**: Home › Projects groups projects into folders (shared
   by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
-  private…* and *Who has access…*. Folders never change access and deleting
+  signed-in only…* and *Who has access…*. Folders never change access and deleting
   one never deletes a project. *Who has access* spells out the real access:
   admins always have full access, every signed-in account can view every
   project (per-project roles under Settings › Users only raise or lower
   editing), and share links or the server-wide public viewer
-  (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make private*
-  revokes the project's share links (Undo brings them back). It is not
-  available with sign-in off or with the public viewer on, because a project
-  cannot be private on such a server.
+  (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make signed-in
+  only* (API: `make-private`) revokes the project's share links (Undo brings
+  them back). It does not hide the project from signed-in accounts and does
+  not change who can edit: Fathom has no per-project "no access" role. It is
+  not available with sign-in off or with the public viewer on.
   *Undo* / *Redo* (or Ctrl/⌘+Z) step back through folder changes, moves,
   Move to trash and Restore made in this tab; a step someone else's change
   overtook is refused, never forced. Admins also get *Move to trash…* on

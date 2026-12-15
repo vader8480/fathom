@@ -214,7 +214,7 @@ class GallerySignedIn(GalleryUi):
         if links:
             self.assertFalse(pg.js("document.querySelector('.hm-gal-menu button[data-action=private]').disabled"), "editor override + links: Make private")
         else:
-            self.assertIn("Already private", pg.js("document.querySelector('.hm-gal-why[data-why=private]').textContent"))
+            self.assertIn("Already signed-in only", pg.js("document.querySelector('.hm-gal-why[data-why=private]').textContent"))
         pg.press("Escape")
 
     def test_make_private_access_and_undo(self):
@@ -242,11 +242,11 @@ class GallerySignedIn(GalleryUi):
                 pg.click(".hm-gal-menu button[data-action=private]")
                 pg.wait_for("!!document.querySelector('.app-dialog .hm-gal-access')")
                 body = pg.js("document.querySelector('.app-dialog .body').textContent")
-                for part in ("Revoke 2 share links", "Lobby screen", "Rack QR (SOPs only)", "QR labels", "admins keep full access"):
+                for part in ("does not hide it", "every enabled account can still view it", "Revoke 2 share links", "Lobby screen", "Rack QR (SOPs only)", "QR labels", "admins keep full access"):
                     self.assertIn(part, body)
                 pg.shot("gallery-private-confirm-" + size)
                 self.dialog_ok(pg)
-                pg.wait_for("(document.querySelector('.hm-gal-card[data-project=campus-demo] .hm-gal-badge') || {}).textContent === 'Private'")
+                pg.wait_for("(document.querySelector('.hm-gal-card[data-project=campus-demo] .hm-gal-badge') || {}).textContent === 'Signed-in only'")
                 self.assertTrue(pg.js("!!document.querySelector('.app-toast .hm-gal-undo')"), "the toast offers Undo")
                 self.assertEqual(api(self.base, "GET", "/api/v2/projects/campus-demo/shares", auth=auth)["shares"], [])
                 self.assertEqual(api(self.base, "GET", "/api/v2/projects/campus-demo", auth=auth)["role"], "admin", "admin access untouched")

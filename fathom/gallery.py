@@ -226,7 +226,7 @@ def make_private_support(auth_enabled: bool, public_view: bool) -> Dict[str, Any
     if public_view:
         return {"supported": False, "code": "public_view",
                 "reason": "This server's public viewer (FATHOM_PUBLIC_VIEW=1) shows every project read-only at /p/<project> "
-                          "to anyone, so no project can be private. Only the server operator can change that."}
+                          "to anyone, so no project can be limited to signed-in accounts. Only the server operator can change that."}
     return {"supported": True, "code": "", "reason": ""}
 
 
