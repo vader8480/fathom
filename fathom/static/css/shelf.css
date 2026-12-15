@@ -49,6 +49,8 @@
 .shf-avail { font-weight: 600; }
 .shf-h { margin: 4px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .shf-deps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.shf-deps li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shf-unassign { min-height: 32px; padding: 0 10px; }
 .shf-dep-link { color: var(--accent); }
 .shf-dep-draft, .shf-dep-hidden { color: var(--muted); }
 .shf-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0 0; font-size: 13px; }

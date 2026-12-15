@@ -276,6 +276,40 @@ class ShelfApi(unittest.TestCase):
                 with self.subTest(bad=bad):
                     self.assertEqual(self.req("POST", "/api/v2/projects/proj/shelf/place", bad)[0], code)
 
+    def test_undo_and_unassign_keep_wiring(self):
+        with self.env():
+            _, _, pool = self.req("POST", "/api/v2/shelf/items", {"name": "SM58", "quantity": 6})
+            place, unassign = "/api/v2/projects/proj/shelf/place", "/api/v2/projects/proj/shelf/unassign"
+            _, _, before = self.req("GET", "/api/v2/projects/proj")
+            _, _, r = self.req("POST", place, {"item": pool["id"], "count": 4, "room": "main"})
+            st, h, out = self.req("POST", unassign, {"device": r["device"], "mode": "remove"})
+            self.assertEqual((st, out["mode"], out["value"], out["allocation"]["available"]), (200, "remove", None, 6), out)
+            self.assertEqual(out["revision"], r["revision"] + 1, "one revision, not a project restore")
+            _, _, after = self.req("GET", "/api/v2/projects/proj")
+            self.assertEqual([d["id"] for d in after["doc"]["devices"]], [d["id"] for d in before["doc"]["devices"]])
+            self.assertEqual(after["doc"]["cables"], before["doc"]["cables"])
+
+            _, _, r = self.req("POST", place, {"item": pool["id"], "count": 2, "room": "main"})
+            src = before["doc"]["devices"][0]["id"]
+            cable = {"id": "c-shelf-test", "medium": "analog", "from": {"device": src}, "to": {"device": r["device"]}}
+            st, _, ch = self.req("POST", "/api/v2/projects/proj/changes",
+                                 {"base_revision": r["revision"], "ops": [{"op": "put", "coll": "cables", "id": cable["id"], "value": cable}]})
+            self.assertEqual(st, 200, ch)
+            st, _, err = self.req("POST", unassign, {"device": r["device"], "mode": "remove"})
+            self.assertEqual((st, err["code"], err["details"]), (409, "device_in_use", {"cables": 1}))
+            st, _, out = self.req("POST", unassign, {"device": r["device"]})
+            self.assertEqual((st, out["mode"], out["allocation"]["allocated"]), (200, "unlink", 0))
+            self.assertNotIn("item", out["value"].get("inventory") or {})
+            _, _, now = self.req("GET", "/api/v2/projects/proj")
+            self.assertIn(r["device"], [d["id"] for d in now["doc"]["devices"]], "the device stays")
+            self.assertIn("c-shelf-test", [c["id"] for c in now["doc"]["cables"]], "its wiring stays")
+            self.assertEqual(self.req("POST", unassign, {"device": r["device"]})[2]["code"], "not_linked")
+            self.assertEqual(self.req("POST", unassign, {"device": "nope"})[0], 404)
+            self.assertEqual(self.req("POST", unassign, {"device": r["device"], "mode": "zap"})[0], 400)
+            _, _, r = self.req("POST", place, {"item": pool["id"]})
+            self.assertEqual(self.req("POST", unassign, {"device": r["device"]}, user="sam")[0], 403, "viewer on the project")
+            self.assertEqual(self.req("POST", unassign, {"device": r["device"]}, user="pat")[0], 200, "editor on the project")
+
     def test_place_serialized_draft_locked_and_roles(self):
         with self.env() as data:
             _, _, unit = self.req("POST", "/api/v2/shelf/items", {"name": "ULXD4D #1", "template": "shure-ulxd4d", "serial": "U-1"})

@@ -201,6 +201,7 @@ export function createApi(opts) {
     purgeShelfItem: function (id) { return send('DELETE', 'api/v2/shelf/items/' + enc(id)); },
     setShelfLocations: function (locations) { return send('PUT', 'api/v2/shelf/locations', { locations: locations }); },
     placeFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/place', body); },
+    unassignFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/unassign', body); },
     shelfLink: function (id) {
       const path = base + 'shelf/' + enc(id);
       if (typeof location === 'undefined' || !location.href) return path.charAt(0) === '/' ? path : '/' + path;

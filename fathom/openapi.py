@@ -176,6 +176,10 @@ def _components() -> Dict[str, Any]:
             "status": {"type": "string", "enum": ["planned", "spare", "installed"], "default": "planned",
                        "description": "planned / spare = reserved, installed = installed; all count in a live project"},
             "force": {"type": "boolean", "default": False, "description": "place even when the units are not free (the shelf then shows a conflict)"}}},
+        "ShelfUnassign": {"type": "object", "required": ["device"], "properties": {
+            "device": {"type": "string"},
+            "mode": {"type": "string", "enum": ["unlink", "remove"], "default": "unlink",
+                     "description": "unlink keeps the device, cables and placement; remove deletes the device only when nothing refers to it"}}},
         "StarterSave": {"type": "object", "required": ["label"], "properties": {
             "label": {"type": "string", "maxLength": 80, "description": "starter label; the id is user-<slug(label)>"},
             "blurb": {"type": "string", "maxLength": 500}, "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 10},

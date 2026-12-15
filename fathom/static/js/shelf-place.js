@@ -1,7 +1,9 @@
 // Place a shelf item in the current project (SPEC §6.17): one dialog with the count (pools), the
 // room and the live availability check, then POST …/shelf/place. The new device arrives in the
 // store as a remote op. Used by the shelf view and by the Add gear dialog's Equipment shelf tab.
-// openPlaceDialog(ctx, item, {room}) → Promise<device id | null>.
+// openPlaceDialog(ctx, item, {room}) → Promise<device id | null>. The success toast offers Undo
+// (remove the new device); unassign(ctx, device, mode) unlinks or removes a placement later.
+// Neither restores the project: each is one server revision touching that device only.
 import {h} from './dom.js';
 import {availabilityText, isSerialized, placeCheck, STATE_HELP} from './shelf-core.js';
 
@@ -87,11 +89,40 @@ export function openPlaceDialog(ctx, item, opts) {
     }],
   })).then(function (body) {
     if (!body) return null;
-    return place(ctx, body);
+    return place(ctx, body, opts);
   });
 }
 
-export function place(ctx, body) {
+const UNDO_MS = 12000;
+
+function applyResult(store, res) {
+  if (!store || !store.applyRemote || !res) return;
+  const op = res.value ? {op: 'put', coll: 'devices', id: res.device, value: res.value} : {op: 'del', coll: 'devices', id: res.device};
+  store.applyRemote([op], 'remote');
+  if (res.revision && store.setRevision && !(store.revision >= res.revision)) store.setRevision(res.revision);
+}
+
+// mode 'remove' deletes the device (refused while it is wired or placed: the caller is offered
+// 'unlink' instead); 'unlink' drops inventory.item and keeps the device, its cables and position.
+export function unassign(ctx, device, mode, label) {
+  const name = label || device;
+  const go = ctx.flush ? ctx.flush() : Promise.resolve();
+  return go.then(function () { return ctx.api.unassignFromShelf(ctx.project, {device: device, mode: mode}); }).then(function (res) {
+    applyResult(ctx.store, res);
+    ctx.toast(mode === 'remove' ? 'Removed ' + name + '; its units are back on the shelf' : 'Unassigned ' + name + ' from the shelf; the device and its cables stay', 'ok');
+    return res;
+  }, function (e) {
+    if (mode === 'remove' && e && e.code === 'device_in_use' && ctx.confirm) {
+      return ctx.confirm(name + ' is already wired or placed in this project, so it is kept. Unassign it from the shelf instead? The device and its cables stay.', {ok: 'Unassign'}).then(function (yes) {
+        return yes ? unassign(ctx, device, 'unlink', label) : null;
+      });
+    }
+    ctx.toast(errMsg(e), 'err');
+    return null;
+  });
+}
+
+export function place(ctx, body, opts) {
   const store = ctx.store;
   const go = ctx.flush ? ctx.flush() : Promise.resolve();
   return go.then(function () { return ctx.api.placeFromShelf(ctx.project, body); }).then(function (res) {
@@ -103,7 +134,15 @@ export function place(ctx, body) {
     }
     const a = (res && res.allocation) || {};
     const note = res && res.mode === 'draft' ? ' (draft project, not counted)' : a.conflict ? ' \u2014 the shelf now shows a conflict' : '';
-    ctx.toast('Placed ' + ((res && res.value && res.value.name) || body.name || 'item') + ' from the shelf' + note, a.conflict && res.mode !== 'draft' ? 'warn' : 'ok');
+    const t = ctx.toast('Placed ' + ((res && res.value && res.value.name) || body.name || 'item') + ' from the shelf' + note, a.conflict && res.mode !== 'draft' ? 'warn' : 'ok', {ms: UNDO_MS});
+    if (res && res.device && t && t.appendChild) {
+      t.appendChild(document.createTextNode(' \u00b7 '));
+      t.appendChild(h('button', {type: 'button', class: 'small shf-undo', id: 'shf-undo', onclick: function (e) {
+        e.stopPropagation();
+        t.remove();
+        unassign(ctx, res.device, 'remove', res.value && res.value.name).then(function (r) { if (r && opts && opts.onUndo) opts.onUndo(r); });
+      }}, 'Undo'));
+    }
     return res ? res.device : null;
   }, function (e) {
     ctx.toast(errMsg(e), 'err');

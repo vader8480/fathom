@@ -208,7 +208,8 @@ export function announce(text) {
   setTimeout(function () { live.textContent = text; }, 30);
 }
 
-export function toast(message, level) {
+// opts.ms keeps the toast longer (e.g. while it offers Undo); default 4 s, errors 7 s.
+export function toast(message, level, opts) {
   let host = document.getElementById('app-toasts');
   if (!host) {
     host = h('div', { id: 'app-toasts', class: 'app-toasts', 'aria-live': 'polite' });
@@ -218,7 +219,7 @@ export function toast(message, level) {
   const el = h('div', { class: 'app-toast ' + lv, role: lv === 'err' ? 'alert' : 'status' }, String(message));
   el.addEventListener('click', function () { el.remove(); });
   host.appendChild(el);
-  setTimeout(function () { el.remove(); }, lv === 'err' ? 7000 : 4000);
+  setTimeout(function () { el.remove(); }, (opts && opts.ms) || (lv === 'err' ? 7000 : 4000));
   return el;
 }
 

@@ -9,7 +9,7 @@ import {emptyState, inlineError, skeleton} from './feedback.js';
 import {
   availabilityText, deploymentLines, deviceHash, isSerialized, itemPayload, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATE_HELP, STATUS_LABELS,
 } from './shelf-core.js';
-import {inventoryMode, openPlaceDialog} from './shelf-place.js';
+import {inventoryMode, openPlaceDialog, unassign} from './shelf-place.js';
 
 const ITEM_NOUN = {one: 'item', many: 'items'};
 const FILTER_IDS = {kind: 'shf-f-kind', location: 'shf-f-location', condition: 'shf-f-condition', status: 'shf-f-status'};
@@ -240,7 +240,18 @@ export function mount(el, ctx) {
     const deps = h('ul', {id: 'shf-deployments', class: 'shf-deps'}, lines.length ? lines.map(function (l) {
       const label = h('span', null, [l.state === 'installed' || l.state === 'reserved' ? h('span', {class: 'shf-chip shf-chip-' + l.state, text: l.state === 'installed' ? 'Installed' : 'Reserved'}) : null, ' ', l.text]);
       if (l.project && l.device) {
-        return h('li', {class: l.draft ? 'shf-dep-draft' : ''}, h('a', {href: deviceHash(l.project, l.device), class: 'shf-dep-link'}, label));
+        const link = h('a', {href: deviceHash(l.project, l.device), class: 'shf-dep-link'}, label);
+        const mine = l.project === ctx.project && canPlace();
+        return h('li', {class: l.draft ? 'shf-dep-draft' : ''}, [link, mine ? h('button', {
+          type: 'button', class: 'shf-btn shf-unassign', 'data-device': l.device, 'aria-label': 'Unassign ' + l.text,
+          onclick: function () {
+            ctx.confirm('Unassign this device from the shelf? Its units go back on the shelf; the device, its cables and its place in the project stay.', {ok: 'Unassign'}).then(function (yes) {
+              if (!yes) return;
+              if (dlg) dlg.close(null);
+              unassign(ctx, l.device, 'unlink').then(function (r) { if (r) load(); });
+            });
+          },
+        }, 'Unassign') : null]);
       }
       return h('li', {class: l.hidden ? 'shf-dep-hidden' : ''}, label);
     }) : [h('li', {class: 'shf-muted'}, 'Not placed in any project.')]);
@@ -252,7 +263,7 @@ export function mount(el, ctx) {
     if (canPlace() && !item.archived) {
       actions.unshift(act('shf-place', 'Place in this project\u2026', function () {
         if (dlg) dlg.close(null);
-        openPlaceDialog(ctx, item, {room: ctx.store && ctx.store.room}).then(function (dev) { if (dev) load(); });
+        openPlaceDialog(ctx, item, {room: ctx.store && ctx.store.room, onUndo: load}).then(function (dev) { if (dev) load(); });
       }, 'shf-primary'));
     }
     if (canEdit()) {

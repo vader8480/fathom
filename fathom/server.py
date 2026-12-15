@@ -1366,6 +1366,69 @@ def r_shelf_place(req: Request) -> Response:
                           "allocation": view["allocation"]}, 201, headers={"ETag": f'"r{res["revision"]}"'})
 
 
+def _device_uses(doc: Dict[str, Any], dev_id: str) -> Dict[str, int]:
+    """What in the project still points at a device: cables, floor-plan markers, a rack slot, contents, flow cards."""
+    def ends(c: Dict[str, Any]) -> List[Any]:
+        return [c[k].get("device") for k in ("from", "to") if isinstance(c.get(k), dict)]
+
+    dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), {})
+    uses = {
+        "cables": sum(1 for c in doc.get("cables") or [] if isinstance(c, dict) and dev_id in ends(c)),
+        "markers": sum(1 for fp in doc.get("floorplans") or [] if isinstance(fp, dict)
+                       for m in fp.get("markers") or [] if isinstance(m, dict) and m.get("device") == dev_id),
+        "racked": 1 if isinstance(dev.get("rack"), dict) and dev["rack"].get("id") else 0,
+        "contents": sum(1 for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("container") == dev_id),
+        "cards": sum(1 for r in doc.get("rooms") or [] if isinstance(r, dict)
+                     for x in ((r.get("flow") or {}).get("extra_cards") or []) if isinstance(x, dict) and x.get("device") == dev_id),
+    }
+    return {k: v for k, v in uses.items() if v}
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/unassign", role="editor", summary="Undo a shelf placement: unlink or remove the device",
+       tags=["shelf"], body="ShelfUnassign")
+def r_shelf_unassign(req: Request) -> Response:
+    """``mode: "unlink"`` (default) drops ``inventory.item`` so the units go back on the shelf; the device,
+    its cables and placement stay. ``mode: "remove"`` deletes the device, only while nothing in the project
+    refers to it (409 ``device_in_use`` with ``details`` counts otherwise), for undoing a mistaken placement."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    dev_id = str(body.get("device") or "")
+    mode = str(body.get("mode") or "unlink")
+    if mode not in ("unlink", "remove"):
+        raise ApiError(400, "mode must be unlink or remove", "bad_value")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+        if dev is None:
+            raise ApiError(404, "no such device", "not_found")
+        item_id = (dev.get("inventory") or {}).get("item") if isinstance(dev.get("inventory"), dict) else None
+        if not isinstance(item_id, str) or not item_id:
+            raise ApiError(409, "the device is not linked to the shelf", "not_linked")
+        if mode == "remove":
+            uses = _device_uses(doc, dev_id)
+            if uses:
+                raise ApiError(409, "the device is wired or placed in the project; unlink it instead", "device_in_use", details=uses)
+            ops = [{"op": "del", "coll": "devices", "id": dev_id}]
+            summary = f"Removed {dev.get('name') or dev_id} (placed from the shelf by mistake)"
+        else:
+            ops = [{"op": "merge", "coll": "devices", "id": dev_id, "value": {"inventory": {"item": None}}}]
+            summary = f"Unassigned {dev.get('name') or dev_id} from the shelf"
+        ops = _lock_guard_ops(req, doc, ops)
+        res = _server_ops(req, pdir, ops, summary, "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+    allocation = None
+    if shelf.get_item(item_id) is not None:
+        allocation = shelf.item_view(item_id, req.user)["allocation"]
+    return Response.json({"device": dev_id, "item": item_id, "mode": mode, "value": value, "revision": res["revision"],
+                          "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
+
+
 @route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the app", tags=["shelf"], page="app")
 def r_shelf_link(req: Request) -> Response:
     from . import shelf

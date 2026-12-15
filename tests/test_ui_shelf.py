@@ -140,6 +140,28 @@ class ShelfUi(UiCase):
             codes = [d.get("short_code") for d in self._campus_devices() if d.get("short_code")]
             self.assertEqual(len(codes), len(set(codes)), "short codes stay unique")
 
+            # Undo in the toast removes the mistaken device (one revision; nothing else changes)
+            pg.wait_for("!!document.getElementById('shf-undo')")
+            pg.shot("shelf-undo-d")
+            pg.click("#shf-undo")
+            pg.wait_for("(document.querySelector('#shf-table tr[data-item=%s] td[data-col=allocated]') || {}).textContent === '0'" % item["id"])
+            self.assertNotIn(dev["id"], [d["id"] for d in self._campus_devices()])
+            self.assertEqual({d["id"] for d in self._campus_devices()}, before)
+
+            # Unassign from the item dialog keeps the device and its cables
+            placed = self._api("POST", "/api/v2/projects/campus-demo/shelf/place", {"item": item["id"], "count": 1})
+            pg.reload()
+            self._ready(pg, 3)
+            pg.click("#shf-table tr[data-item=%s] .shf-name" % item["id"])
+            pg.wait_for("!!document.querySelector('#shf-deployments .shf-unassign[data-device=%s]')" % placed["device"])
+            pg.click("#shf-deployments .shf-unassign[data-device=%s]" % placed["device"])
+            pg.wait_for("Array.prototype.some.call(document.querySelectorAll('.app-dialog footer button'), function (b) { return b.textContent === 'Unassign'; })")
+            pg.js("Array.prototype.filter.call(document.querySelectorAll('.app-dialog footer button'), function (b) { return b.textContent === 'Unassign'; })[0].click()")
+            pg.wait_for("(document.querySelector('#shf-table tr[data-item=%s] td[data-col=allocated]') || {}).textContent === '0'" % item["id"])
+            kept = [d for d in self._campus_devices() if d["id"] == placed["device"]]
+            self.assertEqual(len(kept), 1, "the device stays")
+            self.assertNotIn("item", kept[0].get("inventory") or {})
+
     def test_add_gear_shelf_tab_places_and_warns(self) -> None:
         with self.open("#/campus-demo/main/patch", "d") as pg:
             self.assertEqual(pg.smoke.get("errors"), [], pg.smoke)

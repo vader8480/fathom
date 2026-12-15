@@ -241,7 +241,10 @@ shows what changes.
   counts units in live projects as assigned: *reserved* while the device
   is planned or spare, *installed* once it is installed. It never counts units in draft projects
   (`settings.inventory_mode: "draft"`) or retired devices, and warns before
-  over-allocating or double-booking a serialized unit. Units in projects you
+  over-allocating or double-booking a serialized unit. A mistaken placement
+  is undone from the toast (*Undo* removes the new device) or later with
+  *Unassign* in the item dialog, which unlinks the device from the shelf
+  and keeps it and its cables. Units in projects you
   cannot see count but stay anonymous. Stable links: `/shelf/<item-id>`.
   Reading needs viewer, editing the shelf a global editor, placing editor
   on the project, deleting for good an admin. Existing projects are not

@@ -128,7 +128,8 @@ SPEC_ROLES = {
     # equipment shelf (FR-SHELF)
     ("GET", "/api/v2/shelf"): "viewer", ("POST", "/api/v2/shelf/items"): "editor", ("GET", "/api/v2/shelf/items/{}"): "viewer",
     ("PATCH", "/api/v2/shelf/items/{}"): "editor", ("DELETE", "/api/v2/shelf/items/{}"): "admin",
-    ("PUT", "/api/v2/shelf/locations"): "editor", ("POST", "/api/v2/projects/{}/shelf/place"): "editor", ("GET", "/shelf/{}"): "viewer",
+    ("PUT", "/api/v2/shelf/locations"): "editor", ("POST", "/api/v2/projects/{}/shelf/place"): "editor",
+    ("POST", "/api/v2/projects/{}/shelf/unassign"): "editor", ("GET", "/shelf/{}"): "viewer",
 }
 RANK = {"viewer": 1, "editor": 2, "admin": 3}
 SAMPLES = ["proj", "main", "atem-mini", "rk-foh", "cables", "1", "nobody", "imp-0001", "att-000000000000", "sh-abc123", "fp-none",
