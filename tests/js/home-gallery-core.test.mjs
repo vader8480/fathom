@@ -193,6 +193,8 @@ T('duplicateItem: roles, members-only notice, free name; slots into cardMenu (FR
   assert.deepEqual([it.key, it.disabled, it.guess, it.notice], ['duplicate', false, 'a-copy-2', '']);
   assert.match(mod.duplicateItem(Object.assign({}, card, { role: 'viewer' }), on('editor'), []).reason, /editor role on this project/);
   assert.match(mod.duplicateItem(card, on('viewer'), []).reason, /editor role on this server/);
+  const listed = mod.folderGroups([{ name: 'a', role: 'admin', members_only: true }, { name: 'b' }], [], '')[0].cards;
+  assert.deepEqual(listed.map((x) => x.members_only), [true, false], 'the project list flag reaches the card');
   const mo = Object.assign({}, card, { members_only: true });
   const ed = mod.duplicateItem(mo, on('editor'), []);
   assert.equal(ed.disabled, true);

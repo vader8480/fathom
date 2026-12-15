@@ -5,9 +5,8 @@ from __future__ import annotations
 
 import json
 import unittest
-from unittest import mock
 
-from _helpers import call, get_app, install_campus, install_project, jbody, sunday_doc, temp_data_dir
+from _helpers import basic, call, get_app, install_campus, install_project, jbody, sunday_doc, temp_data_dir
 
 from fathom import bom, schema, users
 
@@ -118,7 +117,9 @@ class Duplicates(Case):
 
 
 class HiddenProjects(Case):
-    def test_projects_the_caller_cannot_read_are_not_disclosed(self):
+    """A real members-only project (FR-ACC): non-members get nothing from cross-project answers."""
+
+    def test_members_only_project_is_not_disclosed(self):
         secret = _doc([_dev("vault", "*", asset_tag="AV-SECRET"), _dev("vault2", "*", item="itm-hidden", count=3)])
         secret["devices"][0].update(name="Secret console", short_code="VAULT234")
         install_project(self.data, "private-proj", secret)
@@ -127,24 +128,29 @@ class HiddenProjects(Case):
         self.change("campus", [{"op": "merge", "coll": "devices", "id": dev["id"], "value": {"inventory": {"asset_tag": "AV-SECRET", "item": "itm-hidden"}}}])
         code = next(d for d in self.ok("GET", "/api/v2/projects/private-proj")["doc"]["devices"] if d["id"] == "vault").get("short_code")
         self.assertTrue(code)
-        visible = self.ok("GET", "/api/v2/inventory")
-        self.assertTrue(any(c["value"] == "AV-SECRET" for c in visible["conflicts"]), "control: both readable → clash shown")
-
-        def role(user, project="", members_only=False):
-            return "" if project == "private-proj" else "editor"
-
-        with mock.patch.object(users, "effective_role", side_effect=role), \
-                mock.patch("fathom.server.Request.user", new_callable=mock.PropertyMock, create=True, return_value={"username": "eve", "role": "editor"}):
-            st, _, b = call(self.app, "GET", "/api/v2/inventory", None, {"X-Fathom": "1"})
+        users.add_user("ada", "ada-password-1", role="admin")
+        users.add_user("eve", "eve-password-1", role="editor")
+        users.add_user("mia", "mia-password-1", role="viewer", projects={"private-proj": "viewer"})
+        ada, eve, mia = basic("ada", "ada-password-1"), basic("eve", "eve-password-1"), basic("mia", "mia-password-1")
+        st, _, b = call(self.app, "PUT", "/api/v2/projects/private-proj/members-only", {"enabled": True, "confirm": "private-proj"}, dict(H, **ada))
+        self.assertEqual(st, 200, b[:300])
+        for who, sees in ((ada, True), (mia, True), (eve, False)):
+            st, _, b = call(self.app, "GET", "/api/v2/inventory", None, dict({"X-Fathom": "1"}, **who))
             self.assertEqual(st, 200, b[:200])
             text = b.decode("utf-8")
+            clash = [c for c in json.loads(text)["conflicts"] if c["value"] == "AV-SECRET"]
+            if sees:
+                self.assertTrue(clash, "members and admins see the clash")
+                continue
             for leak in ("private-proj", "Secret console", "vault", code, "itm-hidden"):
-                self.assertNotIn(leak, text, "hidden project data leaked: %s" % leak)
-            res = json.loads(text)
-            self.assertFalse([c for c in res["conflicts"] if c["value"] == "AV-SECRET"], "no clash against an unreadable project")
-            st, _, b = call(self.app, "GET", "/api/v2/codes/" + code, None, {"X-Fathom": "1"})
-            self.assertEqual(st, 404, "a hidden project's short code resolves like an unknown one")
+                self.assertNotIn(leak, text, "members-only project data leaked: %s" % leak)
+            self.assertFalse(clash, "no clash against a project the caller cannot open")
+            st, _, b = call(self.app, "GET", "/api/v2/codes/" + code, None, dict({"X-Fathom": "1"}, **who))
+            self.assertEqual(st, 404, "a members-only project's short code resolves like an unknown one")
             self.assertNotIn(b"private-proj", b)
+            st, _, b = call(self.app, "POST", "/api/v2/projects/private-proj/duplicate", {"name": "leak"}, dict(H, **who))
+            self.assertIn(st, (403, 404), "a non-member cannot copy it either")
+            self.assertFalse((self.data / "projects" / "leak").exists())
 
 
 class Locations(Case):

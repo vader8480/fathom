@@ -359,8 +359,9 @@ class DuplicateFromGallery(GalleryApi):
 
     def test_members_only_copy_is_admin_only_and_keeps_the_flag(self):
         with self._server() as data:
-            (data / "projects" / "a" / "access.json").write_text(json.dumps({"members_only": True, "extra": "not copied"}))
-            self.users.set_projects(EDITOR[0], {"b": "viewer", "a": "editor"})
+            self.users.set_projects(EDITOR[0], {"b": "viewer", "a": "editor", "c": "editor"})
+            st, _, b = call(self.app, "PUT", "/api/v2/projects/a/members-only", {"enabled": True, "confirm": "a"}, _h(ADMIN))
+            self.assertEqual(st, 200, b[:300])
             st, _, b = self._dup("a", "c", EDITOR)
             self.assertEqual((st, jbody(b)["code"]), (403, "members_only"), fr("FR-GAL-07", "3.29a", "only admins duplicate a members-only project"))
             self.assertFalse((data / "projects" / "c").exists(), "nothing is created")
@@ -369,6 +370,16 @@ class DuplicateFromGallery(GalleryApi):
             self.assertEqual(json.loads((data / "projects" / "c" / "access.json").read_text()), {"members_only": True},
                              "the flag alone, written before the copy appears")
             self.assertTrue(self.project.members_only(data / "projects" / "c"))
+            # real roles on the copy: members are stored per name, so the source's member (who also held a
+            # stale grant on "c") does not open the copy; only admins do until they add members
+            st, _, b = call(self.app, "GET", "/api/v2/projects/a", headers=basic(*EDITOR))
+            self.assertEqual((st, jbody(b)["role"]), (200, "editor"), "control: a member of the source")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/c", headers=basic(*EDITOR))
+            self.assertIn(st, (403, 404))
+            st, _, b = call(self.app, "GET", "/api/v2/projects", headers=basic(*EDITOR))
+            self.assertNotIn("c", [r["name"] for r in jbody(b)["projects"]], "the copy stays out of a non-member's list")
+            st, _, b = call(self.app, "GET", "/api/v2/projects/c", headers=basic(*ADMIN))
+            self.assertEqual(jbody(b)["role"], "admin")
             self.users.set_projects(EDITOR[0], None)
             st, _, b = self._dup("b", "d", EDITOR)
             self.assertEqual(st, 201, "an ordinary project still copies for editors")
