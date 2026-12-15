@@ -23,7 +23,7 @@ const PRECACHE = [
   'static/js/router-core.js', 'static/js/dom.js', 'static/js/explorer.js', 'static/js/explorer-core.js',
   'static/js/entity-header.js', 'static/js/entity-core.js', 'static/js/datatable.js', 'static/js/datatable-core.js',
   'static/js/drawer.js', 'static/js/drawer-core.js', 'static/js/search.js', 'static/js/search-core.js',
-  'static/js/home.js', 'static/js/home-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
+  'static/js/home.js', 'static/js/home-core.js', 'static/js/home-gallery.js', 'static/js/home-gallery-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
   'static/js/wizard.js', 'static/js/wizard-core.js', 'static/js/page-device.js', 'static/js/page-room.js',
   'static/js/page-rack.js', 'static/js/views-discovery.js', 'static/js/merge-ui.js',
   'static/js/tour.js', 'static/css/tour.css', 'static/js/improve-ui.js', 'static/js/scenes.js', 'static/css/scenes.css',

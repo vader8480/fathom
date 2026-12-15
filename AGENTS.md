@@ -54,8 +54,10 @@ components) and §6.14 (storage keys).
 
 - **Shared components** live in `fathom/static/js/`, each a DOM module plus a
   pure `*-core.js` that imports in Node: `router-core.js`, `explorer.js`,
-  `entity-header.js` (+ `entity-core.js`), `datatable.js`, `drawer.js`,
-  `search.js`, `home.js`, `feedback.js`, `wizard.js`; CSS in
+ `entity-header.js` (+ `entity-core.js`), `datatable.js`, `drawer.js`,
+ `search.js`, `home.js` (its Projects gallery is `home-gallery.js`: folders,
+ Move to, Make private, Who has access; card menu items go through
+ `cardMenu(…, extra)`), `feedback.js`, `wizard.js`; CSS in
   `fathom/static/css/<name>.css` with its prefix (`ex-`, `eh-`, `dt-`, `dr-`,
   `sr-`, `hm-`, `fb-`, `wz-`); a harness in `fathom/static/dev/<name>.html`.
   Build views from them; do not re-implement a list, drawer or state.

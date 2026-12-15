@@ -63,6 +63,11 @@ SPEC_ROLES = {
     ("POST", "/api/v2/projects/{}/history/{}/restore"): "editor", ("GET", "/api/v2/projects/{}/overlay"): "viewer",
     ("GET", "/api/v2/projects/{}/offline-manifest"): "viewer", ("GET", "/api/v2/projects/{}/shares"): "editor",
     ("POST", "/api/v2/projects/{}/shares"): "editor", ("DELETE", "/api/v2/projects/{}/shares/{}"): "editor",
+    # gallery folders, Move to, access, Make private (FR-GAL)
+    ("GET", "/api/v2/folders"): "viewer", ("POST", "/api/v2/folders"): "editor", ("PATCH", "/api/v2/folders/{}"): "editor",
+    ("DELETE", "/api/v2/folders/{}"): "editor", ("PUT", "/api/v2/projects/{}/folder"): "editor",
+    ("GET", "/api/v2/projects/{}/access"): "editor", ("POST", "/api/v2/projects/{}/make-private"): "editor",
+    ("POST", "/api/v2/projects/{}/make-private/undo"): "editor",
     ("POST", "/api/v2/projects/{}/imports"): "editor", ("DELETE", "/api/v2/projects/{}/imports/{}"): "editor",
     ("GET", "/api/v2/projects/{}/imports/{}/inspect"): "viewer", ("POST", "/api/v2/projects/{}/imports/preview"): "editor",
     ("GET", "/api/v2/projects/{}/imports/templates/{}/{}.csv"): "viewer",
@@ -136,7 +141,8 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "invite": "inv-000000000000000000000000",  # phase2 P2A
                "sid": "sc-00000000",  # phase3 P3A
                "fmt": "png",  # phase5 P5C
-               "starter": "church-chapel"}  # phase6 P6A
+               "starter": "church-chapel",  # phase6 P6A
+               "fid": "f-00000000"}  # gallery folders
 DISCOVERY_FIXTURES = str(Path(__file__).parent / "fixtures" / "discovery")
 
 

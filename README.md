@@ -232,6 +232,17 @@ shows what changes.
   are adapted from [Rackula](https://github.com/RackulaLives/Rackula) (MIT),
   whose device data comes from the NetBox devicetype-library (CC0) and whose
   images mostly come from vastoholic/draw-io; see `THIRD_PARTY_NOTICES.md`.
+- **Project gallery**: Home › Projects groups projects into folders (shared
+  by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
+  private…* and *Who has access…*. Folders never change access and deleting
+  one never deletes a project. *Who has access* spells out the real access:
+  admins always have full access, every signed-in account can view every
+  project (per-project roles under Settings › Users only raise or lower
+  editing), and share links or the server-wide public viewer
+  (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make private*
+  revokes the project's share links (Undo brings them back). It is not
+  available with sign-in off or with the public viewer on, because a project
+  cannot be private on such a server.
 
 ## Inputs
 
@@ -348,6 +359,7 @@ discipline letter and a number, `A-001`, `V-003`). Tokens: `{D}`, `{disc}`,
 ```text
 $FATHOM_DATA/
   users.json  secret.key                     logins (fathom user …) and the session key
+  gallery.json                               project gallery folders (Home › Projects)
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
   projects/<name>/project.json               the model (schema 2, with "revision")
@@ -357,6 +369,8 @@ $FATHOM_DATA/
   projects/<name>/discovery-secrets.json     UniFi / SNMP / QRC credentials (mode 0600; excluded from the project file)
   projects/<name>/files/<att-id>/<file>      photos, documents, floor-plan sources and renders
   projects/<name>/history/                   index.jsonl, ops/<rev>.json, snap/<rev>.json
+  projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make private revoked
+  projects/<name>/folder.json                the gallery folder the project is in
   builds/<name>/<YYYY-MM-DD_HHMMSS>_<slug>/  build packages (below)
 ```
 
@@ -425,7 +439,8 @@ python -m fathom serve --open
 
 Module map: `vocab.py` (kinds, media, disciplines), `schema.py` (model v2,
 migration, ops, validation), `project.py` / `history.py` / `users.py`
-(storage, revisions, logins), `plugins.py` + `parsers/` (importers),
+(storage, revisions, logins), `gallery.py` (gallery folders, access summary,
+Make private), `plugins.py` + `parsers/` (importers),
 `merge.py` (0.2 merge + import overlay), `dedupe.py` (duplicate-device
 suggestions and merge plans), `library/` (templates; `library/rackula/catalog.json`
 is the Rackula catalog tier),
@@ -465,6 +480,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/drawer.js`, `js/drawer-core.js`, `css/drawer.css` | inspector drawer: docked / sheet / full, Esc order, `sel`/`sec`/`drawer` |
 | `js/search.js`, `js/search-core.js`, `css/search.css` | search palette, categories, recents, targets |
 | `js/home.js`, `js/home-core.js`, `css/home.css` | Home view (launchpad) |
+| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make private, Who has access |
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |
@@ -492,7 +508,7 @@ the DOM contracts, `dom.test.mjs`, `syntax.test.mjs` for ES2018,
 Chrome), `tests/test_search_kinds.py` (network hits, `status`), and the UI
 suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
 `router` (the helper itself), `explorer`, `entity`, `datatable`, `drawer`,
-`search`, `home`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
+`search`, `home`, `home_gallery`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
 `sch`, `inv`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
 `rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`) and the
 loading / empty / error states (`states_shell`, `states_entity`,

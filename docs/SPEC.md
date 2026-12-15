@@ -548,6 +548,18 @@ Knox AV keeps whole copies of a map per event; Fathom keeps one shared model and
 | FR-SCN-07 | P1 | Viewers look without switching: `GET …/scenes/<sid>/doc` returns the doc as it would be with that scene active, `…/diff?against=` compares any two, and `?scene=<sid|base>` on `/p/<n>…` pages renders that scene read-only with a *Scene: <name>* caption in the org eyebrow; unknown scene → 404. Nothing is written. | `test_scenes.py::Routes::test_viewer_pages_render_a_scene`. | P3A |
 | FR-SCN-08 | P1 | Scene bar and dialogs in the app (switch, create, save, rename, delete, compare) built on these routes. | P3B tests. | P3B |
 
+### 3.29a FR-GAL — Project gallery: folders, Move to, access, Make private
+
+Knox AV's gallery card menu has *Move to*, *Make private*, *Duplicate map* and *Delete map*. Fathom's gallery is the Projects section of Home (§6.13.7a). Folders only organise that list; access stays exactly the existing model (§5.2): admins always have full access, every enabled account has at least its server-wide role (min. viewer) on every project, per-project overrides (FR-USER-01) raise or lower editors and viewers, share links (`/s/<token>`) are the only per-project outside access, and the public viewer (`FATHOM_PUBLIC_VIEW`) is server-wide. Nothing here adds an access level or changes the public sharing policy (`fathom/gallery.py`, §5.17).
+
+| ID | Pri | Requirement | Acceptance criterion | Owner |
+| --- | --- | --- | --- | --- |
+| FR-GAL-01 | P1 | **Folders**: `<data>/gallery.json` holds `{id: "f-<8 hex>", name, created, by}` (name 1–60 chars, whitespace collapsed, unique case-insensitively, ≤ 200 folders). Create / rename need the server-wide editor role; delete needs editor on every project inside (403 naming the others) and returns its projects to *No folder* (`unfiled`); a folder never deletes a project. Folders are server-wide (everyone sees the same list) and are covered by backups like every other data file. | `tests/test_gallery.py`. | GAL |
+| FR-GAL-02 | P1 | **Move to**: `PUT …/projects/<n>/folder` (editor on that project) writes `projects/<n>/folder.json`; `""` removes it. Membership lives with the project, so it goes to the trash and back with it and disappears with a purge (a new project reusing the name starts in *No folder*); an id that names no folder reads as *No folder*. A move is not a model edit: no revision, and it works while editing is locked (FR-USER-12). `GET /api/v2/projects` rows carry `folder` (`""` = No folder) and, for editors and admins of that project, `share_links` (count). | `tests/test_gallery.py`. | GAL |
+| FR-GAL-03 | P1 | **Who has access**: `GET …/projects/<n>/access` (editor) reports from the existing roles: `admin` / `editor` / `viewer` `{count, names?}` by effective role on that project (env `FATHOM_AUTH` users count as admins; `names` only when the caller is an admin), `disabled`, `overrides`, `share_links` (with `active`), `active_links`, `auth_enabled`, `public_view`, `private` (sign-in on, public viewer off, no active link), `make_private {supported, code, reason}` and `revoked {count, at, by}`. | `tests/test_gallery.py`. | GAL |
+| FR-GAL-04 | P1 | **Make private** (`POST …/make-private`, editor) revokes every share link of the project (expired ones too) and keeps them in `shares-revoked.json` (merged with an earlier batch); `POST …/make-private/undo` brings them back (tokens already live again are skipped) or 409 `nothing_to_undo`. Offered only where it can mean something: with sign-in off (everyone is admin) it answers 409 `auth_off`, with the public viewer on 409 `public_view`, each with the reason. It never touches users, roles or overrides; admins keep full access. | `tests/test_gallery.py`. | GAL |
+| FR-GAL-05 | P1 | Home gallery UI (§6.13.7a): cards grouped by folder, *New folder…*, folder ⋯ (Rename…, Delete folder… with the list of projects that move), card ⋯ (Open, Move to… with *New folder…*, Make private…, Who has access…) where each disabled item shows why, a privacy badge (`Private`, `N share links`, `Public viewer`, `No sign-in`), the Make private confirmation listing each link and what does not change, Undo on the toast and *Bring back links* in Who has access. | `tests/test_ui_home_gallery.py`; `tests/js/home-gallery-core.test.mjs`. | GAL |
+
 ---
 
 ## 4. Data model v2
@@ -1227,6 +1239,9 @@ $FATHOM_DATA/
     history/ops/<rev:06d>.json     ops that produced <rev> from <rev-1>
     history/snap/<rev:06d>.json    full normalized doc at <rev> (rev 1 and every 25th)
     shares.json                    share-link tokens (P1)
+    shares-revoked.json            {at, by, shares}: links Make private revoked, kept for Undo (FR-GAL-04)
+    folder.json                    {folder, at, by}: the gallery folder this project is filed in (FR-GAL-02)
+  gallery.json                     {"folders": [{id, name, created, by}]}: gallery folder definitions (FR-GAL-01)
   builds/<name>/<stamp>_<slug>/... build runs (layout §5.9)
   trash/<name>/                    a deleted project: the whole projects/<name>/ folder moved here (FR-INV-07)
   trash/<name>/.trashed            {"at": ISO-8601 UTC, "by": username or "", "name": original project name}
@@ -1805,6 +1820,21 @@ Every SOP page — in the app, under `/p/<n>/sop/<slug>` and through share links
 **App surfaces.** `views-sop.js`: the page has the report button under the body and in the ⋯ menu; the tree head shows an "N open" badge and a ⋯ menu with **Problems** (list view `#/<p>/<room>/sop?problems=1`: open first, device / page chips, photo, Resolve / Reopen for editors) and **Download offline bundle** (editors); the page menu adds **Mark complete**, **Reset checklist**, **Download offline bundle** and, for archived pages, **Restore page**. Checklist progress reads "n of m done"; **Mark complete** ticks everything and, for editors, calls `/complete` (the footer then shows "Last completed <date> by <user>"); for viewers and on public pages it is session-only (`sessionStorage` key `fathom.sop.done.<project>.<slug>`, shown as "Marked complete at <time> on this device"). `inspector.js`: a device with open reports shows a red "⚠ N open" badge in its header (tap → the **Problems** section, which lists the device's reports with Resolve / Reopen) and hides archived pages from the "Procedures" section for read-only users. Settings (`views-admin.js`) exposes `problem_email`.
 
 **Starter templates and review badges (app).** `views-sop.js` offers templates on page create (System power-up, System shut-down, Troubleshooting: no audio, Troubleshooting: no video, Weekly checks); when the page is started from a device the `{{device}}` placeholders become `[[device:<id>]]`. `reviewState(page)` → `"overdue"` / `"soon"` (≤30 days) drives the `sop-badge-due` / `sop-badge-soon` badges in the tree, page header and server-rendered pages. The page menu has Print (`window.print()`, print CSS in `sop.css`) and QR label (dialog: code, link choice — project viewer or a share link, "New procedures-only link" creating a `scope: "sop"` share, URL, Open SVG / Open public page, QR sheet per room); the editor topbar has the same QR label action for published pages.
+
+### 5.17 Gallery folders, Move to, access and Make private (`fathom/gallery.py`, server section "gallery folders")
+
+FR-GAL-01..04. Folder routes carry no project, so their role is the server-wide one; project routes use the effective role on that project (§5.2). Errors: 400 `bad_request` / `bad_type`, 404 `not_found`, 409 `exists` / `too_many`.
+
+| Method | Path | Role | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/v2/folders` | viewer | `{folders: [{id, name, created, by, count}]}` sorted by name; `count` = live projects filed there. |
+| POST | `/api/v2/folders` | editor | Body `Folder` `{name}` → 201 `{folder}`. 409 `exists` for a duplicate name (case-insensitive). |
+| PATCH | `/api/v2/folders/{fid}` | editor | Body `Folder` → `{folder}`. |
+| DELETE | `/api/v2/folders/{fid}` | editor | Needs editor on every project in the folder (403 names the others). `{ok, unfiled: [project…]}`; those projects go back to No folder, none is deleted. |
+| PUT | `/api/v2/projects/{name}/folder` | editor | Body `ProjectFolder` `{folder}` (`""` = No folder) → `{name, folder}`. No revision; allowed while editing is locked. |
+| GET | `/api/v2/projects/{name}/access` | editor | `Access` (FR-GAL-03). Usernames only for admins. |
+| POST | `/api/v2/projects/{name}/make-private` | editor | Revokes every share link, keeps them for Undo → `{revoked: [share…], access}`; idempotent. 409 `auth_off` (sign-in off) or `public_view` (`FATHOM_PUBLIC_VIEW=1`) with the reason. |
+| POST | `/api/v2/projects/{name}/make-private/undo` | editor | Restores the kept links → `{restored: [token…], access}`; 409 `nothing_to_undo`. |
 
 ---
 
@@ -2618,6 +2648,10 @@ Core: `CATEGORIES` (`{key, label, glyph, kinds}`: `all`, `devices` [device], `in
 #### 6.13.7 Home — `js/home.js` + `js/home-core.js` (HOME, FR-UX-13)
 
 `mount(el, ctx)` → `{route(), refresh(), destroy()}`; the `home` view and `DEFAULT_VIEW`. Renders `div.hm-root`: `.hm-head` (`.hm-kicker`, `h1.hm-title` project title, `.hm-lede` counts), `section.hm-sections` > `.hm-grid` of `a.hm-card[data-section]` (one per `ctx.sections`, copy from `SECTION_COPY`), `section.hm-rooms` of `a.hm-room[data-room]` with `.hm-links` (`a.hm-link[data-link]`: `patch`, then `plan`, `racks`, `sop` when the room has them, and `room` (the room page)), `section.hm-recent` / `.hm-strip` of `a[data-type][data-id]` (recents, newest first), `section.hm-projects` of `a.hm-project`, and `.hm-start` for an empty project. Every card is a real `<a href>` from `ctx.routeHref`. It reads `fathom.ui.recent.<project>` directly (through `recentKey`) when `ctx.recent` is not given; the projects section shows a skeleton, then an inline error with Retry (`ctx.projectsStatus`, `ctx.reloadProjects`). Core: `SECTION_COPY`, `RECENT_TYPES` (`device`, `room`, `rack`, `page`), `RECENT_MAX` 8, `RECENT_LABELS`, `recentKey(project)`, `countsText(devices, cables)`, `projectTitle(doc, name)`, `sectionCards(sections)`, `recentInput(lists, stored)`, `recentStrip(doc, recent)`, `roomCards(doc, recent, pages)`, `projectCards(projects, current)`. Tests: `test_ui_home.py`, `home-core.test.mjs`, `home-contract.test.mjs`.
+
+#### 6.13.7a Project gallery — `js/home-gallery.js` + `js/home-gallery-core.js` (FR-GAL-05)
+
+`home.js` builds `section.hm-projects` through `createGallery(ctx, {hrefFor, go, refresh, extraItems?})` → `{render(list, current, layout, status, retry), reload(), destroy()}`. It fetches `GET /api/v2/folders` once, then renders `.hm-gal-head` (`h2#hm-projects-h`, `button.hm-gal-new` *New folder…* for server-wide editors) and one `div.hm-folder[data-folder=<fid>|none]` per folder (empty folders included) and for *No folder*, each with `.hm-folder-head` (name, count, `button.hm-gal-more` with Rename… / Delete folder…) once any folder exists, and a grid of `div.hm-gal-card[data-project]` = `a.hm-project` (title, org · counts, `span.hm-gal-badge[data-badge=private|shared|public|open]`) + `button.hm-gal-more` opening `.app-menu.hm-gal-menu` with `button[data-action=open|move|private|access]`; a disabled item is followed by `.hm-gal-why[data-why=<action>]` with the reason (touch has no tooltips). The section is hidden with one project at md/lg unless a folder exists. `ctx.projects` rows carry `folder`, `role`, `locked`, `share_links`, `org`, `rooms`, `devices`; `ctx.session` gives `auth_enabled`, `public_view` and the server-wide role. `extraItems(card)` adds menu items after Move to (for Duplicate). Core: `NO_FOLDER_LABEL`, `ROLE_LABELS`, `atLeast(role, needed)`, `serverRole(session)`, `folderGroups(projects, folders, current)`, `privateSupport(session)`, `privacyBadge(card, session)`, `cardMenu(card, session, extra)`, `moveChoices(folders, current)`, `accessLines(access)`, `privateConfirm(access)` → `{head, links, notes}`. Tests: `test_ui_home_gallery.py`, `home-gallery-core.test.mjs`.
 
 #### 6.13.8 Feedback — `js/feedback.js` + `js/feedback-core.js` (FEEDBACK, FR-UX-14)
 
