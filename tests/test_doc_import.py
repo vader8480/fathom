@@ -236,6 +236,20 @@ class LocalRead(unittest.TestCase):
         ends = [(c["from"]["device"], c["to"]["device"], c["to"]["port"]) for c in r["connections"]]
         self.assertIn(("Kick In", "SB1", "01"), ends)
         self.assertEqual(r["read"], [{"name": "inputs.csv", "kind": "csv", "shape": "inputs"}])
+        self.assertFalse([c for c in r["connections"] if c.get("assumed")], "the stage box column states every destination")
+
+    def test_input_list_without_destination_only_suggests(self):
+        """Nothing in the list says where Kick In goes: the console link is offered as assumed, low confidence,
+        never as a stated connection (the review leaves it unticked: doc-import-core connectionKeep)."""
+        r = self.read([item("inputs.csv", b"Ch,Source,Mic\n1,Kick In,Beta 91A\n2,Snare,SM57\n")])
+        self.assertEqual(len(r["connections"]), 2)
+        for c in r["connections"]:
+            self.assertEqual(c["confidence"], "low")
+            self.assertIn("names no destination", c["assumed"])
+        r = self.read([item("inputs.csv", b"Ch,Source,Mic,Destination\n1,Kick In,Beta 91A,12\n")])
+        c = r["connections"][0]
+        self.assertEqual((c["confidence"], c["to"]["port"]), ("low", "12"))
+        self.assertTrue(c["assumed"].startswith("the list gives 12 but no device"), c)
 
     def test_connection_list_links_existing_devices(self):
         r = self.read([item("cables.csv", CABLES)])

@@ -635,7 +635,9 @@ class Collector:
         return cur["name"]
 
     def connect(self, a: str, a_port: str, b: str, b_port: str, *, source: str, confidence: str = "medium", medium: str = "",
-                tag: str = "", label: str = "", type_: str = "") -> None:
+                tag: str = "", label: str = "", type_: str = "", assumed: str = "") -> None:
+        """``assumed``: why an end is not stated in the document (e.g. an input list with no destination column);
+        such a connection is low confidence and the review leaves it unticked."""
         if not a or not b or (a.casefold() == b.casefold() and a_port == b_port) or len(self.connections) >= MAX_CONNECTIONS:
             return
         end = (a.casefold(), _port_key(a_port), b.casefold(), _port_key(b_port))
@@ -644,7 +646,8 @@ class Collector:
         self._ends.add(end)
         self.connections.append({"key": "c%d" % (len(self.connections) + 1), "from": {"device": a, "port": a_port[:60]},
                                  "to": {"device": b, "port": b_port[:60]}, "medium": medium, "tag": tag[:40], "label": label[:120],
-                                 "type": type_[:60], "source": source, "confidence": confidence})
+                                 "type": type_[:60], "source": source, "confidence": "low" if assumed else confidence,
+                                 **({"assumed": assumed[:200]} if assumed else {})})
 
     def known(self, name: str) -> bool:
         """A device already in the project (name, id or alias) or already a candidate."""
@@ -734,19 +737,25 @@ def table_candidates(rows: List[List[str]], label: str, col: Collector, header: 
             model = c.get("model", "") if c.get("source") else ""
             dev = col.device(name, source=src, model=model, manufacturer=c.get("manufacturer", ""), kind_hint=("converter" if re.match(r"^d\.?i\.?(?: box)?$", model, re.I) else "mic") if model else "source", note=note)
             to = c.get("to", "")
+            assumed = ""
             if to:
                 b, bp = split_endpoint(to, col.known)
                 if not b:
-                    b = _title(to_header) if to_header in _STAGEBOXY else col.console()
+                    if to_header in _STAGEBOXY:
+                        b = _title(to_header)
+                    else:
+                        b = col.console()
+                        assumed = "the list gives %s but no device; %s is assumed" % (to, b)
                     bp = bp or to
                 b = col.device(b, source=src, kind="stage_io" if to_header in _STAGEBOXY else "") or b
             else:
                 b, bp = col.console(), ch
+                assumed = "the list names no destination; %s channel %s is assumed" % (b, ch) if ch else "the list names no destination; %s is assumed" % b
             if c.get("to_port"):
                 bp = c["to_port"]
             if dev and b:
                 col.connect(dev, "", b, bp, source=src, medium=medium_of(c.get("medium", "")) or "analog", label=("Ch %s %s" % (ch, name)).strip() if ch else name,
-                            tag=c.get("tag", ""))
+                            tag=c.get("tag", ""), assumed=assumed)
         else:
             manu, model, name = c.get("manufacturer", ""), c.get("model", ""), c.get("source", "")
             title = name or " ".join(x for x in (manu, model) if x)

@@ -7,7 +7,9 @@ any image leaves the browser. The server checks that consent against the
 destination it would actually use, so a provider change between "show" and
 "send" is refused (409 ``destination_changed``).
 
-Images are decoded into memory, sent in exactly one request per user confirmation to the configured provider through
+Destination, consent, image decoding and the single-use consent claim are shared with documentation import
+(``fathom.llm.images``): every send carries a one-time ``nonce`` claimed on disk, so a reused consent is refused
+(409 ``consent_used``) by every worker process. Images are decoded into memory, sent in exactly one request per user confirmation to the configured provider through
 the ``fathom.llm`` adapter and dropped: nothing is written to disk, logged,
 cached or echoed back. The model returns *proposals*; nothing is written until
 the user reviews them and calls ``apply``, which goes through the normal
@@ -20,23 +22,19 @@ identical remainder is grouped into one device with ``count`` (absent when 1).
 
 from __future__ import annotations
 
-import base64
-import binascii
-import ipaddress
-import json
 import re
-import urllib.parse
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import assistant_tools
 from . import vocab
 from .llm import LLMError, config as llm_config
+from .llm import images as llm_images
 from .llm.base import ImagePart, Message, ToolSpec
-from .llm.providers import PROVIDERS, make
+from .llm.images import (IMAGE_REJECTION, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TOTAL_BYTES, check_consent, claim_consent, decode_images,
+                         destination, is_local_host, json_payload, sniff, upstream_error)
+from .llm.providers import make
 
-MAX_IMAGES = 4
-MAX_IMAGE_BYTES = 4 * 1024 * 1024
-MAX_TOTAL_BYTES = 10 * 1024 * 1024
+
 MAX_HINT = 2000
 MAX_ITEMS = 60
 MAX_QUANTITY = 500
@@ -87,59 +85,15 @@ SYSTEM_PROMPT = (
     "Do not describe people or anything that is not equipment. If you cannot call the tool, reply with only the "
     "same JSON object."
 )
-_IMAGE_REJECTION = re.compile(r"image|vision|multimodal|multi-modal|image_url|input_image|content type|modalit", re.I)
 _TOOL_REJECTION = re.compile(r"tool|function", re.I)
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 
-class PhotoImportError(Exception):
-    def __init__(self, status: int, message: str, code: str, details: Optional[Dict[str, Any]] = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.details = details
+PhotoImportError = llm_images.SendError
 
 
 # ----------------------------------------------------------------------------- destination and availability
-
-def _host(url: str) -> Tuple[str, str]:
-    """``(hostname, display host[:port])`` of a base URL."""
-    try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return "", ""
-    if not parts.hostname:
-        return "", ""
-    shown = "[%s]" % parts.hostname if ":" in parts.hostname else parts.hostname
-    return parts.hostname, shown + (":%d" % port if port else "")
-
-
-def is_local_host(hostname: str) -> bool:
-    """Loopback, private, link-local or ``*.local`` / ``localhost``: the image stays on this network."""
-    name = (hostname or "").strip("[]").lower()
-    if not name:
-        return False
-    if name == "localhost" or name.endswith(".localhost") or name.endswith(".local") or name.endswith(".lan"):
-        return True
-    try:
-        ip = ipaddress.ip_address(name)
-    except ValueError:
-        return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
-
-
-def destination(cfg: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """``{provider, label, model, host, local, supports_images}`` the images would go to; ``None`` without a provider."""
-    cfg = cfg if cfg is not None else llm_config.effective()
-    cls = PROVIDERS.get(str(cfg.get("provider") or ""))
-    if cls is None:
-        return None
-    hostname, host = _host(llm_config.resolved_base_url(cfg))
-    return {"provider": cls.id, "label": cls.label, "model": str(cfg.get("vision_model") or cfg.get("model") or ""), "host": host,
-            "local": is_local_host(hostname), "supports_images": bool(cls.supports_images)}
-
 
 def _project_llm_on(doc: Dict[str, Any]) -> bool:
     return bool(((doc.get("settings") or {}).get("assistant") or {}).get("llm", True))
@@ -170,53 +124,6 @@ def status(doc: Dict[str, Any], role: str, cfg: Optional[Dict[str, Any]] = None)
         reason, message = "locked", "The project is locked for editing."
     return {"available": reason is None, "reason": reason, "message": message, "destination": dest, "role_required": need,
             "limits": dict(LIMITS)}
-
-
-# ----------------------------------------------------------------------------- images
-
-def sniff(data: bytes) -> str:
-    """Image MIME type from the magic bytes; ``""`` when the bytes are not a supported image."""
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "image/gif"
-    return ""
-
-
-def decode_images(items: Any) -> List[ImagePart]:
-    """``[{name?, data: base64 or data: URL}]`` → ``ImagePart`` list (type from the bytes, not the client's claim)."""
-    if not isinstance(items, list) or not items:
-        raise PhotoImportError(400, "add at least one photo", "no_images")
-    if len(items) > MAX_IMAGES:
-        raise PhotoImportError(400, "at most %d photos at a time" % MAX_IMAGES, "too_many_images")
-    out: List[ImagePart] = []
-    total = 0
-    for i, item in enumerate(items):
-        raw = item.get("data") if isinstance(item, dict) else None
-        if not isinstance(raw, str) or not raw:
-            raise PhotoImportError(400, "photo %d has no data" % (i + 1), "bad_image")
-        if raw.startswith("data:"):
-            raw = raw.partition(",")[2]
-        if len(raw) > (MAX_IMAGE_BYTES * 4) // 3 + 8:
-            raise PhotoImportError(413, "photo %d is larger than %d MB" % (i + 1, MAX_IMAGE_BYTES // (1024 * 1024)), "too_large")
-        try:
-            data = base64.b64decode(raw, validate=True)
-        except (binascii.Error, ValueError):
-            raise PhotoImportError(400, "photo %d is not valid base64" % (i + 1), "bad_image") from None
-        if len(data) > MAX_IMAGE_BYTES:
-            raise PhotoImportError(413, "photo %d is larger than %d MB" % (i + 1, MAX_IMAGE_BYTES // (1024 * 1024)), "too_large")
-        mime = sniff(data)
-        if not mime:
-            raise PhotoImportError(415, "photo %d is not a JPEG, PNG, WebP or GIF image" % (i + 1), "unsupported_format")
-        total += len(data)
-        if total > MAX_TOTAL_BYTES:
-            raise PhotoImportError(413, "photos together are larger than %d MB" % (MAX_TOTAL_BYTES // (1024 * 1024)), "too_large")
-        out.append(ImagePart(mime=mime, data=data))
-    return out
 
 
 # ----------------------------------------------------------------------------- normalising proposals
@@ -297,22 +204,6 @@ def normalize_item(raw: Any, document: Optional[Dict[str, Any]] = None) -> Optio
     }
 
 
-def _parse_payload(text: str) -> Optional[Dict[str, Any]]:
-    """The JSON object in a text reply (a bare object or one inside a ``` fence)."""
-    t = (text or "").strip()
-    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
-    if m:
-        t = m.group(1)
-    start, end = t.find("{"), t.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(t[start:end + 1])
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def proposals_from(payload: Dict[str, Any]) -> Dict[str, Any]:
     """``{"items", "document", "note"}`` from the tool arguments (or the parsed text reply)."""
     document = payload.get("document") if isinstance(payload.get("document"), dict) else {}
@@ -327,17 +218,6 @@ def proposals_from(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 # ----------------------------------------------------------------------------- extraction
 
-def check_consent(consent: Any, dest: Dict[str, Any]) -> None:
-    """The user's consent must be explicit and name the destination the server would use now."""
-    if not isinstance(consent, dict) or consent.get("accepted") is not True:
-        raise PhotoImportError(400, "confirm that the photos may be sent to %s first" % dest["label"], "consent_required")
-    seen = {k: str(consent.get(k) or "") for k in ("provider", "model", "host")}
-    want = {k: str(dest.get(k) or "") for k in ("provider", "model", "host")}
-    if seen != want:
-        raise PhotoImportError(409, "the assistant settings changed since you confirmed; check the destination and confirm again",
-                               "destination_changed", {"destination": dest})
-
-
 def _user_text(hint: str, room_name: str) -> str:
     lines = ["Read the attached photo(s) and report the equipment with propose_inventory_items."]
     if room_name:
@@ -350,16 +230,6 @@ def _user_text(hint: str, room_name: str) -> str:
 def _chat(provider: Any, messages: List[Message], tools: Sequence[ToolSpec], model: str, cfg: Dict[str, Any]) -> Any:
     return provider.chat(messages, list(tools), model=model, temperature=0.0, max_tokens=max(int(cfg.get("max_tokens") or 0), MIN_MAX_TOKENS),
                          tool_choice=TOOL.name if tools else "auto", timeout=max(float(cfg.get("timeout") or 0), MIN_TIMEOUT))
-
-
-def _upstream_error(exc: LLMError, dest: Dict[str, Any]) -> PhotoImportError:
-    msg = str(exc)
-    if exc.status in (400, 404, 415, 422) and _IMAGE_REJECTION.search(msg):
-        return PhotoImportError(422, "%s (model %s) did not accept images. Choose a vision-capable model under Settings \u203a Assistant."
-                                % (dest["label"], dest["model"] or "?"), "images_unsupported", {"detail": msg[:300]})
-    if exc.code == "timeout":
-        return PhotoImportError(504, "the model took too long to read the photos; try fewer or smaller photos", "timeout")
-    return PhotoImportError(502, msg[:500] or "the model could not be reached", "upstream", {"status": exc.status})
 
 
 def extract(doc: Dict[str, Any], images: List[ImagePart], *, role: str, consent: Any, hint: str = "", room_name: str = "",
@@ -377,6 +247,7 @@ def extract(doc: Dict[str, Any], images: List[ImagePart], *, role: str, consent:
                                "forbidden" if st["reason"] == "role" else str(st["reason"]))
     check_consent(consent, dest)
     hint = _s(hint, MAX_HINT)
+    claim_consent(consent)
     if not assistant_tools.reserve_request(cfg.get("daily_cap")):
         raise PhotoImportError(429, "the daily model request cap for this server is reached", "cap")
     provider = make(cfg)
@@ -388,12 +259,12 @@ def extract(doc: Dict[str, Any], images: List[ImagePart], *, role: str, consent:
         try:
             reply = _chat(provider, messages, tools, dest["model"], cfg)
         except LLMError as exc:
-            if tools and exc.status in (400, 422) and _TOOL_REJECTION.search(str(exc)) and not _IMAGE_REJECTION.search(str(exc)):
+            if tools and exc.status in (400, 422) and _TOOL_REJECTION.search(str(exc)) and not IMAGE_REJECTION.search(str(exc)):
                 raise PhotoImportError(422, "%s (model %s) does not accept tool calls, so nothing was read. Send the photos again asking for "
                                        "a plain-text list instead." % (dest["label"], dest["model"] or "?"), "tools_unsupported") from None
             raise
     except LLMError as exc:
-        raise _upstream_error(exc, dest) from None
+        raise upstream_error(exc, dest) from None
     finally:
         messages[1].images = []
     payload: Optional[Dict[str, Any]] = None
@@ -402,7 +273,7 @@ def extract(doc: Dict[str, Any], images: List[ImagePart], *, role: str, consent:
             payload = call.arguments
             break
     if payload is None:
-        payload = _parse_payload(reply.text)
+        payload = json_payload(reply.text)
     if payload is None:
         raise PhotoImportError(502, "the model did not return a list of items; try again or use a different model", "bad_response")
     out = proposals_from(payload)

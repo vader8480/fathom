@@ -13,8 +13,10 @@ import { h } from './dom.js';
 import { openWizard } from './wizard.js';
 import { invertOps } from './model-core.js';
 import {
-  MAX_IMAGES, planText, planTotals, destinationText, consentLabel, consentFor, itemErrors, cleanItems, fitSize,
+  MAX_IMAGES, planText, planTotals, destinationText, consentLabel, consentFor, itemErrors, cleanItems,
 } from './photo-import-core.js';
+import { b64Bytes } from './image-consent-core.js';
+import { nonce, readPhoto as readSharedPhoto } from './image-consent.js';
 
 const STATUS_OPTIONS = [['', 'Installed'], ['spare', 'Spare'], ['planned', 'Planned']];
 const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
@@ -35,35 +37,9 @@ function roomLabel(ctx, id) {
   return r ? (r.name || r.id) : id;
 }
 
-// File -> {name, dataUrl, bytes}: decoded by the browser, scaled, re-encoded as JPEG (no metadata).
+// File -> {name, dataUrl, bytes}: the shared re-encoding (long edge ≤ 2000 px, JPEG, no metadata).
 function readPhoto(file) {
-  return new Promise(function (resolve, reject) {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = function () {
-      try {
-        const size = fitSize(img.naturalWidth, img.naturalHeight);
-        const canvas = document.createElement('canvas');
-        canvas.width = size.w;
-        canvas.height = size.h;
-        const g = canvas.getContext('2d');
-        g.fillStyle = '#fff';
-        g.fillRect(0, 0, size.w, size.h);
-        g.drawImage(img, 0, 0, size.w, size.h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        URL.revokeObjectURL(url);
-        resolve({ name: file.name || 'photo', dataUrl: dataUrl, bytes: Math.round((dataUrl.length - dataUrl.indexOf(',') - 1) * 3 / 4) });
-      } catch (e) {
-        URL.revokeObjectURL(url);
-        reject(e);
-      }
-    };
-    img.onerror = function () {
-      URL.revokeObjectURL(url);
-      reject(new Error(file.name + ' could not be read. Use a JPEG, PNG, WebP or GIF photo.'));
-    };
-    img.src = url;
-  });
+  return readSharedPhoto(file).then(function (p) { return { name: p.name, dataUrl: p.dataUrl, bytes: b64Bytes(p.dataUrl) }; });
 }
 
 function fld(label, control, cls) {
@@ -195,7 +171,7 @@ export function openPhotoImport(ctx, opts) {
     const key = photosKey();
     const body = {
       images: data.photos.map(function (p) { return { name: p.name, data: p.dataUrl }; }),
-      consent: consentFor(dest, plainText), hint: data.hint, room: data.room,
+      consent: consentFor(dest, plainText, nonce()), hint: data.hint, room: data.room,
     };
     ctx.api.photoImport(ctx.project, body).then(function (res) {
       if (my !== gen) return;

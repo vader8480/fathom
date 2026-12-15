@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import secrets
 import socket
 import unittest
 from unittest import mock
@@ -208,6 +209,9 @@ class Availability(unittest.TestCase):
 
 class Routes(unittest.TestCase):
     def body(self, consent, images=None, **extra):
+        """Each call is a new send, so it carries a fresh one-time nonce unless the test pins one."""
+        if isinstance(consent, dict) and consent.get("accepted") is True and "nonce" not in consent:
+            consent = dict(consent, nonce=secrets.token_urlsafe(16))
         out = {"images": images if images is not None else [{"name": "receipt.jpg", "data": b64(png_bytes())}], "consent": consent}
         out.update(extra)
         return out
@@ -346,6 +350,23 @@ class Routes(unittest.TestCase):
             self.assertEqual((st, jbody(b)["code"]), (502, "bad_response"))
             st, _, b = call(app, "POST", P + "/inventory/photo-import", self.body(consent, [{"data": b64(b"<svg/>")}]), JSON_H)
             self.assertEqual((st, jbody(b)["code"]), (415, "unsupported_format"))
+
+    def test_a_consent_sends_once_across_workers(self):
+        """The shared single-use claim (fathom.llm.images.claim_consent): a reused nonce is refused before the
+        provider is called and before the daily cap is touched; the claim is a file, so other workers see it."""
+        app = get_app()
+        with temp_data_dir() as data:
+            install_sunday(data, "proj")
+            configure()
+            consent = dict(consent_for(app, JSON_H), nonce="photo-once-1234")
+            with recording(reply("openai_chat")) as rec:
+                self.assertEqual(call(app, "POST", P + "/inventory/photo-import", self.body(consent), JSON_H)[0], 200)
+                st, _, b = call(app, "POST", P + "/inventory/photo-import", self.body(consent), JSON_H)
+                self.assertEqual((st, jbody(b)["code"]), (409, "consent_used"))
+                st, _, b = call(app, "POST", P + "/inventory/photo-import", self.body(dict(consent, nonce="x")), JSON_H)
+                self.assertEqual((st, jbody(b)["code"]), (400, "consent_required"), "a nonce must look like one")
+            self.assertEqual(len(rec.calls), 1, "one provider request, no retry")
+            self.assertEqual(len(list((data / "tmp" / "consents").iterdir())), 1)
 
     def test_daily_cap(self):
         app = get_app()

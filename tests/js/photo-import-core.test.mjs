@@ -84,3 +84,10 @@ test('fitSize caps the long edge', () => {
   assert.deepEqual(fitSize(1000, 3000, 1500), { w: 500, h: 1500 });
   assert.deepEqual(fitSize(800, 600), { w: 800, h: 600 });
 });
+
+test('consentFor carries the one-time nonce and plain_text', () => {
+  const dest = { provider: 'openai', model: 'gpt-4o', host: 'api.openai.com' };
+  assert.deepEqual(consentFor(dest, false, 'abcDEF123_-xyz'), { accepted: true, provider: 'openai', model: 'gpt-4o', host: 'api.openai.com', nonce: 'abcDEF123_-xyz' });
+  assert.equal(consentFor(dest, true).plain_text, true);
+  assert.equal('nonce' in consentFor(dest), false);
+});

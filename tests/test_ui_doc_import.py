@@ -270,3 +270,25 @@ class DocImportLocal(_Base):
             self.assertEqual(pg.js("window.__fathomErrors"), [])
         finally:
             config.save({"doc_import": True}, by="test")
+
+    def test_an_assumed_input_connection_starts_unticked(self):
+        csv = b"Ch,Source,Mic\n1,Kick In,Beta 91A\n"
+        for size in ("d", "m"):
+            with self.subTest(size=size):
+                pg = self.open_dialog(size)
+                add_files(pg, [("inputs.csv", csv, "text/csv")])
+                pg.wait_for("document.querySelectorAll('.di-file').length === 1")
+                pg.click(".wz-next")
+                self.step(pg, "pages")
+                pg.wait_for("!!document.querySelector('.di-card[data-kind=csv]')", 20)
+                pg.click(".wz-next")
+                pg.wait_for("!!document.querySelector('.di-read-ok')", 20)
+                pg.click(".wz-next")
+                self.step(pg, "select")
+                pg.wait_for("!!document.querySelector('.di-conn .di-tag.di-low')", 10)
+                self.assertEqual(pg.js("document.querySelector('.di-conn .di-tag.di-low').textContent"), "assumed")
+                self.assertIn("names no destination", pg.js("document.querySelector('.di-conn .di-tag.di-low').title"))
+                self.assertFalse(pg.js("document.querySelector('.di-conn input[type=checkbox]').checked"), "not ticked until checked")
+                self.assertLessEqual(pg.js("document.querySelector('.wz-body').scrollWidth - document.querySelector('.wz-body').clientWidth"), 0)
+                pg.shot("doc-import-assumed-" + size)
+                self.assertEqual(pg.js("window.__fathomErrors"), [])

@@ -115,6 +115,12 @@ export function renameEnds(connections, from, to) {
   });
 }
 
+// Ticked by default only when the document states both ends: a connection the reader had to assume (an input
+// list with no destination) or one marked unsure starts unticked, so nothing unverified is added by accident.
+export function connectionKeep(c) {
+  return !(c && (c.assumed || c.confidence === 'low'));
+}
+
 export function selection(devices, connections, existing) {
   const devs = (devices || []).filter(function (d) { return d.keep !== false; });
   const add = devs.filter(function (d) { return !d.existing; });

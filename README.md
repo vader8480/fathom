@@ -45,7 +45,7 @@ reference install is an Ubuntu guest on VMware ESXi 8). A venv, a systemd
 unit and a non-root user are all it needs:
 
 ```bash
-sudo apt install -y python3-venv poppler-utils         # poppler for PDF floor plans
+sudo apt install -y python3-venv poppler-utils         # poppler for PDF floor plans and documentation import
 sudo git clone https://github.com/vader8480/fathom /opt/fathom && cd /opt/fathom
 sudo python3 -m venv --copies .venv                     # --copies: a real interpreter, so setcap can target it if you ever need to
 sudo .venv/bin/pip install -e '.[serve,discovery]'      # gunicorn + zeroconf (mDNS / Dante discovery)
@@ -301,6 +301,21 @@ shows what changes.
   Reading needs viewer, editing the shelf a global editor, placing editor
   on the project, deleting for good an admin. Existing projects are not
   changed.
+- **Import documentation** (Imports › Import documentation, editors):
+  reads input lists, patch and cable schedules and equipment lists from
+  XLSX, CSV, text and PDF on the server, or, when the Helper is configured
+  and you tick its consent, sends the exact pages or sheets you chose to
+  it once. Everything found is a suggestion you review: devices and
+  connections are ticked one by one before *Apply* adds them in a single
+  undoable revision. A connection the document does not fully state (an
+  input list with no destination column, so Fathom assumes the console)
+  is marked *assumed* and starts unticked, as do ones marked *check*.
+  Reading PDF text needs `pdftotext` and page thumbnails or Helper page
+  images need `pdftoppm`, both from poppler-utils on the server (the
+  Docker image has it); without them a PDF is listed but not read.
+  Vectorworks `.vwx` is not readable: in Vectorworks use *File › Export ›
+  Export Worksheet…* (XLSX or CSV) for equipment and instrument
+  worksheets, *Export PDF…* for sheet layers, and import those files.
 
 ## Inputs
 
@@ -586,7 +601,11 @@ Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.
 - DWG is a closed format: export DXF, PDF or SVG, or configure the ODA File
   Converter. Binary DXF is not read; save ASCII DXF.
 - PDF floor plans need a rasterizer on the server (`apt install
-  poppler-utils`; the Docker image has it).
+  poppler-utils`; the Docker image has it); documentation import reads PDF
+  text with its `pdftotext`.
+- Vectorworks `.vwx` has no public specification and is not read: export
+  worksheets as XLSX or CSV (*Export Worksheet…*) and sheet layers as PDF,
+  then use Import documentation.
 - Waves session files (`.sprk`) are undocumented; the CSV fallback is the
   reliable path. The console CSV carries names, colours and patching, not
   gain, sends or inserts.

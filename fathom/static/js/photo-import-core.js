@@ -3,10 +3,13 @@
 // planUnits mirrors fathom/photo_import.py plan_units (pinned by tests/fixtures/photo_import_contract.json):
 // units with distinct serials or asset tags become separate devices; only the identical remainder is
 // grouped into one device whose device.count is the remaining quantity (count absent when 1).
+// Destination, consent and image sizing are shared with documentation import (image-consent-core.js).
+import { consentFor as sharedConsentFor } from './image-consent-core.js';
+
+export { MAX_EDGE, fitSize } from './image-consent-core.js';
 
 export const MAX_QUANTITY = 500;
 export const MAX_IMAGES = 4;
-export const MAX_EDGE = 2000;
 export const ITEM_FIELDS = ['name', 'manufacturer', 'model', 'kind', 'quantity', 'serials', 'asset_tags', 'vendor', 'unit_cost',
   'currency', 'purchase_date', 'po', 'notes', 'condition'];
 
@@ -87,11 +90,12 @@ export function consentLabel(dest, n) {
   return 'Send ' + (n === 1 ? 'this photo' : (n ? n + ' photos' : 'the photos')) + ' to ' + what + ' in one request';
 }
 
-export function consentFor(dest, plainText) {
-  dest = dest || {};
-  const out = {accepted: true, provider: dest.provider || '', model: dest.model || '', host: dest.host || ''};
-  if (plainText) out.plain_text = true;
-  return out;
+// `nonce`: one-time id (image-consent nonce()); the server claims it, so each send is its own consent.
+export function consentFor(dest, plainText, nonce) {
+  const extra = {};
+  if (plainText) extra.plain_text = true;
+  if (nonce) extra.nonce = nonce;
+  return sharedConsentFor(dest, extra);
 }
 
 // Disabled-state text for the inventory menu entry, by status.reason.
@@ -136,11 +140,3 @@ export function cleanItems(items) {
   });
 }
 
-// Scale (w, h) so the long edge is at most `max`.
-export function fitSize(w, h, max) {
-  max = max || MAX_EDGE;
-  const long = Math.max(w, h);
-  if (!(long > max)) return {w: Math.round(w), h: Math.round(h)};
-  const k = max / long;
-  return {w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k))};
-}

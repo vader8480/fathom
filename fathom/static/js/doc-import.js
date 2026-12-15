@@ -17,7 +17,7 @@ import { b64Bytes, destinationName } from './image-consent-core.js';
 import { destinationBanner, nonce, readFile, readPhoto } from './image-consent.js';
 import {
   ACCEPT, MAX_FILES, MAX_AI_PAGES, clientKind, safeName, scopeOf, scopeLines, consentLabel, scopeErrors,
-  connectionProblem, renameEnds, readLine, SHAPE_NAMES, selection, selectionText, applyBody,
+  connectionKeep, connectionProblem, renameEnds, readLine, SHAPE_NAMES, selection, selectionText, applyBody,
 } from './doc-import-core.js';
 
 const STATUS_OPTIONS = [['', 'Installed'], ['planned', 'Planned']];
@@ -388,7 +388,7 @@ export function openDocImport(ctx, opts) {
       data.sentKey = key;
       data.result = res;
       data.devices = (res.devices || []).map(function (c) { return Object.assign({}, c, { keep: true, original: c.name }); });
-      data.connections = (res.connections || []).map(function (c) { return Object.assign({}, c, { keep: true, from: Object.assign({}, c.from), to: Object.assign({}, c.to) }); });
+      data.connections = (res.connections || []).map(function (c) { return Object.assign({}, c, { keep: connectionKeep(c), from: Object.assign({}, c.from), to: Object.assign({}, c.to) }); });
       w.rerender();
     }, function (e) {
       if (my !== gen) return;
@@ -472,7 +472,7 @@ export function openDocImport(ctx, opts) {
       stSel.addEventListener('change', function () { d.status = stSel.value; });
       const summary = h('p', { class: 'di-sel-sum', 'aria-live': 'polite' });
       body.appendChild(h('div', { class: 'di-sel-head' }, [
-        h('p', { class: 'muted' }, 'Tick what to add and fix names. Devices that already exist are linked, not added again. Connections need both ends selected or already in the project.'),
+        h('p', { class: 'muted' }, 'Tick what to add and fix names. Devices that already exist are linked, not added again. Connections need both ends selected or already in the project; ones marked assumed or check start unticked.'),
         fld('Status for new items', stSel), summary,
       ]));
       const devBox = h('div', { class: 'di-grid', id: 'di-devices', role: 'group', 'aria-label': 'Devices' });
@@ -533,7 +533,9 @@ export function openDocImport(ctx, opts) {
           h('span', { class: 'di-ends' }, endText(c)),
           h('span', { class: 'muted' }, [c.medium || '', c.label ? ' ' + c.label : '', c.tag ? ' #' + c.tag : ''].join('')),
           h('span', { class: 'di-warn', 'aria-live': 'polite' }),
-          h('span', { class: 'muted di-src' }, c.source || ''),
+          h('span', { class: 'muted di-src' }, [
+            c.assumed ? h('span', { class: 'di-tag di-low', title: c.assumed }, 'assumed') : (c.confidence === 'low' ? h('span', { class: 'di-tag di-low', title: 'Unsure: check it' }, 'check') : null),
+            c.assumed || c.confidence === 'low' ? ' ' : null, c.source || '']),
         ]));
       });
       body.appendChild(h('div', { class: 'di-sec-head' }, [h('h4', null, 'Devices (' + d.devices.length + ')'),

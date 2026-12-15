@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  MAX_AI_PAGES, clientKind, safeName, scopeOf, pageRanges, scopeLines, consentLabel, scopeErrors, endOk, connectionProblem,
+  MAX_AI_PAGES, clientKind, safeName, scopeOf, pageRanges, scopeLines, consentLabel, scopeErrors, endOk, connectionKeep, connectionProblem,
   renameEnds, selection, selectionText, applyBody, assistantNote, readLine,
 } from '../../fathom/static/js/doc-import-core.js';
 import { destinationText, destinationName, newNonce, consentFor, fitSize, b64Bytes } from '../../fathom/static/js/image-consent-core.js';
@@ -126,4 +126,10 @@ test('shared consent helpers', () => {
   assert.equal(b64Bytes('data:text/plain;base64,aGVsbG8='), 5);
   assert.equal(b64Bytes('aGk='), 2);
   assert.equal(b64Bytes(''), 0);
+});
+
+test('connectionKeep: only connections the document states start ticked', () => {
+  assert.equal(connectionKeep({ from: { device: 'Kick' }, to: { device: 'SB1', port: '1' }, confidence: 'medium' }), true);
+  assert.equal(connectionKeep({ confidence: 'low' }), false);
+  assert.equal(connectionKeep({ confidence: 'low', assumed: 'the list names no destination; Console channel 1 is assumed' }), false);
 });
