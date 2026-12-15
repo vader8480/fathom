@@ -119,6 +119,11 @@ export function cardLayout(device, opts) {
   const showUnconnected = opts.showUnconnected !== false;
   const expanded = !!opts.expanded;
   const maxRows = opts.maxRows || g.maxRows;
+  if (opts.collapsed) {
+    // I/O collapsed to the header: wires land on the header anchors.
+    return {w: g.cardW, h: g.headerH + 4, rows: [], hidden: {left: 0, right: 0, io: 0}, more: {}, ioTop: null, colRows: 0,
+      geom: g, total: portsOf(device).length, collapsed: true};
+  }
   const cols = {left: [], right: [], both: []};
   portsOf(device).forEach(function (p) {
     const side = p.dir === 'in' ? 'left' : (p.dir === 'out' ? 'right' : 'both');
@@ -169,15 +174,17 @@ export function cardLayout(device, opts) {
 
 // ---------------------------------------------------------------- anchors & wires
 
-function findRow(card, portId) {
+// A rack card (patch-frames-core) carries one slot row per member device, keyed by device id.
+function findRow(card, portId, deviceId) {
+  if (card.slotRows && deviceId != null && deviceId !== card.id) return card.slotRows[deviceId] || null;
   const rows = card.layout.rows;
   for (let i = 0; i < rows.length; i++) if (rows[i].port.id === portId) return rows[i];
   return null;
 }
 
-export function portAnchor(card, portId, side) {
+export function portAnchor(card, portId, side, deviceId) {
   const g = card.layout.geom || GEOM;
-  const row = portId == null ? null : findRow(card, portId);
+  const row = portId == null && deviceId == null ? null : findRow(card, portId, deviceId);
   if (!row) {
     const s = side === 'left' ? 'left' : 'right';
     return {x: s === 'left' ? card.x : card.x + card.w, y: card.y + g.headerH / 2, side: s, header: true};
@@ -272,11 +279,14 @@ function pickSide(card, row, other, defSide) {
   return ox > cx ? 'right' : 'left';
 }
 
-export function wireAnchors(fromCard, fromPort, toCard, toPort) {
-  const fr = fromPort == null ? null : findRow(fromCard, fromPort);
-  const tr = toPort == null ? null : findRow(toCard, toPort);
-  const a = portAnchor(fromCard, fr ? fromPort : null, pickSide(fromCard, fr, toCard, 'right'));
-  const b = portAnchor(toCard, tr ? toPort : null, pickSide(toCard, tr, fromCard, 'left'));
+// fromDev / toDev (optional) name the devices when a card stands in for several (a collapsed rack).
+export function wireAnchors(fromCard, fromPort, toCard, toPort, fromDev, toDev) {
+  const fs = fromCard.slotRows && fromDev != null && fromDev !== fromCard.id;
+  const ts = toCard.slotRows && toDev != null && toDev !== toCard.id;
+  const fr = fs ? findRow(fromCard, fromPort, fromDev) : (fromPort == null ? null : findRow(fromCard, fromPort));
+  const tr = ts ? findRow(toCard, toPort, toDev) : (toPort == null ? null : findRow(toCard, toPort));
+  const a = portAnchor(fromCard, fr ? fromPort : null, pickSide(fromCard, fr, toCard, 'right'), fr && fs ? fromDev : undefined);
+  const b = portAnchor(toCard, tr ? toPort : null, pickSide(toCard, tr, fromCard, 'left'), tr && ts ? toDev : undefined);
   return {a: a, b: b};
 }
 
@@ -379,7 +389,8 @@ export function buildScene(doc, overlay, vocab, filter, opts) {
     const ext = !primary[d.id] && !!ghosts[d.id];
     if (!primary[d.id] && !ext) return;
     const layout = cardLayout(d, {connected: connected[d.id] || new Set(), labels: labelsAll[d.id] || {},
-      showUnconnected: showUnconnected, expanded: has(expanded, d.id), maxRows: opts.maxRows, geom: opts.geom});
+      showUnconnected: showUnconnected, expanded: has(expanded, d.id), collapsed: has(opts.collapsed, d.id),
+      maxRows: opts.maxRows, geom: opts.geom});
     let pos = null;
     if (d.patch && num(d.patch.x) && num(d.patch.y)) pos = d.patch;
     else if (positions[d.id]) pos = positions[d.id];
@@ -487,7 +498,8 @@ export function updateWires(scene, deviceIds) {
       if (seen[wid]) return;
       seen[wid] = true;
       const w = scene.wireById[wid];
-      const an = wireAnchors(scene.cardById[w.from.device], w.from.port, scene.cardById[w.to.device], w.to.port);
+      const an = wireAnchors(scene.cardById[w.from.device], w.from.port, scene.cardById[w.to.device], w.to.port,
+        w.from.device, w.to.device);
       w.a = an.a; w.b = an.b;
       out.push(w);
     });

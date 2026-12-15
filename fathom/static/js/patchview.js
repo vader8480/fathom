@@ -2,6 +2,7 @@
 // ES2018 syntax only. All edits go through ctx.commit as change ops (§4.9).
 
 import * as core from './patchview-core.js';
+import * as frames from './patch-frames-core.js';
 import {
   canConnect, connectOps, disconnectOps, repatchOps, deleteDeviceOps, duplicateDeviceOps, renameOps,
   addDeviceFromTemplateOps, setPortsOps, applyOps,
@@ -18,7 +19,7 @@ const MOVE_SLOP = 4;
 const TOUCH_SLOP = 8;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // Query keys this view owns while it is the routed view (docs/ui-audit.md D1, B.3 PV).
-const URL_KEYS = ['filter', 'q', 'status'];
+const URL_KEYS = ['filter', 'q', 'status', 'system'];
 // sessionStorage key for the PNG/PDF availability probe ('ok' | 'missing'), FR-EXP-06.
 const RASTER_KEY = 'fathom.pv.raster';
 const WIRES_KEY = 'fathom.ui.patch.wires';
@@ -33,16 +34,17 @@ function splitList(s, allowed) {
   });
 }
 
-// Store filter subset carried by the URL: `filter` (disciplines), `q` (text) and `status`.
+// Store filter subset carried by the URL: `filter` (disciplines), `q` (text), `status` and `system` (the system tab).
 function filterFromQuery(q) {
   q = q || {};
-  return {disciplines: splitList(q.filter), statuses: splitList(q.status, STATUS_ORDER), query: String(q.q || '')};
+  return {disciplines: splitList(q.filter), statuses: splitList(q.status, STATUS_ORDER), query: String(q.q || ''),
+    system: String(q.system || '')};
 }
 
 function queryFromFilter(f) {
   f = f || {};
   const d = (f.disciplines || []).join(','), s = (f.statuses || []).join(','), t = String(f.query || '');
-  return {filter: d || null, q: t || null, status: s || null};
+  return {filter: d || null, q: t || null, status: s || null, system: f.system || null};
 }
 
 function hexA(hex, a) {
@@ -67,12 +69,14 @@ export function mount(el, ctx) {
   const uid = 'pv' + (++uidSeq);
   const coarse = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
   const S = {
-    view: {x: 0, y: 0, k: 1}, scene: null, autoPos: {}, expanded: new Set(), showRoutes: false,
+    view: {x: 0, y: 0, k: 1}, scene: null, autoPos: {}, showRoutes: false,
     allRooms: !!(store.filter && store.filter.room === '*'), snapOn: true, sel: new Set(), selWire: null, selPort: null,
     gesture: null, pointers: {}, nPointers: 0, space: false, menu: null, rename: null, kb: null, cardHtml: {}, wireSig: {},
     cardEls: {}, wireEls: {}, rendered: false, raf: 0, hoverRaf: 0, hoverWire: null, lastTap: null, destroyed: false,
     geom: coarse ? {rowH: core.COARSE_ROW_H} : null, longTimer: 0, gs: null, filterTimer: 0, lastHover: null,
     pop: null, layout: '', emptyKey: null, probe: false, printSaved: null, wireStyle: readWireStyle(win),
+    // I/O per card: io[id] = 'collapsed' | 'normal' | 'expanded' over the ioAll default ('' = normal).
+    io: {}, ioAll: '', framesOn: true, rkDrop: null, tabEdit: null,
   };
   const stats = {renderMs: 0, cards: 0, wires: 0, lastDragFrameMs: 0};
   const vocab = function () { return store.vocab || ctx.vocab || {}; };
@@ -122,17 +126,26 @@ export function mount(el, ctx) {
             '<button type="button" id="pv-all-rooms" class="pv-btn pv-toggle" aria-pressed="false">All rooms</button>' +
             '<button type="button" id="pv-snap" class="pv-btn pv-toggle" aria-pressed="true" title="Snap to 8 px grid">Snap</button>' +
             '<button type="button" id="pv-angles" class="pv-btn pv-toggle" aria-pressed="false" title="Draw wires as right angles (schematic) instead of curves">Right-angle wires</button>' +
+            '<button type="button" id="pv-frames" class="pv-btn pv-toggle" aria-pressed="true" title="Show group frames">Frames</button>' +
           '</div>' +
           '<div class="pv-pop-h" aria-hidden="true">Discipline</div>' +
           '<div id="pv-filter-disc" class="pv-chips" role="group" aria-label="Discipline filter"></div>' +
           '<div class="pv-pop-h" aria-hidden="true">Status</div>' +
           '<div id="pv-filter-status" class="pv-chips" role="group" aria-label="Status filter"></div>' +
+          '<div class="pv-pop-h" aria-hidden="true">I/O</div>' +
+          '<div class="pv-tgroup">' +
+            '<button type="button" id="pv-io-expand" class="pv-btn" title="Show every port on every card">Expand all I/O</button>' +
+            '<button type="button" id="pv-io-collapse" class="pv-btn" title="Fold every card to its header">Collapse all I/O</button>' +
+          '</div>' +
+          '<div class="pv-pop-h pv-racks-h" aria-hidden="true">Racks</div>' +
+          '<div id="pv-racks" class="pv-chips" role="group" aria-label="Racks shown as rack cards"></div>' +
         '</div>' +
       '</div></div>' +
       popTrigger('arrange', 'pv-menu-arrange', 'Arrange', 'Arrange <span aria-hidden="true">\u25BE</span>') +
         '<div class="pv-pane pv-pane-arrange">' +
           '<button type="button" id="pv-arrange" class="pv-btn" aria-label="Auto-arrange"><span aria-hidden="true">\u2637</span><span>Auto-arrange</span></button>' +
           '<button type="button" id="pv-save-arrangement" class="pv-btn" hidden>Save arrangement</button>' +
+          '<button type="button" id="pv-group" class="pv-btn" hidden><span aria-hidden="true">\u2B1A</span><span>Group selection</span></button>' +
         '</div>' +
       '</div></div>' +
       popTrigger('more', 'pv-icon pv-menu-more', 'More tools', '<span aria-hidden="true">\u22EF</span>', 'More tools') +
@@ -146,8 +159,10 @@ export function mount(el, ctx) {
         '</div>' +
       '</div></div>' +
     '</div>' +
+    '<div class="pv-tabs" role="tablist" aria-label="Systems" hidden></div>' +
     '<div class="pv-viewport" role="application" aria-label="Patch view" tabindex="0" aria-describedby="' + uid + '-help">' +
       '<div class="pv-world">' +
+        '<div class="pv-frames"></div>' +
         '<svg class="pv-wires" width="1" height="1" overflow="visible" aria-hidden="true">' +
           '<g class="pv-routes"></g><g class="pv-wire-g"></g><path class="pv-temp" d="" fill="none"></path>' +
         '</svg>' +
@@ -161,7 +176,8 @@ export function mount(el, ctx) {
     '</div>' +
     '<p class="pv-sr" id="' + uid + '-help">Tab moves between devices. Arrow keys move the selected device; hold Shift for larger steps. ' +
       'Enter renames. Press P to move into the ports, Up and Down to change port, C to start a connection, then arrows to pick a target and Enter to connect. ' +
-      'Delete removes the selected cable or device. Plus, minus, 0 and F zoom. Escape cancels.</p>' +
+      'Delete removes the selected cable or device. E folds a card to its header or shows its ports again, and expands a rack card. ' +
+      'Plus, minus, 0 and F zoom. Escape cancels.</p>' +
     '<div class="pv-menu" role="menu" hidden></div>';
   el.appendChild(root);
 
@@ -174,6 +190,8 @@ export function mount(el, ctx) {
   const routesG = $('.pv-routes');
   const tempPath = $('.pv-temp');
   const cardsEl = $('.pv-cards');
+  const framesEl = $('.pv-frames');
+  const tabsEl = $('.pv-tabs');
   const emptyEl = $('.pv-empty');
   const staleHost = $('.pv-stale-host');
   const boxEl = $('.pv-box');
@@ -222,6 +240,11 @@ export function mount(el, ctx) {
     const ps = core.portsOf(dev);
     for (let i = 0; i < ps.length; i++) if (ps[i].id === pid) return ps[i];
     return null;
+  }
+  function cardName(id) {
+    if (!frames.isRackCardId(id)) return endName({device: id});
+    const r = (store.doc.racks || []).filter(function (x) { return x.id === frames.rackIdOf(id); })[0];
+    return r ? (r.name || r.id) : id;
   }
   function endName(e) {
     const d = findDevice(e.device);
@@ -275,7 +298,7 @@ export function mount(el, ctx) {
     const want = filterFromQuery(q);
     const f = store.filter || {};
     const same = (f.query || '') === want.query && (f.disciplines || []).join(',') === want.disciplines.join(',') &&
-      (f.statuses || []).join(',') === want.statuses.join(',');
+      (f.statuses || []).join(',') === want.statuses.join(',') && (f.system || '') === want.system;
     if (!same) store.setFilter(want);
     return !same;
   }
@@ -306,6 +329,10 @@ export function mount(el, ctx) {
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     wrap.classList.add('pv-open');
+    // The CSS cap assumes the toolbar sits near the top of the window; inside the app shell it may not.
+    pop.style.maxHeight = '';
+    const room = window.innerHeight - pop.getBoundingClientRect().top - 8;
+    if (room > 120 && pop.offsetHeight > room) pop.style.maxHeight = Math.floor(room) + 'px';
     S.pop = {wrap: wrap, btn: btn, pop: pop};
     if (wrap === exportPane.closest('.pv-pop-wrap')) syncExport();
     const first = pop.querySelector('button:not([disabled]):not([hidden]), a[href]:not([aria-disabled="true"])');
@@ -362,8 +389,9 @@ export function mount(el, ctx) {
     const room = exportRoom();
     if (!ctx.project || !room || room === '*') return '';
     const scene = exportScene();
+    const sys = (store.filter && store.filter.system) || '';
     return ((ctx.api && ctx.api.base) || '') + 'api/v2/projects/' + encodeURIComponent(ctx.project) + '/rooms/' +
-      encodeURIComponent(room) + '/patch.' + ext + query({scene: scene, wires: S.wireStyle === 'angles' ? 'angles' : ''});
+      encodeURIComponent(room) + '/patch.' + ext + query({scene: scene, system: sys, wires: S.wireStyle === 'angles' ? 'angles' : ''});
   }
   function query(params) {
     const q = Object.keys(params).filter(function (k) { return params[k]; }).map(function (k) { return k + '=' + encodeURIComponent(params[k]); });
@@ -454,7 +482,11 @@ export function mount(el, ctx) {
   }
   function fit() {
     if (!S.scene) return;
-    S.view = core.fitView(S.scene.bounds, viewSize(), 40);
+    const b = S.scene.bounds, sz = viewSize();
+    S.view = core.fitView(b, sz, 40);
+    // At the minimum zoom a tall room still overflows: show its top (titles, frame labels) rather than its middle.
+    if (b.h * S.view.k > sz.h - 80) S.view.y = 40 - b.y * S.view.k;
+    if (b.w * S.view.k > sz.w - 80) S.view.x = 40 - b.x * S.view.k;
     applyView();
   }
   function ensureVisible(x, y, w, h) {
@@ -494,6 +526,7 @@ export function mount(el, ctx) {
   }
 
   function cardHtml(card) {
+    if (card.kind === 'rack') return rackHtml(card);
     const v = vocab();
     const d = card.device;
     const L = card.layout;
@@ -512,6 +545,10 @@ export function mount(el, ctx) {
     const sub = card.external ? '<div class="pv-room">\u2197 ' + esc(card.roomName) + '</div>' : '';
     const tags = (card.auto ? '<span class="pv-tag">auto</span>' : '') +
       (card.status !== 'installed' ? '<span class="pv-tag pv-tag-' + esc(card.status) + '">' + esc(card.status) + '</span>' : '');
+    const folded = !!L.collapsed;
+    const ioBtn = card.external || !L.total ? '' : '<button type="button" class="pv-io-toggle" aria-expanded="' + !folded + '" aria-label="' +
+      (folded ? 'Show ports of ' : 'Fold ports of ') + esc(d.name || d.id) + '" title="' + (folded ? 'Show ports' : 'Fold to header') + '">' +
+      (folded ? '\u25B8' : '\u25BE') + '</button>';
     let rows = '';
     L.rows.forEach(function (r) { rows += rowHtml(card, r); });
     const more = L.more || {};
@@ -530,10 +567,237 @@ export function mount(el, ctx) {
       'aria-label="' + esc(aria) + '" style="transform:translate(' + card.x + 'px,' + card.y + 'px);width:' + card.w + 'px;height:' + card.h + 'px">' +
       '<div class="pv-head">' +
         '<div class="pv-headrow"><span class="pv-pill" style="color:' + esc(di.color) + ';border-color:' + hexA(di.color, 0.45) +
-          ';background:' + hexA(di.color, 0.12) + '">' + esc(String(di.label || card.discipline).toUpperCase()) + '</span>' + brandHtml + tags + '</div>' +
+          ';background:' + hexA(di.color, 0.12) + '">' + esc(String(di.label || card.discipline).toUpperCase()) + '</span>' + brandHtml + tags + ioBtn + '</div>' +
         '<div class="pv-title">' + esc(d.name || d.id) + count + '</div>' +
-        '<div class="pv-model">' + esc(card.model) + '</div>' + sub +
+        '<div class="pv-model">' + esc(card.model) + (folded ? '<span class="pv-nports">' + (card.model ? ' \u00b7 ' : '') + L.total + ' ports</span>' : '') + '</div>' + sub +
       '</div>' + box + rows + '</div>';
+  }
+
+  // Collapsed rack (FR-PV-19): U slots top to bottom, members as blocks; wires land on a member's slot.
+  function rackHtml(card) {
+    const L = card.layout;
+    const rack = card.rack;
+    const t = L.totals;
+    const g = L.geom;
+    const name = rack.name || rack.id;
+    const wired = {};
+    (S.scene.wiresByDevice[card.id] || []).forEach(function (wid) {
+      const w = S.scene.wireById[wid];
+      if (!w) return;
+      if (S.scene.memberOf[w.from.device] === card.id) wired[w.from.device] = true;
+      if (S.scene.memberOf[w.to.device] === card.id) wired[w.to.device] = true;
+    });
+    let rows = '';
+    L.rows.forEach(function (r) {
+      rows += '<div class="pv-rk-row' + (r.kind === 'gap' ? ' pv-rk-gap' : '') + '" data-u="' + r.hi + '" style="top:' + r.y + 'px">' +
+        '<span class="pv-rk-u">' + esc(r.label) + '</span>' +
+        (r.kind === 'gap' ? '<span class="pv-rk-free">' + (r.hi - r.lo + 1) + 'U free</span>' : '') + '</div>';
+    });
+    L.blocks.forEach(function (b) {
+      const member = b.kind === 'device';
+      const st = 'top:' + b.y + 'px;left:' + b.x + 'px;width:' + b.w + 'px;height:' + b.h + 'px' + (b.color ? ';--c:' + esc(b.color) : '');
+      rows += '<div class="pv-rk-block' + (member ? '' : ' pv-rk-item') + '"' + (member ? ' data-member="' + esc(b.id) + '"' : '') +
+        ' style="' + st + '" title="' + esc(b.label + ' \u00b7 U' + b.range + (b.face === 'rear' ? ' \u00b7 rear' : '')) + '">' +
+        '<span class="pv-rk-name">' + esc(b.label) + '</span><span class="pv-rk-pos">U' + esc(b.range) + '</span></div>';
+      if (member && wired[b.id]) {
+        const cy = L.slotRows[b.id].y + g.rowH / 2;
+        rows += '<span class="pv-rk-dot pv-rk-dot-l" style="top:' + cy + 'px" aria-hidden="true"></span>' +
+          '<span class="pv-rk-dot pv-rk-dot-r" style="top:' + cy + 'px" aria-hidden="true"></span>';
+      }
+    });
+    const internal = S.scene.internal[card.id] || 0;
+    const stats = t.units + 'U \u00b7 ' + t.used_u + 'U used \u00b7 ' + t.free_u + 'U free' +
+      (internal ? ' \u00b7 ' + internal + ' inside' : '');
+    const btn = ro() ? '' : '<button type="button" class="pv-rack-toggle" aria-label="Expand ' + esc(name) +
+      ': fan the gear out as full cards" title="Fan the gear out as full cards">Expand</button>';
+    const cls = 'pv-card pv-rack' + (card.dim ? ' pv-dim' : '') + (S.rkDrop && S.rkDrop.card === card.id ? ' pv-rk-dropping' : '');
+    return '<div class="' + cls + '" data-device="' + esc(card.id) + '" data-rack="' + esc(rack.id) + '" role="group" tabindex="0" ' +
+      'aria-roledescription="rack" aria-label="' + esc(name + ', ' + stats + ', ' + card.members.length + ' devices on the canvas') + '" ' +
+      'style="transform:translate(' + card.x + 'px,' + card.y + 'px);width:' + card.w + 'px;height:' + card.h + 'px">' +
+      '<div class="pv-head"><div class="pv-headrow"><span class="pv-pill pv-pill-rack">RACK</span>' +
+        '<span class="pv-tag">' + t.units + 'U</span>' + btn + '</div>' +
+        '<div class="pv-title">' + esc(name) + '</div><div class="pv-model">' + esc(stats) + '</div></div>' +
+      '<div class="pv-portsbox" style="top:' + g.headerH + 'px;bottom:' + (g.pad / 2) + 'px" aria-hidden="true"></div>' + rows + '</div>';
+  }
+
+  // Frames (FR-PV-20): expanded racks and framed map groups, under the wires and cards.
+  function frameHtml(f) {
+    const rack = f.kind === 'rack';
+    const groupFramed = !rack && !ro();
+    const btn = rack && !ro() ? '<button type="button" class="pv-frame-btn" data-act="collapse" aria-label="Collapse ' + esc(f.label) +
+      ' into a rack card">Collapse</button>' : '';
+    const kicker = rack ? 'RACK \u00b7 ' + f.units + 'U' : 'GROUP';
+    return '<div class="pv-frame pv-frame-' + f.kind + '" data-frame="' + esc(f.id) + '" style="transform:translate(' + f.x + 'px,' +
+      f.y + 'px);width:' + f.w + 'px;height:' + f.h + 'px">' +
+      '<div class="pv-frame-label" role="button" tabindex="0" aria-label="' + esc((rack ? 'Rack ' : 'Group ') + f.label + ', ' +
+        f.members.length + ' cards' + (groupFramed || (rack && !ro()) ? '. Drag to move them together' : '')) + '">' +
+        '<span class="pv-frame-kicker">' + esc(kicker) + '</span><span class="pv-frame-name">' + esc(f.label) + '</span>' + btn +
+      '</div></div>';
+  }
+  function renderFrames() {
+    const fs = S.framesOn ? S.scene.frames : S.scene.frames.filter(function (f) { return f.kind === 'rack'; });
+    let h = '';
+    fs.forEach(function (f) { h += frameHtml(f); });
+    if (framesEl.innerHTML !== h) framesEl.innerHTML = h;
+  }
+  function moveFrames() {
+    frames.updateFrames(S.scene);
+    S.scene.frames.forEach(function (f) {
+      const n = framesEl.querySelector('.pv-frame[data-frame="' + cssEsc(f.id) + '"]');
+      if (!n) return;
+      n.style.transform = 'translate(' + f.x + 'px,' + f.y + 'px)';
+      n.style.width = f.w + 'px';
+      n.style.height = f.h + 'px';
+    });
+  }
+  function frameById(id) {
+    return (S.scene.frames || []).filter(function (f) { return f.id === id; })[0] || null;
+  }
+
+  // System tabs (FR-PV-21) over the store's `filter.system`; editors get "+" and double-click rename.
+  function renderTabs() {
+    if (S.tabEdit) return;
+    const room = currentRoom();
+    const tabs = frames.systemTabs(store.doc, room);
+    const cur = (store.filter && store.filter.system) || '';
+    const canAdd = !ro() && room !== '*' && (store.doc.rooms || []).some(function (r) { return r.id === room; });
+    tabsEl.hidden = tabs.length < 2 && !canAdd && !cur;
+    let h = '';
+    let found = false;
+    tabs.forEach(function (t) {
+      const on = t.id === cur;
+      if (on) found = true;
+      h += '<button type="button" role="tab" class="pv-tab" data-system="' + esc(t.id) + '" aria-selected="' + on + '" tabindex="' +
+        (on ? '0' : '-1') + '"' + (t.id && !ro() ? ' title="Double-click to rename"' : '') + '>' + esc(t.name) +
+        '<span class="pv-tab-n" aria-label="' + t.count + ' devices">' + t.count + '</span></button>';
+    });
+    if (cur && !found) {
+      h += '<button type="button" role="tab" class="pv-tab" data-system="' + esc(cur) + '" aria-selected="true" tabindex="0">' + esc(cur) + '</button>';
+    }
+    if (canAdd) h += '<button type="button" class="pv-tab pv-tab-add" aria-label="New system" title="New system">+</button>';
+    if (h === S.tabsHtml) return;
+    const a = doc0.activeElement;
+    const had = a && tabsEl.contains(a) ? (a.classList.contains('pv-tab-add') ? '+' : a.getAttribute('data-system')) : null;
+    S.tabsHtml = h;
+    tabsEl.innerHTML = h;
+    if (had != null) {
+      const n = had === '+' ? tabsEl.querySelector('.pv-tab-add') : tabsEl.querySelector('.pv-tab[data-system="' + cssEsc(had) + '"]');
+      if (n) n.focus({preventScroll: true});
+    }
+    const sel = tabsEl.querySelector('.pv-tab[aria-selected="true"]');
+    if (sel && sel.scrollIntoView && tabsEl.scrollWidth > tabsEl.clientWidth) sel.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }
+  function tabEdit(btn, systemId) {
+    if (ro()) return;
+    const input = doc0.createElement('input');
+    input.type = 'text';
+    input.className = 'pv-tab-input';
+    const sys = systemId ? (store.doc.systems || []).filter(function (x) { return x.id === systemId; })[0] : null;
+    input.value = sys ? (sys.name || '') : '';
+    input.placeholder = 'System name';
+    input.setAttribute('aria-label', sys ? 'Rename system ' + (sys.name || sys.id) : 'New system name');
+    S.tabEdit = {input: input, id: systemId};
+    btn.parentNode.replaceChild(input, btn);
+    let done = false;
+    const finish = function (save) {
+      if (done) return;
+      done = true;
+      S.tabEdit = null;
+      S.tabsHtml = null;
+      const v = input.value.trim();
+      if (save && v) {
+        if (systemId) commit(frames.renameSystemOps(store.doc, systemId, v), 'Renamed system to ' + v);
+        else {
+          const f = store.filter || {};
+          const r = frames.newSystemOps(store.doc, currentRoom(), v, {discipline: (f.disciplines || [])[0]});
+          commit(r.ops, 'Added system ' + v);
+          if (r.id) store.setFilter({system: r.id});
+        }
+      }
+      renderTabs();
+      const t = tabsEl.querySelector('.pv-tab[aria-selected="true"]');
+      if (t) t.focus({preventScroll: true});
+    };
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
+    input.focus();
+    input.select();
+  }
+  function onTabsClick(e) {
+    const b = e.target.closest ? e.target.closest('.pv-tab') : null;
+    if (!b || S.tabEdit) return;
+    if (b.classList.contains('pv-tab-add')) { tabEdit(b, ''); return; }
+    const id = b.getAttribute('data-system') || '';
+    if (((store.filter && store.filter.system) || '') !== id) store.setFilter({system: id});
+  }
+  function onTabsDbl(e) {
+    const b = e.target.closest ? e.target.closest('.pv-tab') : null;
+    if (b && b.getAttribute('data-system')) tabEdit(b, b.getAttribute('data-system'));
+  }
+  function onTabsKey(e) {
+    if (S.tabEdit) return;
+    const tabs = Array.prototype.slice.call(tabsEl.querySelectorAll('.pv-tab'));
+    const i = tabs.indexOf(doc0.activeElement);
+    if (i < 0) return;
+    let j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = tabs.length - 1;
+    else if (e.key === 'F2' && tabs[i].getAttribute('data-system')) { e.preventDefault(); tabEdit(tabs[i], tabs[i].getAttribute('data-system')); return; }
+    if (j < 0) return;
+    e.preventDefault();
+    tabs[j].focus();
+  }
+
+  // Racks chips: pressed = shown as a rack card (racks[].patch.collapsed).
+  function renderRackChips() {
+    const room = currentRoom();
+    const rs = frames.racksFor(store.doc, room).filter(function (r) { return room === '*' || (r.room || '') === room; });
+    const host = $('#pv-racks');
+    $('.pv-racks-h').hidden = !rs.length;
+    host.hidden = !rs.length;
+    let h = '';
+    rs.forEach(function (r) {
+      const on = frames.rackCollapsed(r);
+      h += '<button type="button" class="pv-chip pv-chip-rack" data-rack="' + esc(r.id) + '" aria-pressed="' + on + '"' + (ro() ? ' disabled' : '') +
+        ' title="' + (on ? 'Expand into full cards' : 'Collapse into a rack card') + '">' + esc((r.name || r.id) + ' \u00b7 ' + (r.units || 1) + 'U') + '</button>';
+    });
+    if (host.innerHTML !== h) host.innerHTML = h;
+  }
+  function toggleRack(rackId, collapse) {
+    if (ro()) return;
+    const rack = (store.doc.racks || []).filter(function (r) { return r.id === rackId; })[0];
+    if (!rack) return;
+    let at = null;
+    if (collapse) {
+      const f = frameById('frame:' + frames.rackCardId(rackId));
+      if (f) at = {x: f.x + frames.FRAME.rackPad, y: f.y + (f.lift || 0) + frames.FRAME.rackPad + frames.FRAME.labelH};
+    }
+    const heights = {};
+    S.scene.cards.forEach(function (c) { heights[c.id] = c.h; });
+    const ops = frames.rackToggleOps(store.doc, rackId, collapse, {at: at, heights: heights, geom: S.geom});
+    commit(ops, (collapse ? 'Collapsed ' : 'Expanded ') + (rack.name || rackId));
+    announce((rack.name || rackId) + (collapse ? ' collapsed into a rack card' : ' expanded into full cards'));
+    if (collapse) win.requestAnimationFrame(function () { if (!S.destroyed) restoreFocus({device: frames.rackCardId(rackId)}); });
+  }
+
+  // I/O state per card (FR-PV-22).
+  function ioOf(id) { return S.io[id] || (S.ioAll === 'expand' ? 'expanded' : (S.ioAll === 'collapse' ? 'collapsed' : 'normal')); }
+  function setAllIo(mode) {
+    S.ioAll = mode;
+    S.io = {};
+    render(false);
+    announce(mode === 'collapse' ? 'All cards folded to their headers' : 'All ports shown');
+  }
+  function toggleIo(id) {
+    const cur = ioOf(id);
+    S.io[id] = cur === 'collapsed' ? (S.ioAll === 'expand' ? 'expanded' : 'normal') : 'collapsed';
+    render(false);
+    restoreFocus({device: id});
   }
 
   function wireSig(w) {
@@ -553,10 +817,18 @@ export function mount(el, ctx) {
   }
 
   function rebuildScene() {
-    S.scene = core.buildScene(store.doc, store.overlay, vocab(), currentFilter(),
-      {positions: S.autoPos, expanded: S.expanded, geom: S.geom});
+    const expanded = new Set(), collapsed = new Set();
+    (store.doc.devices || []).concat((store.overlay && store.overlay.devices) || []).forEach(function (d) {
+      if (!d || !d.id) return;
+      const m = ioOf(d.id);
+      if (m === 'expanded') expanded.add(d.id); else if (m === 'collapsed') collapsed.add(d.id);
+    });
+    const f = currentFilter();
+    S.scene = core.buildScene(store.doc, store.overlay, vocab(), f,
+      {positions: S.autoPos, expanded: expanded, collapsed: collapsed, geom: S.geom});
     const ap = S.scene.autoPositions;
     Object.keys(ap).forEach(function (id) { S.autoPos[id] = ap[id]; });
+    frames.decorateScene(S.scene, store.doc, {room: f.room, geom: S.geom, query: f.query});
   }
 
   function mapElements() {
@@ -669,11 +941,13 @@ export function mount(el, ctx) {
     rebuildScene();
     if (full || !S.rendered) renderFull(); else renderDiff();
     S.rendered = true;
+    renderTabs();
+    renderFrames();
     renderRoutes();
     const n = S.scene.cards.length;
     renderEmpty(n);
     renderStale();
-    const nAuto = S.scene.cards.filter(function (c) { return !c.placed && !c.auto; }).length;
+    const nAuto = S.scene.cards.filter(function (c) { return !c.placed && !c.auto && c.kind !== 'rack'; }).length;
     $('#pv-save-arrangement').hidden = !nAuto || ro();
     stats.cards = n;
     stats.wires = S.scene.wires.length;
@@ -741,6 +1015,7 @@ export function mount(el, ctx) {
     S.selPort = null;
     if (!s) { S.sel = new Set(); return; }
     if (s.type === 'device') { if (!S.sel.has(s.id)) S.sel = new Set([s.id]); }
+    else if (s.type === 'rack') { S.sel = new Set([frames.rackCardId(s.id)]); }
     else if (s.type === 'cable') { S.sel = new Set(); S.selWire = s.id; }
     else if (s.type === 'port') {
       S.sel = new Set([s.device]);
@@ -748,9 +1023,14 @@ export function mount(el, ctx) {
     } else S.sel = new Set();
   }
   function applySelection() {
+    syncGroupBtn();
     root.querySelectorAll('.pv-selected').forEach(function (n) { n.classList.remove('pv-selected'); });
     root.querySelectorAll('.pv-wire.pv-sel').forEach(function (n) { n.classList.remove('pv-sel'); setWireWidth(n, 1); });
-    S.sel.forEach(function (id) { if (S.cardEls[id]) S.cardEls[id].classList.add('pv-selected'); });
+    S.sel.forEach(function (id) {
+      if (S.cardEls[id]) { S.cardEls[id].classList.add('pv-selected'); return; }
+      const b = memberEl(id);
+      if (b) b.classList.add('pv-selected');
+    });
     if (S.selPort) {
       const i = S.selPort.indexOf(':');
       const c = S.cardEls[S.selPort.slice(0, i)];
@@ -764,16 +1044,28 @@ export function mount(el, ctx) {
       p.parentNode.appendChild(p);
     }
   }
+  // The slot block of a device that sits inside a collapsed rack card.
+  function memberEl(id) {
+    const rid = S.scene && S.scene.memberOf[id];
+    const rc = rid && S.cardEls[rid];
+    return rc ? rc.querySelector('.pv-rk-block[data-member="' + cssEsc(id) + '"]') : null;
+  }
   function setWireWidth(p, factor) {
     const w = S.scene && S.scene.wireById[p.getAttribute('data-cable')];
     if (w) p.setAttribute('stroke-width', String(Math.round(w.width * factor * 100) / 100));
   }
   function selectDevice(id, additive) {
+    if (frames.isRackCardId(id)) {
+      S.sel = new Set([id]); S.selWire = null; S.selPort = null;
+      applySelection();
+      ctx.select({type: 'rack', id: frames.rackIdOf(id)});
+      return;
+    }
     if (additive) {
       if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
       S.selWire = null; S.selPort = null;
       applySelection();
-      const first = S.sel.size ? Array.from(S.sel)[S.sel.size - 1] : null;
+      const first = Array.from(S.sel).filter(function (x) { return !frames.isRackCardId(x); }).pop() || null;
       ctx.select(first ? {type: 'device', id: first} : null);
       return;
     }
@@ -800,7 +1092,11 @@ export function mount(el, ctx) {
       const r = i >= 0 && c && c.querySelector('.pv-port[data-port="' + cssEsc(ref.slice(i + 1)) + '"]');
       if (r) r.classList.add('pv-hl');
     });
-    Object.keys(devs).forEach(function (d) { if (S.cardEls[d]) S.cardEls[d].classList.add('pv-hl'); });
+    Object.keys(devs).forEach(function (d) {
+      if (S.cardEls[d]) { S.cardEls[d].classList.add('pv-hl'); return; }
+      const b = memberEl(d);
+      if (b) { b.classList.add('pv-hl'); S.cardEls[S.scene.memberOf[d]].classList.add('pv-hl'); }
+    });
     (h.cables || []).forEach(function (id) { if (S.wireEls[id]) S.wireEls[id].classList.add('pv-hl'); });
   }
   function clearHighlight() { if (store.highlighted) ctx.highlight(null); }
@@ -860,8 +1156,67 @@ export function mount(el, ctx) {
     $('#pv-all-rooms').setAttribute('aria-pressed', String(S.allRooms));
     $('#pv-snap').setAttribute('aria-pressed', String(S.snapOn));
     $('#pv-angles').setAttribute('aria-pressed', String(S.wireStyle === 'angles'));
+    $('#pv-frames').setAttribute('aria-pressed', String(S.framesOn));
+    $('#pv-io-expand').setAttribute('aria-pressed', String(S.ioAll === 'expand'));
+    $('#pv-io-collapse').setAttribute('aria-pressed', String(S.ioAll === 'collapse'));
+    syncGroupBtn();
+    renderRackChips();
     syncExport();
   }
+  // Devices of the selection that can be framed: in one real room (the first selected device's).
+  function groupable() {
+    const ids = Array.from(S.sel).filter(function (id) { return inDoc(id); });
+    if (!ids.length) return {room: '', ids: []};
+    const room = (findDevice(ids[0]).room || '');
+    const ok = (store.doc.rooms || []).some(function (r) { return r.id === room; });
+    return {room: ok ? room : '', ids: ok ? ids.filter(function (id) { return (findDevice(id).room || '') === room; }) : []};
+  }
+  function syncGroupBtn() {
+    const b = $('#pv-group');
+    b.hidden = ro() || !groupable().ids.length;
+  }
+  function groupSelection() {
+    const gsel = groupable();
+    if (ro() || !gsel.ids.length) return;
+    const cards = gsel.ids.map(function (id) { return S.scene.cardById[id]; }).filter(Boolean);
+    const b = core.boundsOf(cards), all = S.scene.bounds;
+    const side = cards.length && b.x + b.w / 2 > all.x + all.w / 2 ? 'right' : 'left';
+    const r = frames.groupOps(store.doc, gsel.room, gsel.ids, {side: side});
+    if (!r.ops.length) return;
+    S.framesOn = true;
+    commit(r.ops, 'Grouped ' + gsel.ids.length + (gsel.ids.length === 1 ? ' device' : ' devices'));
+    announce('Group ' + r.id + ' created. Type a name.');
+    win.requestAnimationFrame(function () { if (!S.destroyed) renameFrame('frame:group:' + gsel.room + ':' + r.id); });
+  }
+  function frameMembersOk(f) {
+    return f && !ro() && f.members.some(function (id) { const c = S.scene.cardById[id]; return c && editable(c); });
+  }
+  function renameFrame(fid) {
+    const f = frameById(fid);
+    if (!f || ro()) return;
+    const n = framesEl.querySelector('.pv-frame[data-frame="' + cssEsc(fid) + '"] .pv-frame-name');
+    if (!n) return;
+    const rack = f.kind === 'rack' ? (store.doc.racks || []).filter(function (r) { return r.id === f.rackId; })[0] : null;
+    inlineEdit(n, f.label, rack ? 'Rack name' : 'Group name', 'Name for ' + f.label, function (v) {
+      if (rack) commit(renameOps(store.doc, {coll: 'racks', id: rack.id}, v), 'Renamed ' + (rack.name || rack.id) + ' to ' + v);
+      else commit(frames.renameGroupOps(store.doc, f.room, f.group, v), 'Renamed group to ' + v);
+    }, function () {
+      const lab = framesEl.querySelector('.pv-frame[data-frame="' + cssEsc(fid) + '"] .pv-frame-label');
+      if (lab) lab.focus({preventScroll: true}); else viewportEl.focus({preventScroll: true});
+    });
+  }
+  function selectFrame(f) {
+    const ids = f.members.filter(function (id) { return S.scene.cardById[id]; });
+    if (!ids.length) return;
+    S.sel = new Set(ids); S.selWire = null; S.selPort = null;
+    applySelection();
+    const dev = ids.filter(function (id) { return !frames.isRackCardId(id); }).pop();
+    if (f.kind === 'rack') ctx.select({type: 'rack', id: f.rackId});
+    else ctx.select(dev ? {type: 'device', id: dev} : null);
+    syncGroupBtn();
+    announce(f.label + ': ' + ids.length + ' cards selected');
+  }
+
   // The shell announces undo/redo from the store's doc events (source 'undo' | 'redo').
   function doUndo() { if (!ro() && store.canUndo) store.undo(); }
   function doRedo() { if (!ro() && store.canRedo) store.redo(); }
@@ -885,6 +1240,11 @@ export function mount(el, ctx) {
     }
     if (b === searchToggle) { openSearch(); return; }
     if (id === 'pv-print') { printCanvas(); return; }
+    if (b.hasAttribute('data-rack')) { toggleRack(b.getAttribute('data-rack'), b.getAttribute('aria-pressed') !== 'true'); return; }
+    if (id === 'pv-io-expand') { setAllIo(S.ioAll === 'expand' ? '' : 'expand'); updateToolbar(); return; }
+    if (id === 'pv-io-collapse') { setAllIo(S.ioAll === 'collapse' ? '' : 'collapse'); updateToolbar(); return; }
+    if (id === 'pv-frames') { S.framesOn = !S.framesOn; renderFrames(); updateToolbar(); return; }
+    if (id === 'pv-group') { closePop(false); groupSelection(); return; }
     if (id === 'pv-arrange' || id === 'pv-save-arrangement') closePop(true);
     if (b.hasAttribute('data-disc')) {
       const k = b.getAttribute('data-disc');
@@ -934,6 +1294,8 @@ export function mount(el, ctx) {
       const room = currentRoom();
       const r = addDeviceFromTemplateOps(store.doc, t, {room: room === '*' ? defaultRoom() : room,
         x: core.snap(c.x - core.GEOM.cardW / 2, 8), y: core.snap(c.y - 60, 8), vocab: vocab()});
+      const sys = store.filter && store.filter.system;
+      if (sys && r.ops[0] && r.ops[0].value) r.ops[0].value.system = sys;
       commit(r.ops, 'Added ' + (t.name || t.model || 'gear'));
       if (r.id) { selectDevice(r.id, false); restoreFocus({device: r.id}); }
     }).catch(function (err) { toast((err && err.message) || 'Could not add gear', 'err'); });
@@ -956,7 +1318,7 @@ export function mount(el, ctx) {
   function saveArrangement() {
     const pos = {};
     S.scene.cards.forEach(function (c) { if (!c.placed && !c.auto) pos[c.id] = {x: c.x, y: c.y}; });
-    commit(core.moveOps(store.doc, pos), 'Saved arrangement');
+    commit(frames.moveOps(store.doc, pos), 'Saved arrangement');
   }
   function duplicate(id) {
     const r = duplicateDeviceOps(store.doc, id, {});
@@ -1072,7 +1434,7 @@ export function mount(el, ctx) {
   function kbStart(dev, portId) {
     if (ro()) return;
     const card = S.scene.cardById[dev];
-    if (!editable(card)) return;
+    if (!editable(card) || card.kind === 'rack') return;
     const p = findPortOf(card.device, portId);
     if (!p) return;
     const role = p.dir === 'in' ? 'sink' : (p.dir === 'out' ? 'source' : 'any');
@@ -1123,9 +1485,46 @@ export function mount(el, ctx) {
   }
 
   // ------------------------------------------------------------ inline rename (FR-PV-06)
+  // Inline text box over `target` (rack names, frame labels); save(value) runs for a non-empty change.
+  function inlineEdit(target, value, placeholder, aria, save, restore) {
+    endRename(false);
+    const vr = viewportEl.getBoundingClientRect();
+    const tr = target.getBoundingClientRect();
+    const input = doc0.createElement('input');
+    input.className = 'pv-rename';
+    input.type = 'text';
+    input.value = value || '';
+    input.placeholder = placeholder;
+    input.setAttribute('aria-label', aria);
+    input.style.left = Math.round(Math.max(4, tr.left - vr.left - 4)) + 'px';
+    input.style.top = Math.round(Math.max(20, tr.top - vr.top + tr.height / 2)) + 'px';
+    input.style.width = Math.max(160, Math.round(tr.width + 40)) + 'px';
+    viewportEl.appendChild(input);
+    S.rename = {input: input, save: save, restore: restore, initial: value || ''};
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
+    });
+    input.addEventListener('blur', function () { endRename(true); });
+    input.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    input.focus();
+    input.select();
+  }
   function startRename(dev, portId) {
     if (ro()) return;
     const card = S.scene.cardById[dev];
+    if (card && card.kind === 'rack' && !portId) {
+      const t = S.cardEls[dev] && S.cardEls[dev].querySelector('.pv-title');
+      const rack = card.rack;
+      if (t) {
+        inlineEdit(t, rack.name || '', 'Rack name', 'Name for ' + (rack.name || rack.id), function (v) {
+          commit(renameOps(store.doc, {coll: 'racks', id: rack.id}, v), 'Renamed ' + (rack.name || rack.id) + ' to ' + v);
+        }, function () { restoreFocus({device: dev}); });
+      }
+      return;
+    }
+    if (!card || card.id !== dev) return;
     if (!editable(card)) return;
     const cel = S.cardEls[dev];
     if (!cel) return;
@@ -1162,6 +1561,11 @@ export function mount(el, ctx) {
     S.rename = null;
     const value = r.input.value;
     if (r.input.parentNode) r.input.parentNode.removeChild(r.input);
+    if (r.save) {
+      if (save && value.trim() && value.trim() !== r.initial) r.save(value.trim());
+      if (r.restore) r.restore();
+      return;
+    }
     if (save) {
       const d = findDevice(r.dev);
       if (r.port) {
@@ -1207,10 +1611,95 @@ export function mount(el, ctx) {
     if (fp.room) p.room = fp.room;
     go(p, 'plan', {sel: 'marker:' + fp.id + ':' + id});
   }
+  function frameMenu(f) {
+    const items = [];
+    const canEdit = frameMembersOk(f);
+    if (f.kind === 'rack') {
+      if (!ro()) items.push(['Collapse into rack card', function () { toggleRack(f.rackId, true); }]);
+      if (!ro()) items.push(['Rename rack', function () { renameFrame(f.id); }]);
+      items.push(['Select the rack\u2019s cards', function () { selectFrame(f); }]);
+      items.push(['Open details', function () { openDetails({type: 'rack', id: f.rackId}); }]);
+      items.push(['Open rack page', function () { openRackPage(f.rackId); }]);
+      return items;
+    }
+    if (canEdit) items.push(['Rename group', function () { renameFrame(f.id); }]);
+    items.push(['Select the group', function () { selectFrame(f); }]);
+    if (!ro()) items.push(['Remove frame (keep map group)', function () { commit(frames.ungroupOps(store.doc, f.room, f.group, true), 'Removed frame ' + f.label); }]);
+    if (!ro()) items.push(['Ungroup', function () { commit(frames.ungroupOps(store.doc, f.room, f.group, false), 'Ungrouped ' + f.label); }, true]);
+    return items;
+  }
+  function openRackPage(rackId) {
+    const rack = (store.doc.racks || []).filter(function (r) { return r.id === rackId; })[0];
+    const p = {view: 'racks', id: rackId, tab: 'elevation'};
+    if (rack && rack.room) p.room = rack.room;
+    go(p, 'racks', {sel: 'rack:' + rackId});
+  }
+  function rackMenu(t) {
+    const card = S.scene.cardById[frames.rackCardId(t.rack)];
+    const items = [];
+    if (card && !ro()) {
+      items.push(['Expand rack (fan out)', function () { toggleRack(t.rack, false); }]);
+      items.push(['Rename', function () { startRename(card.id, null); }]);
+    }
+    items.push(['Open details', function () { openDetails({type: 'rack', id: t.rack}); }]);
+    items.push(['Open rack page', function () { openRackPage(t.rack); }]);
+    return items;
+  }
+  // Small form in the menu: one <select> and OK (Put in rack…, Set system…).
+  function showChooser(title, label, options, value, okLabel, onOk) {
+    let opts = '';
+    options.forEach(function (o) { opts += '<option value="' + esc(o[0]) + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; });
+    menuEl.innerHTML =
+      '<form class="pv-addport" novalidate>' +
+        '<div class="pv-addport-title">' + esc(title) + '</div>' +
+        '<label>' + esc(label) + ' <select name="v">' + opts + '</select></label>' +
+        '<div class="pv-addport-row"><button type="button" class="pv-btn pv-addport-cancel">Cancel</button>' +
+        '<button type="submit" class="pv-btn pv-primary pv-addport-ok">' + esc(okLabel) + '</button></div>' +
+      '</form>';
+    const form = menuEl.querySelector('form');
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const v = form.elements.v.value;
+      closeMenu(true);
+      onOk(v);
+    });
+    menuEl.querySelector('.pv-addport-cancel').addEventListener('click', function () { closeMenu(true); });
+    form.elements.v.focus();
+  }
+  function putInRack(dev) {
+    const d = findDevice(dev);
+    const rs = frames.racksFor(store.doc, (d && d.room) || currentRoom());
+    showChooser('Put ' + endName({device: dev}) + ' in a rack', 'Rack', rs.map(function (r) {
+      return [r.id, (r.name || r.id) + ' \u00b7 ' + (r.units || 1) + 'U'];
+    }), (d && d.rack && d.rack.id) || '', 'Put in rack', function (rid) { dropInRack(dev, rid, 0); });
+  }
+  function dropInRack(dev, rackId, u) {
+    const rack = (store.doc.racks || []).filter(function (r) { return r.id === rackId; })[0];
+    const r = frames.rackDropOps(store.doc, dev, rackId, u);
+    if (r.reason === 'full') { toast('No free U in ' + ((rack && rack.name) || rackId) + ' for ' + endName({device: dev}), 'warn'); return false; }
+    if (!r.ops.length) return false;
+    commit(r.ops, 'Racked ' + endName({device: dev}) + ' in ' + ((rack && rack.name) || rackId) + ' U' + r.u);
+    announce(endName({device: dev}) + ' placed at U' + r.u + ' in ' + ((rack && rack.name) || rackId));
+    return true;
+  }
+  function setSystem(ids) {
+    const d = findDevice(ids[0]);
+    const room = (d && d.room) || currentRoom();
+    const opts = [['', 'No system']].concat((store.doc.systems || []).filter(function (x) { return room === '*' || x.room === room; })
+      .map(function (x) { return [x.id, x.name || x.id]; }));
+    showChooser(ids.length === 1 ? 'System for ' + endName({device: ids[0]}) : 'System for ' + ids.length + ' devices', 'System', opts,
+      (d && d.system) || '', 'Set system', function (sid) {
+        commit(frames.setSystemOps(store.doc, ids, sid), sid ? 'Moved ' + (ids.length === 1 ? endName({device: ids[0]}) : ids.length + ' devices') + ' to a system' :
+          'Cleared system on ' + (ids.length === 1 ? endName({device: ids[0]}) : ids.length + ' devices'));
+      });
+  }
   function menuItems(t) {
+    if (t.type === 'frame') { const f = frameById(t.frame); return f ? frameMenu(f) : []; }
+    if (t.type === 'rack') return rackMenu(t);
     const items = [];
     const card = t.device ? S.scene.cardById[t.device] : null;
     const canEdit = card ? editable(card) : !ro();
+    const inRack = !!(t.device && S.scene.memberOf[t.device]);
     if (t.type === 'cable') {
       items.push(['Open details', function () { openDetails({type: 'cable', id: t.cable}); }]);
       const w = S.scene.wireById[t.cable];
@@ -1219,12 +1708,34 @@ export function mount(el, ctx) {
       return items;
     }
     const devSel = {type: 'device', id: t.device};
-    if (canEdit) items.push(['Rename', function () { startRename(t.device, t.port || null); }]);
+    if (canEdit && !inRack) items.push(['Rename', function () { startRename(t.device, t.port || null); }]);
     if (canEdit) items.push(['Duplicate', function () { duplicate(t.device); }]);
     if (canEdit && ctx.api && inDoc(t.device)) items.push(['Swap device\u2026', function () { openSwapDialog(ctx, t.device); }]);
     if (canEdit) items.push(['Delete', function () { deleteDevices([t.device]); }, true]);
-    if (canEdit) items.push(['Add port\u2026', function () { showAddPort(t.device); }, false, true]);
-    if (canEdit && t.port) items.push(['Connect\u2026', function () { kbStart(t.device, t.port); }]);
+    if (canEdit && !inRack) items.push(['Add port\u2026', function () { showAddPort(t.device); }, false, true]);
+    if (canEdit && t.port && !inRack) items.push(['Connect\u2026', function () { kbStart(t.device, t.port); }]);
+    if (card && !inRack && card.kind !== 'rack' && card.layout.total) {
+      const folded = ioOf(t.device) === 'collapsed';
+      items.push([folded ? 'Show ports' : 'Fold to header', function () { toggleIo(t.device); }]);
+    }
+    const dev = inDoc(t.device) ? findDevice(t.device) : null;
+    if (canEdit && dev) {
+      const many = S.sel.size > 1 && S.sel.has(t.device);
+      items.push([many ? 'Group ' + S.sel.size + ' selected' : 'Group', function () {
+        if (!many) S.sel = new Set([t.device]);
+        groupSelection();
+      }]);
+      const room = (store.doc.rooms || []).filter(function (r) { return r.id === (dev.room || ''); })[0];
+      const gr = dev.flow && dev.flow.group && room && room.flow && (room.flow.groups || []).filter(function (x) { return x.id === dev.flow.group; })[0];
+      if (gr && gr.frame) items.push(['Remove from group ' + (gr.label || gr.id), function () { commit(frames.leaveGroupOps(store.doc, [t.device]), 'Removed ' + endName({device: t.device}) + ' from ' + (gr.label || gr.id)); }]);
+      if (dev.rack && dev.rack.id) items.push(['Remove from rack', function () { commit(frames.rackRemoveOps(store.doc, t.device), 'Took ' + endName({device: t.device}) + ' out of its rack'); }]);
+      else if (frames.racksFor(store.doc, dev.room || '').length) items.push(['Put in rack\u2026', function () { putInRack(t.device); }, false, true]);
+      if ((store.doc.systems || []).some(function (x) { return x.room === (dev.room || ''); })) {
+        items.push(['Set system\u2026', function () {
+          setSystem(S.sel.size > 1 && S.sel.has(t.device) ? Array.from(S.sel).filter(inDoc) : [t.device]);
+        }, false, true]);
+      }
+    }
     items.push(['Open details', function () {
       openDetails(t.port ? {type: 'port', id: t.device + ':' + t.port, device: t.device, port: t.port} : devSel);
     }]);
@@ -1257,7 +1768,9 @@ export function mount(el, ctx) {
     y = Math.max(4, Math.min(y, rr.height - mh - 4));
     menuEl.style.left = x + 'px';
     menuEl.style.top = y + 'px';
-    menuEl.setAttribute('aria-label', t.type === 'cable' ? 'Cable actions' : 'Actions for ' + endName(t));
+    const f = t.type === 'frame' ? frameById(t.frame) : null;
+    menuEl.setAttribute('aria-label', t.type === 'cable' ? 'Cable actions' : f ? 'Actions for ' + f.label :
+      t.type === 'rack' ? 'Actions for ' + cardName(frames.rackCardId(t.rack)) : 'Actions for ' + endName(t));
     const first = menuEl.querySelector('.pv-mi');
     if (first) first.focus();
   }
@@ -1326,14 +1839,20 @@ export function mount(el, ctx) {
   // ------------------------------------------------------------ pointer handling
   function hit(pt, extra) {
     const w = core.screenToWorld(S.view, pt);
-    return core.hitTest(S.scene, w, Object.assign({k: S.view.k, selectedWire: S.selWire, dotHit: coarse ? 22 : 10, grab: 12}, extra || {}));
+    let h = core.hitTest(S.scene, w, Object.assign({k: S.view.k, selectedWire: S.selWire, dotHit: coarse ? 22 : 10, grab: 12}, extra || {}));
+    if (h.card && h.card.kind === 'rack') {
+      // Rack rows are U slots, not ports: the card hit-tests as header or body only.
+      if (h.type !== 'header') h = {type: 'card', card: h.card};
+      h.rk = frames.rackHit(h.card, w.x - h.card.x, w.y - h.card.y);
+    }
+    return h;
   }
   function cancelLong() { if (S.longTimer) { win.clearTimeout(S.longTimer); S.longTimer = 0; } }
 
   function onPointerDown(e) {
     if (S.destroyed) return;
     if (S.rename && e.target !== S.rename.input) endRename(true);
-    if (e.target.closest && e.target.closest('.pv-more, .pv-empty, .pv-stale-host')) return;
+    if (e.target.closest && e.target.closest('.pv-more, .pv-empty, .pv-stale-host, .pv-io-toggle, .pv-rack-toggle, .pv-frame-btn')) return;
     if (S.menu) closeMenu(false);
     if (S.kb) kbCancel(true);
     if (e.pointerType === 'mouse' && e.button === 2) return;
@@ -1353,9 +1872,13 @@ export function mount(el, ctx) {
     const h = hit(pt);
     const g = {type: null, start: pt, cur: pt, hit: h, moved: false, pointerId: e.pointerId, shift: e.shiftKey,
       ptype: e.pointerType, t: perf.now()};
+    const frameLab = e.target.closest ? e.target.closest('.pv-frame-label') : null;
     if (S.space || (e.pointerType === 'mouse' && e.button === 1)) {
       g.type = 'pan';
       g.v0 = {x: S.view.x, y: S.view.y, k: S.view.k};
+    } else if (frameLab) {
+      g.type = 'frame-pending';
+      g.frame = frameLab.parentNode.getAttribute('data-frame');
     } else if (h.type === 'port' && h.onDot && editable(h.card)) {
       g.type = 'wire-pending';
     } else if (h.type === 'wire-end' && !ro() && !(h.card && h.card.auto)) {
@@ -1379,7 +1902,7 @@ export function mount(el, ctx) {
       S.longTimer = win.setTimeout(function () {
         S.longTimer = 0;
         if (S.gesture !== g || g.moved) return;
-        const t = menuTarget(h);
+        const t = g.frame ? {type: 'frame', frame: g.frame} : menuTarget(h);
         cancelGesture();
         if (t) openMenu(pt, t);
       }, LONG_PRESS_MS);
@@ -1394,6 +1917,9 @@ export function mount(el, ctx) {
 
   function menuTarget(h) {
     if (!h) return null;
+    if (h.card && h.card.kind === 'rack' && h.type !== 'wire-end') {
+      return h.rk && h.rk.member ? {type: 'device', device: h.rk.member} : {type: 'rack', rack: h.card.rack.id};
+    }
     if (h.type === 'wire' || (h.type === 'wire-end' && !h.card)) return {type: 'cable', cable: h.wire.id};
     if (h.type === 'port' || h.type === 'wire-end') return {type: 'port', device: h.card.id, port: h.port.id};
     if (h.card) return {type: 'device', device: h.card.id};
@@ -1402,6 +1928,21 @@ export function mount(el, ctx) {
 
   function beginDrag(g) {
     const h = g.hit;
+    if (g.type === 'frame-pending') {
+      const f = frameById(g.frame);
+      const ids = f && !ro() ? f.members.filter(function (id) { const c = S.scene.cardById[id]; return c && c.id === id && editable(c); }) : [];
+      if (!ids.length) { g.type = 'noop'; return; }
+      g.type = 'card';
+      g.ids = ids;
+      g.orig = {};
+      ids.forEach(function (id) {
+        const c = S.scene.cardById[id];
+        g.orig[id] = {x: c.x, y: c.y};
+        if (S.cardEls[id]) S.cardEls[id].classList.add('pv-dragging');
+      });
+      g.hit = {type: 'card', card: S.scene.cardById[ids[0]]};
+      return;
+    }
     if (g.type === 'card-pending') {
       if (!editable(h.card)) { g.type = 'noop'; return; }
       const ids = S.sel.has(h.card.id) && S.sel.size > 1 ? Array.from(S.sel) : [h.card.id];
@@ -1516,6 +2057,8 @@ export function mount(el, ctx) {
       const p = S.wireEls[w.id];
       if (p) p.setAttribute('d', core.wirePath(w.a, w.b, S.wireStyle));
     });
+    if (S.scene.frames.length) moveFrames();
+    trackRackDrop(g);
     if (S.showRoutes && S.scene.routes.length) {
       S.scene.routes.forEach(function (r) {
         const an = core.wireAnchors(S.scene.cardById[r.from.device], r.from.port, S.scene.cardById[r.to.device], r.to.port);
@@ -1525,6 +2068,33 @@ export function mount(el, ctx) {
     }
     stats.lastDragFrameMs = Math.round((perf.now() - t) * 100) / 100;
     win.__pvStats = stats;
+  }
+
+  // While one device card is dragged over a rack card, the U slot under the pointer is the drop target (FR-PV-19).
+  function trackRackDrop(g) {
+    let drop = null;
+    if (g.ids.length === 1 && !frames.isRackCardId(g.ids[0]) && inDoc(g.ids[0]) && S.scene.racks.length) {
+      const w = core.screenToWorld(S.view, g.cur);
+      S.scene.racks.forEach(function (rid) {
+        const rc = S.scene.cardById[rid];
+        if (!rc || w.x < rc.x || w.x > rc.x + rc.w || w.y < rc.y || w.y > rc.y + rc.h) return;
+        const rh = frames.rackHit(rc, w.x - rc.x, w.y - rc.y);
+        drop = {card: rid, u: rh ? rh.u : 0};
+      });
+    }
+    setRackDrop(drop);
+  }
+  function setRackDrop(drop) {
+    const cur = S.rkDrop;
+    if ((cur && cur.card) === (drop && drop.card) && (cur && cur.u) === (drop && drop.u)) return;
+    root.querySelectorAll('.pv-rk-dropping, .pv-rk-target').forEach(function (n) { n.classList.remove('pv-rk-dropping', 'pv-rk-target'); });
+    S.rkDrop = drop;
+    if (!drop) return;
+    const el = S.cardEls[drop.card];
+    if (!el) return;
+    el.classList.add('pv-rk-dropping');
+    const row = drop.u ? el.querySelector('.pv-rk-row[data-u="' + drop.u + '"]') : null;
+    if (row) row.classList.add('pv-rk-target');
   }
 
   function onPointerUp(e) {
@@ -1542,12 +2112,24 @@ export function mount(el, ctx) {
     if (e.pointerId !== g.pointerId) return;
     S.gesture = null;
     const pt = localPt(e);
-    if (!g.moved) { tap(g, pt, e); return; }
+    if (!g.moved) { if (g.frame) frameTap(g, pt); else tap(g, pt, e); return; }
     if (g.type === 'card') {
       if (S.raf) { win.cancelAnimationFrame(S.raf); S.raf = 0; }
       g.cur = pt;
       dragFrame();
       g.ids.forEach(function (id) { if (S.cardEls[id]) S.cardEls[id].classList.remove('pv-dragging'); });
+      if (S.rkDrop) {
+        const drop = S.rkDrop;
+        setRackDrop(null);
+        const id = g.ids[0];
+        const c = S.scene.cardById[id];
+        c.x = g.orig[id].x; c.y = g.orig[id].y;
+        if (S.cardEls[id]) S.cardEls[id].style.transform = 'translate(' + c.x + 'px,' + c.y + 'px)';
+        core.updateWires(S.scene, [id]).forEach(function (w) { const p = S.wireEls[w.id]; if (p) p.setAttribute('d', core.wirePath(w.a, w.b, S.wireStyle)); });
+        if (S.scene.frames.length) moveFrames();
+        dropInRack(id, frames.rackIdOf(drop.card), drop.u);
+        return;
+      }
       const pos = {};
       let changed = false;
       g.ids.forEach(function (id) {
@@ -1557,8 +2139,8 @@ export function mount(el, ctx) {
       });
       if (changed) {
         // Positions are already snapped as a rigid group (lead card on the grid); only round here.
-        const ops = core.moveOps(store.doc, pos, 0);
-        commit(ops, g.ids.length === 1 ? 'Moved ' + endName({device: g.ids[0]}) : 'Moved ' + g.ids.length + ' devices');
+        const ops = frames.moveOps(store.doc, pos, 0);
+        commit(ops, g.ids.length === 1 ? 'Moved ' + cardName(g.ids[0]) : 'Moved ' + g.ids.length + ' devices');
       }
     } else if (g.type === 'wire') {
       finishWire(g, pt);
@@ -1619,6 +2201,17 @@ export function mount(el, ctx) {
     if (chk.level === 'warn' && chk.code !== 'port_overuse') toast(chk.reason, 'warn');
   }
 
+  function frameTap(g, pt) {
+    const now = perf.now();
+    const key = 'frame|' + g.frame;
+    const dbl = S.lastTap && S.lastTap.key === key && now - S.lastTap.t < 380;
+    S.lastTap = dbl ? null : {key: key, t: now, pt: pt};
+    const f = frameById(g.frame);
+    if (!f) return;
+    if (dbl && frameMembersOk(f)) { renameFrame(f.id); return; }
+    selectFrame(f);
+  }
+
   function tap(g, pt, e) {
     const h = g.hit;
     const key = (h.card ? h.card.id : '') + '|' + (h.port ? h.port.id : '') + '|' + h.type;
@@ -1637,6 +2230,14 @@ export function mount(el, ctx) {
       return;
     }
     if (h.type === 'more') { expandCard(h.card.id); return; }
+    if (h.card && h.card.kind === 'rack' && (h.type === 'header' || h.type === 'card')) {
+      if (h.rk && h.rk.member) { selectDevice(h.rk.member, false); return; }
+      selectDevice(h.card.id, false);
+      if (dbl && h.type === 'header') { startRename(h.card.id, null); return; }
+      const rn = S.cardEls[h.card.id];
+      if (rn && doc0.activeElement !== rn) rn.focus({preventScroll: true});
+      return;
+    }
     if (h.type === 'port') {
       selectPort(h.card.id, h.port.id);
       if (dbl) startRename(h.card.id, h.port.id);
@@ -1674,6 +2275,8 @@ export function mount(el, ctx) {
       drawTemp(null);
       if (g.wire && S.wireEls[g.wire.id]) S.wireEls[g.wire.id].classList.remove('pv-moving');
     } else if (g.type === 'box') boxEl.hidden = true;
+    setRackDrop(null);
+    if (g.type === 'card' && S.scene.frames.length) moveFrames();
   }
   function onPointerCancel(e) {
     delete S.pointers[e.pointerId];
@@ -1708,16 +2311,24 @@ export function mount(el, ctx) {
   }
 
   function expandCard(id) {
-    if (S.expanded.has(id)) S.expanded.delete(id); else S.expanded.add(id);
+    S.io[id] = ioOf(id) === 'expanded' ? 'normal' : 'expanded';
     render(false);
     restoreFocus({device: id});
   }
 
   function onClick(e) {
-    const m = e.target.closest ? e.target.closest('.pv-more') : null;
-    if (!m) return;
-    const c = m.closest('.pv-card');
-    if (c) expandCard(c.getAttribute('data-device'));
+    const t = e.target.closest ? e.target.closest('.pv-more, .pv-io-toggle, .pv-rack-toggle, .pv-frame-btn') : null;
+    if (!t) return;
+    if (t.classList.contains('pv-frame-btn')) {
+      const f = frameById(t.closest('.pv-frame').getAttribute('data-frame'));
+      if (f && f.kind === 'rack') toggleRack(f.rackId, true);
+      return;
+    }
+    const c = t.closest('.pv-card');
+    if (!c) return;
+    if (t.classList.contains('pv-rack-toggle')) toggleRack(c.getAttribute('data-rack'), false);
+    else if (t.classList.contains('pv-io-toggle')) toggleIo(c.getAttribute('data-device'));
+    else expandCard(c.getAttribute('data-device'));
   }
 
   function onWheel(e) {
@@ -1751,6 +2362,14 @@ export function mount(el, ctx) {
     if (S.menu) return;
     const pt = localPt(e);
     let t = null;
+    const lab = e.target.closest ? e.target.closest('.pv-frame-label') : null;
+    if (lab) {
+      if (e.clientX === 0 && e.clientY === 0) {
+        const r = lab.getBoundingClientRect(), vr = viewportEl.getBoundingClientRect();
+        openMenu({x: r.left - vr.left + 20, y: r.top - vr.top + 20}, {type: 'frame', frame: lab.parentNode.getAttribute('data-frame')});
+      } else openMenu(pt, {type: 'frame', frame: lab.parentNode.getAttribute('data-frame')});
+      return;
+    }
     const cardEl = e.target.closest ? e.target.closest('.pv-card') : null;
     if (e.clientX === 0 && e.clientY === 0 && cardEl) {
       t = focusTarget();
@@ -1761,6 +2380,7 @@ export function mount(el, ctx) {
     t = menuTarget(hit(pt));
     if (t) {
       if (t.type === 'cable') selectWire(t.cable);
+      else if (t.type === 'rack') selectDevice(frames.rackCardId(t.rack), false);
       else if (t.port) selectPort(t.device, t.port);
       else if (!S.sel.has(t.device)) selectDevice(t.device, false);
       openMenu(pt, t);
@@ -1769,6 +2389,7 @@ export function mount(el, ctx) {
   function focusTarget() {
     const f = focusedRef();
     if (!f) return null;
+    if (frames.isRackCardId(f.device)) return {type: 'rack', rack: frames.rackIdOf(f.device)};
     return f.port ? {type: 'port', device: f.device, port: f.port} : {type: 'device', device: f.device};
   }
 
@@ -1778,7 +2399,7 @@ export function mount(el, ctx) {
     if (!ids.length) return;
     const pos = {};
     ids.forEach(function (id) { const c = S.scene.cardById[id]; pos[id] = {x: c.x + dx, y: c.y + dy}; });
-    commit(core.moveOps(store.doc, pos, 0), ids.length === 1 ? 'Moved ' + endName({device: ids[0]}) : 'Moved ' + ids.length + ' devices');
+    commit(frames.moveOps(store.doc, pos, 0), ids.length === 1 ? 'Moved ' + cardName(ids[0]) : 'Moved ' + ids.length + ' devices');
     const c = S.scene.cardById[ids[0]];
     if (c) ensureVisible(c.x, c.y, c.w, c.h);
   }
@@ -1799,8 +2420,21 @@ export function mount(el, ctx) {
     const key = e.key;
     if (mod && (key === 'z' || key === 'Z')) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
     if (mod && (key === 'y' || key === 'Y')) { e.preventDefault(); doRedo(); return; }
-    if (toolbar.contains(t)) return;
+    if (toolbar.contains(t) || tabsEl.contains(t)) return;
     if (t && t.closest && t.closest('.pv-empty, .pv-stale-host')) return;
+    const lab = t && t.closest ? t.closest('.pv-frame-label') : null;
+    if (lab && !S.kb) {
+      const f = frameById(lab.parentNode.getAttribute('data-frame'));
+      if (!f) return;
+      if (key === 'Enter' || key === ' ') { selectFrame(f); e.preventDefault(); }
+      else if (key === 'F2' && frameMembersOk(f)) { renameFrame(f.id); e.preventDefault(); }
+      else if (key === 'ContextMenu' || (key === 'F10' && e.shiftKey)) {
+        const r = lab.getBoundingClientRect(), vr = viewportEl.getBoundingClientRect();
+        openMenu({x: r.left - vr.left + 20, y: r.top - vr.top + 20}, {type: 'frame', frame: f.id});
+        e.preventDefault();
+      } else if ((key === 'e' || key === 'E') && f.kind === 'rack' && !ro()) { toggleRack(f.rackId, true); e.preventDefault(); }
+      return;
+    }
     if (S.kb) {
       e.preventDefault();
       if (key === 'Escape') kbCancel(false);
@@ -1882,6 +2516,13 @@ export function mount(el, ctx) {
       return;
     }
     if (cardEl && (key === 'd' || key === 'D') && !ro()) { duplicate(dev); e.preventDefault(); }
+    if (cardEl && (key === 'e' || key === 'E')) {
+      if (frames.isRackCardId(dev)) { if (!ro()) toggleRack(frames.rackIdOf(dev), false); }
+      else toggleIo(dev);
+      e.preventDefault();
+      return;
+    }
+    if (!portEl && (key === 'g' || key === 'G') && S.sel.size && !ro()) { groupSelection(); e.preventDefault(); }
   }
   function onKeyUp(e) {
     if (e.key === ' ' || e.key === 'Spacebar') { S.space = false; viewportEl.style.cursor = ''; }
@@ -1918,7 +2559,15 @@ export function mount(el, ctx) {
     if (d.source === 'load') { renderChips(); fit(); }
   }
   function onFilter() { renderChips(); render(false); urlFromStore(); }
-  function onRoom() { S.autoPos = {}; S.emptyKey = null; render(true); fit(); }
+  function onRoom() {
+    S.autoPos = {}; S.emptyKey = null;
+    const sys = store.filter && store.filter.system;
+    const room = currentRoom();
+    if (sys && room !== '*' && !(store.doc.systems || []).some(function (x) { return x.id === sys && x.room === room; })) {
+      store.setFilter({system: ''});
+    }
+    render(true); fit();
+  }
   function onHighlight() { applyHighlight(); }
   function onOverlay() { render(true); }
   function onMode() { cancelGesture(); endRename(false); kbCancel(true); render(false); }
@@ -1934,6 +2583,9 @@ export function mount(el, ctx) {
   toolbar.addEventListener('keydown', onToolbarKey);
   toolbar.addEventListener('focusout', onToolbarFocusOut);
   textInput.addEventListener('input', onFilterInput);
+  tabsEl.addEventListener('click', onTabsClick);
+  tabsEl.addEventListener('dblclick', onTabsDbl);
+  tabsEl.addEventListener('keydown', onTabsKey);
   textInput.addEventListener('blur', onSearchBlur);
   offs.push(on(win, 'resize', onResize));
   offs.push(on(win, 'beforeprint', printFit));
@@ -2014,6 +2666,12 @@ export function mount(el, ctx) {
       const c = S.scene.cardById[id];
       if (!c) return;
       ensureVisible(c.x, c.y, c.w, c.h);
+      if (c.kind === 'rack' && c.id !== id) {
+        // inside a collapsed rack: select the device on its slot; the rack card takes focus
+        restoreFocus({device: c.id, port: null});
+        selectDevice(id, false);
+        return;
+      }
       if (sel.type === 'port' && (sel.port || sel.id)) {
         const pid = sel.port || sel.id.split(':')[1];
         selectPort(id, pid);
@@ -2026,7 +2684,8 @@ export function mount(el, ctx) {
     },
     getState: function () {
       return {view: {x: S.view.x, y: S.view.y, k: S.view.k}, showRoutes: S.showRoutes, allRooms: S.allRooms, snapOn: S.snapOn,
-        expanded: Array.from(S.expanded), wires: S.wireStyle};
+        expanded: Object.keys(S.io).filter(function (id) { return S.io[id] === 'expanded'; }), io: Object.assign({}, S.io), ioAll: S.ioAll,
+        framesOn: S.framesOn, wires: S.wireStyle};
     },
     setState: function (s) {
       if (!s) return;
@@ -2034,7 +2693,10 @@ export function mount(el, ctx) {
       if (typeof s.showRoutes === 'boolean') S.showRoutes = s.showRoutes;
       if (typeof s.snapOn === 'boolean') S.snapOn = s.snapOn;
       if (s.wires === 'angles' || s.wires === 'curves') { S.wireStyle = s.wires; S.wireSig = {}; }
-      if (Array.isArray(s.expanded)) S.expanded = new Set(s.expanded);
+      if (s.io && typeof s.io === 'object') S.io = Object.assign({}, s.io);
+      else if (Array.isArray(s.expanded)) { S.io = {}; s.expanded.forEach(function (id) { S.io[id] = 'expanded'; }); }
+      if (s.ioAll === '' || s.ioAll === 'expand' || s.ioAll === 'collapse') S.ioAll = s.ioAll;
+      if (typeof s.framesOn === 'boolean') S.framesOn = s.framesOn;
       if (typeof s.allRooms === 'boolean' && s.allRooms !== S.allRooms) S.allRooms = s.allRooms;
       render(true);
       applyView();

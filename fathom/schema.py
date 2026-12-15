@@ -2493,7 +2493,8 @@ JSON_SCHEMA: Dict[str, Any] = {
             "flow": _obj({
                 "title": _STR, "intro": _STR, "footnote": _STR, "system": _STR,
                 "columns": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "spine", "right"]}}, ("id",))),
-                "groups": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "right"]}, "note": _STR, "order": _INT}, ("id",))),
+                "groups": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "right"]}, "note": _STR, "order": _INT,
+                                     "frame": _BOOL}, ("id",))),
                 "spine": _obj({"label": _STR, "show": _BOOL}),
                 "options": {"type": "object"},
                 "extra_cards": _arr(_obj({"id": _ID, "device": _ID, "seq": _INT}, ("id", "device"))),
@@ -2508,7 +2509,8 @@ JSON_SCHEMA: Dict[str, Any] = {
                             "order": _INT, "notes": _STR, "width_in": {"type": "integer", "enum": list(RACK_WIDTHS)},
                             "form_factor": {"type": "string", "enum": list(RACK_FORM_FACTORS)},
                             "start_u": {"type": "integer", "minimum": 0}, "weight_kg": _KG, "max_load_kg": _KG,
-                            "power_limit_w": _KG, "row": _STR, "items": _arr(_RACK_ITEM)}, ("id", "name", "units"))),
+                            "power_limit_w": _KG, "row": _STR, "items": _arr(_RACK_ITEM),
+                            "patch": _obj({"x": _NUM, "y": _NUM, "collapsed": _BOOL})}, ("id", "name", "units"))),
         "networks": _arr(_obj({"id": _ID, "name": _STR, "vlan": {"type": "integer", "minimum": 1, "maximum": 4094}, "subnet": _STR,
                                "gateway": _STR, "protocol": _STR, "dhcp_range": _STR, "notes": _STR}, ("id", "name"))),
         "devices": _arr(_obj({

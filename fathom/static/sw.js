@@ -14,7 +14,7 @@ const NETWORK_TIMEOUT_MS = 3000;
 const PRECACHE = [
   './', 'static/app.html', 'static/login.html', 'static/css/app.css', 'static/css/patchview.css', 'static/css/plan.css',
   'static/js/app.js', 'static/js/api.js', 'static/js/model-core.js', 'static/js/inspector.js', 'static/js/assistant-ui.js',
-  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js',
+  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js', 'static/js/patch-frames-core.js',
   'static/js/floorplan.js', 'static/js/floorplan-core.js', 'static/js/rack.js', 'static/js/rack-core.js',
   'static/js/schedules.js', 'static/js/inventory.js', 'static/js/views-admin.js', 'static/js/presets-core.js', 'static/js/suggest-ui.js',
   'static/js/views-sop.js', 'static/css/sop.css', 'static/js/console-core.js', 'static/js/trace-ui.js', 'static/css/trace.css',
