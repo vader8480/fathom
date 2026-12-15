@@ -236,7 +236,7 @@ shows what changes.
   outside every project (Devices › Shelf, `<data>/inventory/shelf.json`).
   An item is one serialized unit or a pool of identical units, with
   condition, location (its own location tree), vendor, cost and purchase
-  date. *Place in this project* (or the *Equipment shelf* tab of Add gear)
+  date, plus your own custom fields (PO, bin …) edited in the item form. *Place in this project* (or the *Equipment shelf* tab of Add gear)
   adds a device linked by `inventory.item` with a unit `count`; the shelf
   counts units in live projects as assigned: *reserved* while the device
   is planned or spare, *installed* once it is installed. It never counts units in draft projects

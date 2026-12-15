@@ -184,6 +184,34 @@ class ShelfUi(UiCase):
         pg_devices = [d for d in self._campus_devices() if (d.get("inventory") or {}).get("item") == self.desk["id"]]
         self.assertEqual(len(pg_devices), 1, "nothing placed when cancelled")
 
+    def test_edit_existing_custom_fields(self) -> None:
+        it = self._api("POST", "/api/v2/shelf/items", {"name": "Rental DI box", "quantity": 4, "fields": {"po": "PO-1", "bin": "B3"}})
+        for size in ("d", "m"):
+            with self.open(SHELF, size) as pg:
+                self._ready(pg, 2)
+                pg.click("#shf-table tr[data-item=%s] .shf-name" % it["id"])
+                pg.click("#shf-edit")
+                pg.wait_for("document.querySelectorAll('#shf-cf-list .shf-cf').length === %d" % len(self._api("GET", "/api/v2/shelf/items/" + it["id"]).get("fields") or {}))
+                if size == "d":
+                    self.assertEqual(pg.js("Array.prototype.map.call(document.querySelectorAll('#shf-cf-list .shf-cf-key'), function (i) { return i.value; })"), ["bin", "po"])
+                    pg.js("(function () { var v = document.querySelector('#shf-cf-list .shf-cf[data-key=bin] .shf-cf-val'); v.value = 'B9'; v.dispatchEvent(new Event('input', {bubbles: true})); })()")
+                    pg.click("#shf-cf-list .shf-cf[data-key=po] .shf-cf-del")
+                    pg.click("#shf-cf-add")
+                    pg.js("(function () { var r = document.querySelectorAll('#shf-cf-list .shf-cf'); var last = r[r.length - 1];"
+                          " var set = function (el, v) { el.value = v; el.dispatchEvent(new Event('input', {bubbles: true})); };"
+                          " set(last.querySelector('.shf-cf-key'), 'owner'); set(last.querySelector('.shf-cf-val'), 'AV team'); })()")
+                    pg.shot("shelf-fields-d")
+                    pg.click(".app-dialog footer button.primary")
+                    pg.wait_for("fetch('/api/v2/shelf/items/%s', {headers: {Accept: 'application/json'}}).then(function (r) { return r.json(); })"
+                                ".then(function (i) { return !!i.fields && i.fields.owner === 'AV team'; })" % it["id"])
+                    self.assertEqual(self._api("GET", "/api/v2/shelf/items/" + it["id"])["fields"], {"bin": "B9", "owner": "AV team"})
+                else:
+                    self.assertEqual(pg.page_hscroll(), 0)
+                    small = pg.js("Array.prototype.filter.call(document.querySelectorAll('#shf-cf-list input, #shf-cf-list button, #shf-cf-add'), function (b) {"
+                                  " return b.getBoundingClientRect().height < 44; }).length")
+                    self.assertEqual(small, 0, "44 px field editor targets on touch")
+                    pg.shot("shelf-fields-m")
+
     def test_mobile_cards_targets_and_no_hscroll(self) -> None:
         with self.open(SHELF, "m") as pg:
             self._ready(pg, 2)

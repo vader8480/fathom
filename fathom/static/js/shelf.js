@@ -7,7 +7,7 @@ import {h, on} from './dom.js';
 import {createTable} from './datatable.js';
 import {emptyState, inlineError, skeleton} from './feedback.js';
 import {
-  availabilityText, deploymentLines, deviceHash, isSerialized, itemPayload, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATE_HELP, STATUS_LABELS,
+  availabilityText, deploymentLines, deviceHash, FIELD_LIMITS, fieldsFromRows, isSerialized, itemPayload, rowsFromFields, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATE_HELP, STATUS_LABELS,
 } from './shelf-core.js';
 import {inventoryMode, openPlaceDialog, unassign} from './shelf-place.js';
 
@@ -307,6 +307,7 @@ export function mount(el, ctx) {
 
   function openForm(item, draft) {
     const f = Object.assign({quantity: 1, kind: 'other'}, item || {}, draft || {});
+    if (!f.fieldRows) f.fieldRows = rowsFromFields(f.fields);
     const vocab = ctx.vocab || {};
     const kinds = Object.keys(vocab.kinds || {}).sort();
     if (kinds.indexOf(f.kind) < 0) kinds.unshift(f.kind);
@@ -333,6 +334,29 @@ export function mount(el, ctx) {
     const pickBtn = h('button', {type: 'button', class: 'shf-btn', id: 'shf-f-pick', text: 'From catalog\u2026'});
     const field = function (id, label, el, hint) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el, hint || null]); };
     const locOpts = [['', '\u2014']].concat(locationOptions(S.data && S.data.locations).map(function (o) { return [o.id, o.path]; }));
+    const cfList = h('div', {class: 'shf-cfs', id: 'shf-cf-list'});
+    function renderFields() {
+      cfList.innerHTML = '';
+      if (!f.fieldRows.length) cfList.appendChild(h('p', {class: 'shf-hint'}, 'No custom fields. Add one for a PO number, a bin or anything else you track.'));
+      f.fieldRows.forEach(function (row, i) {
+        const k = h('input', {type: 'text', class: 'shf-cf-key', value: row[0], maxlength: FIELD_LIMITS.key, placeholder: 'Field', 'aria-label': 'Field name ' + (i + 1)});
+        const v = h('input', {type: 'text', class: 'shf-cf-val', value: row[1], maxlength: FIELD_LIMITS.value, placeholder: 'Value', 'aria-label': 'Field value ' + (i + 1)});
+        k.addEventListener('input', function () { row[0] = k.value; });
+        v.addEventListener('input', function () { row[1] = v.value; });
+        const del = h('button', {type: 'button', class: 'shf-btn shf-danger shf-cf-del', 'aria-label': 'Remove field ' + (row[0] || i + 1), text: '\u00d7'});
+        del.addEventListener('click', function () { f.fieldRows.splice(i, 1); renderFields(); });
+        cfList.appendChild(h('div', {class: 'shf-cf', 'data-key': row[0]}, [k, v, del]));
+      });
+      cfAdd.disabled = f.fieldRows.length >= FIELD_LIMITS.keys;
+    }
+    const cfAdd = h('button', {type: 'button', class: 'shf-btn', id: 'shf-cf-add', text: 'Add field'});
+    cfAdd.addEventListener('click', function () {
+      f.fieldRows.push(['', '']);
+      renderFields();
+      const keys = cfList.querySelectorAll('.shf-cf-key');
+      if (keys.length) keys[keys.length - 1].focus();
+    });
+    renderFields();
     const body = h('div', {class: 'shf-form'}, [
       h('div', {class: 'shf-fields'}, [
         field('shf-f-name', 'Name', input('name', {maxlength: 120})),
@@ -355,6 +379,7 @@ export function mount(el, ctx) {
         t.addEventListener('input', function () { f.notes = t.value; });
         return t;
       })()),
+      h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Custom fields'), cfList, h('div', {class: 'shf-row'}, [cfAdd])]),
     ]);
     sync();
     let dlg = null;
@@ -386,6 +411,7 @@ export function mount(el, ctx) {
       const keys = ['name', 'kind', 'manufacturer', 'model', 'template', 'quantity', 'serial', 'asset_tag', 'condition', 'location', 'vendor', 'cost', 'currency', 'purchase_date', 'notes'];
       const form = {};
       keys.forEach(function (k) { form[k] = f[k] === undefined || f[k] === null ? '' : f[k]; });
+      form.fields = fieldsFromRows(f.fieldRows);
       const payload = itemPayload(form);
       const p = item ? ctx.api.updateShelfItem(item.id, payload) : ctx.api.createShelfItem(payload);
       p.then(function (saved) {

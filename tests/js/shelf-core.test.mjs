@@ -87,6 +87,17 @@ test('location tree options and ids', () => {
   assert.equal(core.slugId('!!', []), 'location');
 });
 
+test('custom field rows', () => {
+  assert.deepEqual(core.rowsFromFields({ po: 'PO-7', bin: 'B3' }), [['bin', 'B3'], ['po', 'PO-7']]);
+  assert.deepEqual(core.fieldsFromRows([[' bin ', 'B4'], ['', 'lost'], ['po', 'PO-7'], ['bin', 'B5']]), { bin: 'B5', po: 'PO-7' });
+  assert.deepEqual(core.fieldsFromRows([]), {}, 'an empty editor clears the fields');
+  const many = [];
+  for (let i = 0; i < 40; i++) many.push(['k' + i, 'v']);
+  assert.equal(Object.keys(core.fieldsFromRows(many)).length, 32);
+  assert.equal(Object.keys(core.fieldsFromRows([['x'.repeat(60), 'y'.repeat(600)]]))[0].length, 40);
+  assert.equal(core.itemPayload({ name: 'x', fields: { po: '1' } }).fields.po, '1');
+});
+
 test('item payloads', () => {
   assert.deepEqual(core.itemPayload({ name: ' SM58 ', quantity: '12', cost: '', serial: '' }), { name: 'SM58', serial: '', quantity: 12, cost: null });
   assert.equal(core.itemPayload({ name: 'CL5', quantity: '4', serial: 'X' }).quantity, 1, 'serialized units are one unit');

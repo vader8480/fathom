@@ -202,6 +202,30 @@ export function itemPayload(form) {
   return out;
 }
 
+// Custom-field editor rows [[key, value]] → the `fields` object the server stores (same rules as
+// device.inventory.fields: keys trimmed to 40 chars, values to 500, empty keys dropped, ≤ 32 keys;
+// a repeated key keeps the last value). {} clears every field.
+export const FIELD_LIMITS = { keys: 32, key: 40, value: 500 };
+export function fieldsFromRows(rows) {
+  const out = {};
+  let n = 0;
+  list(rows).forEach(function (r) {
+    const k = str(r && r[0]).trim().slice(0, FIELD_LIMITS.key);
+    if (!k) return;
+    if (!Object.prototype.hasOwnProperty.call(out, k)) {
+      if (n >= FIELD_LIMITS.keys) return;
+      n += 1;
+    }
+    out[k] = str(r[1]).slice(0, FIELD_LIMITS.value);
+  });
+  return out;
+}
+
+export function rowsFromFields(fields) {
+  const f = fields && typeof fields === 'object' ? fields : {};
+  return Object.keys(f).sort().map(function (k) { return [k, str(f[k])]; });
+}
+
 export function shelfHash(project, itemId) {
   return '#/' + encodeURIComponent(project || '') + '/*/shelf' + (itemId ? '/' + encodeURIComponent(itemId) : '');
 }

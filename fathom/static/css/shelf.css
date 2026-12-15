@@ -73,6 +73,9 @@
 .shf-check-warn { color: var(--warn); font-weight: 600; }
 .shf-check-error { color: var(--err); font-weight: 600; }
 .shf-force { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 12.5px; cursor: pointer; }
+.shf-cfs { display: flex; flex-direction: column; gap: 6px; }
+.shf-cf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 40px; gap: 6px; align-items: center; }
+.shf-cf input { min-height: 40px; min-width: 0; }
 .shf-locs { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
 .shf-loc { display: grid; grid-template-columns: minmax(8em, 1.4fr) minmax(8em, 1.4fr) minmax(6em, 1fr) auto minmax(8em, 1fr) 40px; gap: 6px; align-items: center; }
 .shf-loc input, .shf-loc select { min-height: 40px; min-width: 0; }
@@ -82,7 +85,8 @@
 
 @media (pointer: coarse) {
   .shf-root .dt-root input[type=search].dt-search, .shf-root .dt-root select, .shf-btn, .shf-toggle, .shf-force,
-  .shf-field input, .shf-field select, .shf-loc input, .shf-loc select, .shf-loc-addrow input { min-height: 44px; }
+  .shf-field input, .shf-field select, .shf-loc input, .shf-loc select, .shf-loc-addrow input, .shf-cf input { min-height: 44px; }
+  .shf-cf { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 44px; }
   .shf-name, .shf-dep-link { min-height: 44px; display: inline-flex; align-items: center; }
   .shf-loc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
 }
