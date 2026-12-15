@@ -1283,7 +1283,7 @@ def r_shelf(req: Request) -> Response:
     from .shelf import LOCATION_KINDS, listing
     from .vocab import CONDITIONS
 
-    out = listing(req.user, include_archived=req.query.get("archived") in ("1", "true"))
+    out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
     out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
     return Response.json(out)
 
@@ -1293,14 +1293,14 @@ def r_shelf_create(req: Request) -> Response:
     from .shelf import create_item, item_view
 
     item = create_item(req.json(), author=req.username)
-    return Response.json(item_view(item["id"], req.user), 201)
+    return Response.json(item_view(item["id"], req.role_for), 201)
 
 
 @route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="viewer", summary="One shelf item with its live allocation", tags=["shelf"])
 def r_shelf_item(req: Request) -> Response:
     from .shelf import item_view
 
-    return Response.json(item_view(req.params["item"], req.user))
+    return Response.json(item_view(req.params["item"], req.role_for))
 
 
 @route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="editor", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
@@ -1308,7 +1308,7 @@ def r_shelf_update(req: Request) -> Response:
     from .shelf import item_view, update_item
 
     update_item(req.params["item"], req.json(), author=req.username)
-    return Response.json(item_view(req.params["item"], req.user))
+    return Response.json(item_view(req.params["item"], req.role_for))
 
 
 @route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="admin", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
@@ -1361,7 +1361,7 @@ def r_shelf_place(req: Request) -> Response:
         res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
         saved, _ = _load(pdir)
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
-    view = shelf.item_view(item_id, req.user)
+    view = shelf.item_view(item_id, req.role_for)
     return Response.json({"device": dev["id"], "value": value, "revision": res["revision"], "mode": "draft" if draft else "live",
                           "allocation": view["allocation"]}, 201, headers={"ETag": f'"r{res["revision"]}"'})
 
@@ -1424,7 +1424,7 @@ def r_shelf_unassign(req: Request) -> Response:
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
     allocation = None
     if shelf.get_item(item_id) is not None:
-        allocation = shelf.item_view(item_id, req.user)["allocation"]
+        allocation = shelf.item_view(item_id, req.role_for)["allocation"]
     return Response.json({"device": dev_id, "item": item_id, "mode": mode, "value": value, "revision": res["revision"],
                           "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
 
@@ -1436,7 +1436,7 @@ def r_shelf_link(req: Request) -> Response:
     if shelf.get_item(req.params["item"]) is None:
         return _not_found_page(req, "No shelf item has that link", "It may have been deleted, or the link belongs to another Fathom server.")
     root = req.script_root or ""
-    names = shelf.visible_projects(req.user)
+    names = shelf.visible_projects(req.role_for)
     if not names:
         return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{root}/"})
     target = f"{root}/#/{quote(names[0], safe='')}/*/shelf/{req.params['item']}"

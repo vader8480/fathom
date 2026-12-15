@@ -13,7 +13,9 @@ allocation figure is computed live from the projects. Projects in ``settings.inv
 "draft"`` and retired devices (``status: "retired"``, archived) never count.
 
 Allocations of projects the caller cannot see are folded into one anonymous ``hidden`` number:
-no project name, title, device or room of such a project leaves this module.
+no project name, title, device or room of such a project leaves this module. "Can see" is decided
+by the caller's ``role_for(project)`` (the server passes ``Request.role_for``, which applies
+members-only access) at the viewer threshold; this module never looks up roles itself.
 """
 
 from __future__ import annotations
@@ -24,12 +26,14 @@ import secrets
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import library
 from .project import _atomic_write_json, data_root, find_project_file, list_projects, load_dict, project_lock, projects_root
 from .schema import normalize_custom_fields
-from .users import effective_role, role_at_least
+from .users import role_at_least
+
+RoleFor = Callable[[str], str]
 from .vocab import CONDITIONS, KINDS
 
 VERSION = 1
@@ -416,25 +420,25 @@ def _placements(names: Optional[List[str]] = None) -> Dict[str, List[Dict[str, A
     return out
 
 
-def can_view(user: Optional[Dict[str, Any]], project: str) -> bool:
-    """Whether ``user`` may see ``project``: ``users.effective_role`` at viewer or above, the same
-    check every project route makes, so any access rule added there applies to the shelf too."""
-    if user is None:
+def can_view(role_for: Optional[RoleFor], project: str) -> bool:
+    """Whether the caller may see ``project``: ``role_for(project)`` at viewer or above (``"none"``,
+    ``""`` or any unknown role is below it). No ``role_for`` sees nothing."""
+    if role_for is None:
         return False
-    return role_at_least(effective_role(user, project), "viewer")
+    return role_at_least(str(role_for(project) or ""), "viewer")
 
 
-def visible_projects(user: Optional[Dict[str, Any]]) -> List[str]:
+def visible_projects(role_for: Optional[RoleFor]) -> List[str]:
     out = []
     for name in list_projects():
         scan = _scan_project(name)
-        if scan is not None and can_view(user, name):
+        if scan is not None and can_view(role_for, name):
             out.append(name)
     return out
 
 
-def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Live allocation of one item as ``user`` may see it."""
+def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], role_for: Optional[RoleFor]) -> Dict[str, Any]:
+    """Live allocation of one item as the caller (``role_for``) may see it."""
     qty = int(item.get("quantity") or 1)
     live = [p for p in placements if p["mode"] == "live" and p["status"] != "retired"]
     allocated = sum(p["count"] for p in live)
@@ -445,7 +449,7 @@ def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Opt
     for p in placements:
         if p["status"] == "retired":
             continue
-        if not can_view(user, p["project"]):
+        if not can_view(role_for, p["project"]):
             if p["mode"] == "live":
                 hidden += p["count"]
             continue
@@ -462,8 +466,8 @@ def allocation(item: Dict[str, Any], placements: List[Dict[str, Any]], user: Opt
             "available": qty - allocated, "draft": draft, "hidden": hidden, "conflict": conflict, "deployments": deployments}
 
 
-def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> Dict[str, Any]:
-    """The shelf as ``user`` sees it: items with live allocations, locations, totals."""
+def listing(role_for: Optional[RoleFor], include_archived: bool = False) -> Dict[str, Any]:
+    """The shelf as the caller (``role_for``) sees it: items with live allocations, locations, totals."""
     data = load()
     place = _placements()
     items = []
@@ -473,7 +477,7 @@ def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> D
             totals["archived"] += 1
             if not include_archived:
                 continue
-        a = allocation(it, place.get(it["id"], []), user)
+        a = allocation(it, place.get(it["id"], []), role_for)
         row = dict(it, allocation=a, location_path=location_path(data["locations"], str(it.get("location") or "")),
                    serialized=is_serialized(it))
         items.append(row)
@@ -488,11 +492,11 @@ def listing(user: Optional[Dict[str, Any]], include_archived: bool = False) -> D
     return {"items": items, "locations": data["locations"], "totals": totals}
 
 
-def item_view(item_id: str, user: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def item_view(item_id: str, role_for: Optional[RoleFor]) -> Dict[str, Any]:
     data = load()
     for it in data["items"]:
         if it.get("id") == item_id:
-            a = allocation(it, _placements().get(item_id, []), user)
+            a = allocation(it, _placements().get(item_id, []), role_for)
             return dict(it, allocation=a, location_path=location_path(data["locations"], str(it.get("location") or "")),
                         serialized=is_serialized(it))
     raise ShelfError(404, "no such shelf item", "not_found")

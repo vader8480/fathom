@@ -37,16 +37,28 @@ def _doc(mode=None, devices=None):
     return doc
 
 
+def _members_only_role(user, project, members_only_projects):
+    """Members-only access as the request helper reports it: ``"none"`` on a members-only project
+    unless admin or invited per project."""
+    r = users.effective_role(user, project)
+    if project in members_only_projects and r != "admin" and project not in ((user or {}).get("projects") or {}):
+        return "none"
+    return r
+
+
+def _role_for(user, members_only_projects=()):
+    """The ``role_for(project)`` callable the server hands the shelf (``Request.role_for``)."""
+    return lambda project: _members_only_role(user, project, members_only_projects)
+
+
 def _without_access(*projects):
-    """Stand-in for a members-only ``users.effective_role``: ``"none"`` on ``projects`` unless admin or
-    invited per project. The shelf must take every visibility decision from that one function and
-    compare against the viewer threshold, not the role's truthiness."""
-    def role(user, project=""):
-        r = users.effective_role(user, project)
-        if project in projects and r != "admin" and project not in ((user or {}).get("projects") or {}):
-            return "none"
-        return r
-    return mock.patch("fathom.shelf.effective_role", role)
+    """Patch ``Request.role_for`` so ``projects`` are members-only. The shelf must take every visibility
+    decision from the request helper, at the viewer threshold rather than the role's truthiness."""
+    def role_for(self, project=""):
+        if self.user is None:
+            return "none" if project in projects else "viewer"
+        return _members_only_role(self.user, project, projects)
+    return mock.patch("fathom.server.Request.role_for", role_for)
 
 
 def _placed(dev_id, item, count=None, status=None, room="main"):
@@ -146,7 +158,7 @@ class ShelfModule(unittest.TestCase):
             install_project(data, "live-a", _doc(devices=[_placed("mics", pool["id"], count=4), _placed("desk", unit["id"])]))
             install_project(data, "live-b", _doc(devices=[_placed("mics", pool["id"], count=5), _placed("old", pool["id"], count=9, status="retired")]))
             install_project(data, "drafty", _doc(mode="draft", devices=[_placed("mics", pool["id"], count=8), _placed("desk", unit["id"])]))
-            admin = {"username": "local", "role": "admin", "projects": {}}
+            admin = _role_for({"username": "local", "role": "admin", "projects": {}})
             rows = {r["id"]: r["allocation"] for r in S.listing(admin)["items"]}
             a = rows[pool["id"]]
             self.assertEqual((a["quantity"], a["allocated"], a["available"], a["draft"], a["conflict"]), (10, 9, 1, 8, ""))
@@ -163,21 +175,25 @@ class ShelfModule(unittest.TestCase):
 
     def test_inaccessible_projects_are_folded_into_hidden(self):
         S = self.S
-        with temp_data_dir() as data, _without_access("secret-gala", "secret-draft"):
+        hidden = ("secret-gala", "secret-draft")
+        with temp_data_dir() as data:
             pool = S.create_item({"name": "SM58", "quantity": 10})
             install_project(data, "open", _doc(devices=[_placed("mics", pool["id"], count=2)]))
             install_project(data, "secret-gala", _doc(devices=[_placed("gala-mics", pool["id"], count=3)]))
             install_project(data, "secret-draft", _doc(mode="draft", devices=[_placed("m", pool["id"], count=1)]))
-            editor = {"username": "eve", "role": "editor", "projects": {}}
+            editor = _role_for({"username": "eve", "role": "editor", "projects": {}}, hidden)
             a = S.listing(editor)["items"][0]["allocation"]
             self.assertEqual((a["allocated"], a["available"], a["hidden"], a["draft"]), (5, 5, 3, 0), "hidden units still count against availability")
             self.assertEqual([d["project"] for d in a["deployments"]], ["open"])
             blob = json.dumps(S.listing(editor))
             for leak in ("secret-gala", "gala-mics", "secret-draft"):
                 self.assertNotIn(leak, blob)
-            invited = {"username": "sam", "role": "viewer", "projects": {"secret-gala": "viewer"}}
+            invited = _role_for({"username": "sam", "role": "viewer", "projects": {"secret-gala": "viewer"}}, hidden)
             self.assertEqual(sorted(d["project"] for d in S.listing(invited)["items"][0]["allocation"]["deployments"]), ["open", "secret-gala"])
             self.assertEqual(S.visible_projects(editor), ["open"])
+            self.assertEqual(S.visible_projects(lambda p: "none"), [], "'none' is below the viewer threshold")
+            self.assertEqual(S.visible_projects(lambda p: ""), [])
+            self.assertEqual(S.listing(None)["items"][0]["allocation"]["deployments"], [], "no role_for sees nothing")
 
     def test_device_for_links_without_copying_codes(self):
         S = self.S
