@@ -179,8 +179,12 @@ else `.[serve]`.
   `v` + `fathom.__version__`. Because workflow-token merges start no `push`
   run, it also runs after every green pull-request CI run (`workflow_run`)
   and publishes `main` when the image for its head commit is missing; it
-  adds no check to pull requests. The `core` test shard covers the chart through
-  `tests/test_helm_chart.py` with the runner's preinstalled `helm`.
+  adds no check to pull requests. `workflow_run` jobs get a read-only
+  Actions cache, so those builds only read the BuildKit `gha` cache; push,
+  tag and dispatch runs write it with `ignore-error=true`
+  (`tests/test_publish_workflow.py` pins this). The `core` test shard
+  covers the chart through `tests/test_helm_chart.py` with the runner's
+  preinstalled `helm`.
 - **Desktop** (`.github/workflows/desktop.yml`) builds the macOS app on a
   macOS runner for `vX.Y.Z` tags and manual runs (`workflow_dispatch`) only;
   it adds no check to pull requests. It builds the universal `.dmg` and
