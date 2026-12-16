@@ -32,9 +32,10 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from .model import Project, project_from_dict, slug
+from .users import forget_project
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 SAMPLES_DIR = PACKAGE_DIR / "samples"
@@ -324,13 +325,12 @@ def project_info_v2(name: str) -> Dict[str, Any]:
     return info
 
 
-def delete_project(name: str, purge: bool = False, by: str = "") -> None:
-    """Move a project to the trash (§4.10, FR-INV-07); ``purge=True`` deletes it for good."""
+def delete_project(name: str, purge: bool = False, by: str = "") -> Optional[Dict[str, Any]]:
+    """Move a project to the trash (§4.10, FR-INV-07) and return its trash entry; ``purge=True`` deletes it for good."""
     if not safe_name(name):
         raise SystemExit("error: bad project name")
     if not purge:
-        trash_project(name, by=by)
-        return
+        return trash_project(name, by=by)
     pdir = projects_root() / name
     if pdir.is_dir():
         shutil.rmtree(pdir)
@@ -460,6 +460,82 @@ def restore_project(tname: str) -> None:
     shutil.move(str(tdir), str(target))
 
 
+#: what a duplicate copies besides the model; history, share links, locks and v1 originals stay behind
+DUPLICATE_DIRS = ("files", "exports")
+ACCESS_FILE = "access.json"
+
+
+def members_only(pdir: Path) -> bool:
+    """``projects/<n>/access.json`` ``{"members_only": true}``: only the project's members and admins open it."""
+    p = pdir / ACCESS_FILE
+    if not p.is_file():
+        return False
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    # Same rule as access.members_only: an unreadable or malformed file fails closed.
+    return not (isinstance(data, dict) and data.get("members_only") is False)
+
+
+
+def duplicate_project(src: str, dest: str, title: str = "") -> Path:
+    """Copy ``projects/<src>`` to ``projects/<dest>``: the model and its files, without history,
+    share links or the editing lock. Devices get fresh short codes so ``/c/<code>`` stays unique (``inventory.item``
+    links are kept), and the copy starts as an inventory draft so its gear is not booked twice. A members-only
+    source gives a members-only copy (the flag alone, written before the copy appears)."""
+    from . import schema
+
+    if not safe_name(src) or not safe_name(dest):
+        raise ValueError("bad project name")
+    sdir = projects_root() / src
+    pf = find_project_file(sdir) if sdir.is_dir() else None
+    if pf is None:
+        raise FileNotFoundError(f"project '{src}' not found")
+    ddir = projects_root() / dest
+    if ddir.exists():
+        raise ProjectExists(f"a project named '{dest}' already exists")
+    with project_lock(sdir):
+        data = load_dict(pf)
+        tmp = projects_root() / f".{dest}.{os.getpid()}.{threading.get_ident()}.dup"
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        tmp.mkdir(parents=True)
+        try:
+            for sub in DUPLICATE_DIRS:
+                if (sdir / sub).is_dir():
+                    shutil.copytree(sdir / sub, tmp / sub)
+            (tmp / "exports").mkdir(exist_ok=True)
+            if isinstance(data, dict) and schema.doc_version(data) == 2:
+                data.pop("revision", None)
+                for dev in data.get("devices") or []:
+                    if isinstance(dev, dict):
+                        dev.pop("short_code", None)
+                settings = data.get("settings")
+                if isinstance(settings, dict):
+                    for k in ("locked", "locked_by", "locked_at", "scene"):
+                        settings.pop(k, None)
+                if not isinstance(settings, dict):
+                    settings = data["settings"] = {}
+                settings["inventory_mode"] = "draft"  # a copy never reserves the source's gear until someone switches it to live
+                if title:
+                    data.setdefault("meta", {})["title"] = title
+                if schema.short_codes_enabled(data):
+                    schema.ensure_short_codes(data)
+            _atomic_write_json(tmp / "project.json", data)
+            if members_only(sdir):
+                # Only the flag: a copy of a members-only project is never briefly open to everyone,
+                # and its members (stored per name) are not carried over.
+                _atomic_write_json(tmp / ACCESS_FILE, {"members_only": True})
+            if ddir.exists():
+                raise ProjectExists(f"a project named '{dest}' already exists")
+            os.replace(tmp, ddir)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    return ddir
+
+
 def purge_project(tname: str) -> None:
     """Delete a trashed project for good."""
     if trash_info(tname) is None:
@@ -508,14 +584,16 @@ def _parse_utc(text: str) -> Optional[float]:
 # ------------------------------------------------------------- short codes
 
 
-def find_by_short_code(code: str) -> Optional[Dict[str, Any]]:
-    """Scan every live project for a device with ``short_code`` (any case, with or without the dash)."""
+def find_by_short_code(code: str, visible: Optional[Callable[[str], bool]] = None) -> Optional[Dict[str, Any]]:
+    """Scan every live project (only those ``visible(name)`` accepts) for a device with ``short_code`` (any case, with or without the dash)."""
     from . import schema
 
     want = schema.parse_short_code(code)
     if not want:
         return None
     for name in list_projects():
+        if visible is not None and not visible(name):
+            continue
         pf = find_project_file(projects_root() / name)
         if pf is None:
             continue
@@ -610,7 +688,10 @@ def new_project(name_or_path: str, template: str = "blank", org: str = "", force
         project_dir = projects_root() / raw
     if project_dir.exists() and any(project_dir.iterdir()) and not force:
         raise SystemExit(f"error: {project_dir} exists and is not empty (use --force to overwrite project.json)")
+    fresh = not (project_dir.exists() and any(project_dir.iterdir()))
     project_dir.mkdir(parents=True, exist_ok=True)
+    if fresh and project_dir.parent == projects_root():
+        forget_project(project_dir.name)
     (project_dir / "exports").mkdir(exist_ok=True)
     if template == "blank":
         from .schema import new_doc

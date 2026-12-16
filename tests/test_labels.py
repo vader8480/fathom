@@ -1,4 +1,4 @@
-"""Device labels sized for the Brady M511 (phase 1 P1B; SPEC §3.24 FR-QR-03..05, §5.8, §5.9).
+"""Device labels sized for the Brady M511 and Avery 5160 sheets (phase 1 P1B; SPEC §3.24 FR-QR-03..05, FR-QR-07, §5.8, §5.9).
 
 Pure module ``fathom.labels`` (presets, SVG geometry at 300 dpi, text escaping, URLs, CSV, ZIP) and the two
 routes ``GET /api/v2/labels/presets`` and ``GET /api/v2/projects/<n>/labels/devices``. The ZIP tests pass
@@ -22,6 +22,8 @@ PRESET_SIZES = {
     "m511-1x0.5": (25.4, 12.7), "m511-1x1": (25.4, 25.4), "m511-1x2": (25.4, 50.8), "m511-0.5x1": (12.7, 25.4),
     "m511-1.9x1": (48.26, 25.4), "m511-cont-1.5": (38.1, 50.8), "m511-cont-1": (25.4, 38.1),
 }
+ALL_PRESETS = list(PRESET_SIZES) + ["avery-5160"]
+INCH = 25.4
 
 
 def texts(root):
@@ -34,10 +36,12 @@ class Presets(unittest.TestCase):
 
     def test_order_default_and_shape(self):
         ps = self.L.presets()
-        self.assertEqual([p["id"] for p in ps], list(PRESET_SIZES), fr("FR-QR-03", "3.24", "seven presets in cartridge order"))
+        self.assertEqual([p["id"] for p in ps], ALL_PRESETS, fr("FR-QR-03", "3.24", "seven Brady presets in cartridge order, then sheets"))
         self.assertEqual(self.L.DEFAULT_PRESET, "m511-1x0.5")
         for p in ps:
-            self.assertEqual((p["width_mm"], p["height_mm"]), PRESET_SIZES[p["id"]], p["id"])
+            if p["id"] in PRESET_SIZES:
+                self.assertEqual((p["width_mm"], p["height_mm"]), PRESET_SIZES[p["id"]], p["id"])
+                self.assertEqual((p["printer"], p["sheet"]), ("brady-m511", None), p["id"])
             self.assertTrue(p["label"] and isinstance(p["parts"], list) and p["parts"], p)
             self.assertIsInstance(p["continuous"], bool)
         self.assertEqual([p["id"] for p in ps if p["continuous"]], ["m511-cont-1.5", "m511-cont-1"])
@@ -136,7 +140,7 @@ class Svg(unittest.TestCase):
 
     def test_bad_preset_raises(self):
         with self.assertRaises(ValueError):
-            self.L.device_label_svg(self.doc, self.dev, "avery-5160")
+            self.L.device_label_svg(self.doc, self.dev, "avery-9999")
 
 
 class Selection(unittest.TestCase):
@@ -229,7 +233,8 @@ class Routes(unittest.TestCase):
         self.assertEqual(st, 200, b[:200])
         j = jbody(b)
         self.assertEqual(j["default"], "m511-1x0.5")
-        self.assertEqual([p["id"] for p in j["presets"]], list(PRESET_SIZES), fr("FR-QR-03", "5.8"))
+        self.assertEqual([p["id"] for p in j["presets"]], ALL_PRESETS, fr("FR-QR-03", "5.8"))
+        self.assertEqual(j["presets"][-1]["sheet"]["per_page"], 30, fr("FR-QR-07", "5.8"))
         self.assertEqual(j["presets"][0]["parts"], ["M4-47-422", "M4-47-483", "M5-17-351"])
 
     def test_html_sheet_default(self):
@@ -281,7 +286,7 @@ class Routes(unittest.TestCase):
             self.assertEqual(st, 400, bad)
 
     def test_bad_preset_and_format(self):
-        st, h, b = self.get(self.base + "?preset=avery-5160")
+        st, h, b = self.get(self.base + "?preset=avery-9999")
         self.assertEqual(st, 400)
         self.assertEqual(jbody(b)["error"], "bad_preset", fr("FR-QR-04", "5.8"))
         self.assertEqual(jbody(b)["code"], "bad_preset")
@@ -319,6 +324,159 @@ class Builds(unittest.TestCase):
             self.assertIn('data-preset="m511-1x0.5"', page)
             self.assertIn("https://av.example.org/p/sunday-demo/d/atem-mini", page)
             self.assertIn("device-labels.html", (run / "index.html").read_text(encoding="utf-8"), "build nav links the sheet")
+            avery = (run / "device-labels-avery-5160.html").read_text(encoding="utf-8")
+            self.assertIn('data-preset="avery-5160"', avery, fr("FR-QR-07", "5.9", "build writes the Avery sheet"))
+            self.assertIn("@page { size: 215.9mm 279.4mm; margin: 0; }", avery)
+            self.assertIn("device-labels-avery-5160.html", (run / "index.html").read_text(encoding="utf-8"))
+
+
+class AverySheet(unittest.TestCase):
+    """Avery 5160 / 8160: Letter, 3 × 10 labels of 2⅝″ × 1″, 3/16″ side and ½″ top margins, 2¾″ × 1″ pitch."""
+
+    def setUp(self):
+        self.L = requires("labels")
+        self.doc = sunday_doc()
+        self.devs = self.L.select_devices(self.doc)
+        self.assertGreater(len(self.devs), 2)
+
+    def test_preset_geometry(self):
+        p = self.L.PRESETS["avery-5160"]
+        self.assertEqual(p["printer"], "sheet")
+        self.assertEqual(p["parts"], ["5160", "8160"])
+        self.assertAlmostEqual(p["width_mm"], 2.625 * INCH, places=4)
+        self.assertAlmostEqual(p["height_mm"], 1 * INCH, places=4)
+        s = p["sheet"]
+        self.assertEqual((s["page"], s["cols"], s["rows"], s["per_page"]), ("letter", 3, 10, 30), fr("FR-QR-07", "3.24"))
+        for key, inches in (("page_width_mm", 8.5), ("page_height_mm", 11), ("left_mm", 0.1875), ("top_mm", 0.5),
+                            ("pitch_x_mm", 2.75), ("pitch_y_mm", 1), ("corner_mm", 0.0625)):
+            self.assertAlmostEqual(s[key], inches * INCH, places=4, msg=key)
+        self.assertTrue(self.L.is_sheet("avery-5160"))
+        self.assertFalse(self.L.is_sheet("m511-1x0.5"))
+
+    def test_slots_tile_the_page_symmetrically(self):
+        slots = self.L.sheet_slots("avery-5160")
+        self.assertEqual(len(slots), 30)
+        self.assertEqual((slots[0]["x"], slots[0]["y"]), (4.7625, 12.7))
+        self.assertAlmostEqual(slots[1]["x"], 4.7625 + 69.85, places=6, msg="row-major: slot 2 is to the right")
+        self.assertAlmostEqual(slots[3]["y"], 12.7 + 25.4, places=6, msg="slot 4 starts row 2")
+        last = slots[-1]
+        self.assertAlmostEqual(215.9 - (last["x"] + last["width"]), 4.7625, places=6, msg="right margin equals the left")
+        self.assertAlmostEqual(279.4 - (last["y"] + last["height"]), 12.7, places=6, msg="bottom margin equals the top")
+        for r in slots:
+            self.assertEqual((r["width"], r["height"]), (66.675, 25.4))
+
+    def test_page_svg_places_labels_in_slots(self):
+        pages = self.L.sheet_pages_svg(self.doc, self.devs[:4], "avery-5160", "https://av.example.org", project="sunday")
+        self.assertEqual(len(pages), 1)
+        root = ET.fromstring(pages[0])
+        self.assertEqual((root.get("width"), root.get("height"), root.get("viewBox")), ("215.9mm", "279.4mm", "0 0 215.9 279.4"),
+                         fr("FR-QR-07", "3.24", "true-size Letter page in mm units"))
+        self.assertEqual((root.get("data-preset"), root.get("data-page"), root.get("data-labels")), ("avery-5160", "1", "4"))
+        labels = root.findall(SVG_NS + "svg")
+        self.assertEqual([lb.get("data-slot") for lb in labels], ["1", "2", "3", "4"])
+        self.assertEqual([lb.get("data-device") for lb in labels], [d["id"] for d in self.devs[:4]])
+        self.assertEqual((labels[0].get("x"), labels[0].get("y"), labels[0].get("width"), labels[0].get("height")),
+                         ("4.7625", "12.7", "66.675", "25.4"))
+        self.assertEqual((labels[3].get("x"), labels[3].get("y")), ("4.7625", "38.1"))
+        self.assertEqual(labels[2].get("x"), "144.4625")
+        for lb in labels:
+            self.assertTrue(lb.get("data-url").startswith("https://av.example.org/"))
+            self.assertIsNotNone(lb.find(SVG_NS + "g"), "QR inside each label")
+        self.assertEqual(root.findall(SVG_NS + "rect[@class='guide']"), [], "no guides unless asked")
+        guided = ET.fromstring(self.L.sheet_pages_svg(self.doc, self.devs[:1], "avery-5160", guides=True)[0])
+        self.assertEqual(len(guided.findall(SVG_NS + "rect[@class='guide']")), 30)
+
+    def test_skip_and_paging(self):
+        devs = (self.devs * 3)[:12]
+        pages = self.L.sheet_pages_svg(self.doc, devs, "avery-5160", skip=28)
+        self.assertEqual(len(pages), 2, fr("FR-QR-07", "3.24", "28 skipped + 12 labels → 2 pages"))
+        p1, p2 = (ET.fromstring(pg) for pg in pages)
+        self.assertEqual([lb.get("data-slot") for lb in p1.findall(SVG_NS + "svg")], ["29", "30"])
+        self.assertEqual(p1.findall(SVG_NS + "svg")[0].get("x"), "74.6125")
+        self.assertEqual(p1.findall(SVG_NS + "svg")[0].get("y"), "241.3")
+        self.assertEqual(p2.get("data-labels"), "10")
+        self.assertEqual(p2.findall(SVG_NS + "svg")[0].get("data-slot"), "1")
+        self.assertEqual(len(self.L.sheet_pages_svg(self.doc, (self.devs * 31)[:31], "avery-5160")), 2)
+
+    def test_check_skip(self):
+        self.assertEqual(self.L.check_skip("avery-5160", None), 0)
+        self.assertEqual(self.L.check_skip("avery-5160", ""), 0)
+        self.assertEqual(self.L.check_skip("avery-5160", "29"), 29)
+        self.assertEqual(self.L.check_skip("m511-1x0.5", "0"), 0)
+        for bad in ("30", "-1", "x", "2.5"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.L.check_skip("avery-5160", bad)
+        with self.assertRaises(ValueError):
+            self.L.check_skip("m511-1x0.5", "3")
+        with self.assertRaises(ValueError):
+            self.L.sheet_pages_svg(self.doc, self.devs, "m511-1x0.5")
+
+    def test_sheet_html(self):
+        page = self.L.label_sheet_html(self.doc, self.devs[:5], "avery-5160", "https://av.example.org", "Avery", skip=2)
+        self.assertIn("@page { size: 215.9mm 279.4mm; margin: 0; }", page, fr("FR-QR-07", "3.24", "page box is the sheet, no printer margin"))
+        self.assertIn(".guide { display: none; }", page, "die-cut guides are screen only")
+        self.assertIn(".head { display: none; }", page)
+        self.assertIn('data-preset="avery-5160"', page)
+        self.assertIn('data-pages="1"', page)
+        self.assertIn('data-skip="2"', page)
+        self.assertIn("first 2 positions on page 1 stay empty", page)
+        self.assertEqual(page.count('<div class="page">'), 1)
+        self.assertEqual(page.count('class="label"'), 5)
+        low = page.lower()
+        for bad in ("<script", "<link", "@import", "url("):
+            self.assertNotIn(bad, low)
+        self.assertIn("No devices match", self.L.label_sheet_html(self.doc, [], "avery-5160"))
+        with self.assertRaises(ValueError):
+            self.L.label_sheet_html(self.doc, self.devs, "m511-1x0.5", skip=2)
+
+    def test_zip_members(self):
+        data = self.L.labels_zip(self.doc, self.devs[:2], "avery-5160", "https://av.example.org", project="sunday")
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        ids = [d["id"] for d in self.devs[:2]]
+        self.assertEqual(sorted(zf.namelist()), sorted(["README.txt", "labels.csv", "labels.html", "sheet-1.svg"] + [i + ".svg" for i in ids]),
+                         fr("FR-QR-07", "3.24", "sheet zip: no PNGs"))
+        readme = zf.read("README.txt").decode("utf-8")
+        self.assertIn("5160, 8160", readme)
+        self.assertIn("100 %", readme)
+        self.assertIn("Letter", readme)
+        root = ET.fromstring(zf.read("sheet-1.svg"))
+        self.assertEqual(root.get("viewBox"), "0 0 215.9 279.4")
+        one = ET.fromstring(zf.read(ids[0] + ".svg"))
+        self.assertEqual((one.get("width"), one.get("height")), ("66.675mm", "25.4mm"))
+
+
+class AveryRoutes(unittest.TestCase):
+    def setUp(self):
+        requires("labels")
+        self.app = get_app()
+        self._ctx = temp_data_dir()
+        self.data = self._ctx.__enter__()
+        self.addCleanup(self._ctx.__exit__, None, None, None)
+        install_sunday(self.data, "sunday-demo")
+        self.base = "/api/v2/projects/sunday-demo/labels/devices"
+
+    def get(self, path):
+        return call(self.app, "GET", path, None, {})
+
+    def test_html_zip_and_skip(self):
+        st, h, b = self.get(self.base + "?preset=avery-5160&skip=3")
+        self.assertEqual(st, 200, b[:200])
+        page = b.decode("utf-8")
+        self.assertIn('data-skip="3"', page, fr("FR-QR-07", "5.8"))
+        self.assertIn('data-slot="4"', page)
+        self.assertNotIn('data-slot="3"', page)
+        st, h, b = self.get(self.base + "?preset=avery-5160&format=zip&devices=atem-mini,samsung-tv-1")
+        self.assertEqual(st, 200, b[:200])
+        self.assertEqual(h.get("content-disposition"), 'attachment; filename="device-labels-avery-5160.zip"')
+        self.assertIn("sheet-1.svg", zipfile.ZipFile(io.BytesIO(b)).namelist())
+
+    def test_bad_skip(self):
+        for q in ("?preset=avery-5160&skip=30", "?preset=avery-5160&skip=x", "?preset=m511-1x0.5&skip=2", "?skip=1"):
+            st, h, b = self.get(self.base + q)
+            self.assertEqual(st, 400, q)
+            self.assertEqual(jbody(b)["code"], "bad_skip", q)
+        st, h, b = self.get(self.base + "?preset=m511-1x0.5&skip=0")
+        self.assertEqual(st, 200, "skip=0 is harmless for Brady presets")
 
 
 if __name__ == "__main__":

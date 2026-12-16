@@ -1,4 +1,4 @@
-"""Device labels sized for the Brady M511 (FR-QR-03..05), standard library only.
+"""Device labels for the Brady M511 and Avery 5160 sheets (FR-QR-03..06), standard library only.
 
 The M511 is a 300 dpi thermal-transfer label printer that prints from Brady
 Express Labels / Brady Workstation, not from a browser. Fathom therefore makes
@@ -7,6 +7,12 @@ print-ready artwork at exact physical size: one SVG per device (``width`` /
 app, a printable HTML sheet for a 100 % scale print on any sheet printer, a CSV
 for Brady Workstation data import and a ZIP of everything (plus PNGs when
 headless Chrome is available).
+
+Sheet presets (``printer: "sheet"``, Avery 5160 / 8160) place the same label
+artwork on a US Letter page at the stock's published grid: one SVG per page in
+millimetre user units, each label a nested SVG at its die-cut position, printed
+from the browser at 100 % with no page margins. ``skip`` leaves the first N
+positions of the first page empty so a partly used sheet can be fed again.
 
 Pure: no I/O apart from ``labels_zip``'s optional PNG rendering through
 ``fathom.export`` and the temporary files that needs.
@@ -39,15 +45,43 @@ _PRESET_ROWS = (
     ("m511-cont-1", "1″ continuous tape", 25.4, 38.1, ("M5C-1000-*",), True),
 )
 
+# Sheet stock (Avery's published template grid, mm from the page's top-left corner).
+SHEET_MARGIN_MM = 2.0  # laser/inkjet feed tolerance is larger than the M511's
+_SHEET_ROWS = (
+    ("avery-5160", "Avery 5160 / 8160 sheet, 1″ × 2⅝″ (30 per Letter page)", 66.675, 25.4, ("5160", "8160"),
+     {"page": "letter", "page_width_mm": 215.9, "page_height_mm": 279.4, "cols": 3, "rows": 10,
+      "left_mm": 4.7625, "top_mm": 12.7, "pitch_x_mm": 69.85, "pitch_y_mm": 25.4, "corner_mm": 1.5875}),
+)
+
 PRESETS: Dict[str, Dict[str, Any]] = {}
 for _id, _label, _w, _h, _parts, _cont in _PRESET_ROWS:
-    PRESETS[_id] = {"id": _id, "label": _label, "width_mm": _w, "height_mm": _h, "parts": list(_parts), "continuous": _cont}
+    PRESETS[_id] = {"id": _id, "label": _label, "width_mm": _w, "height_mm": _h, "parts": list(_parts), "continuous": _cont,
+                    "printer": "brady-m511", "margin_mm": MARGIN_MM, "sheet": None}
+for _id, _label, _w, _h, _parts, _sheet in _SHEET_ROWS:
+    PRESETS[_id] = {"id": _id, "label": _label, "width_mm": _w, "height_mm": _h, "parts": list(_parts), "continuous": False,
+                    "printer": "sheet", "margin_mm": SHEET_MARGIN_MM, "sheet": dict(_sheet, per_page=_sheet["cols"] * _sheet["rows"])}
 DEFAULT_PRESET = "m511-1x0.5"
 
 
 def presets() -> List[Dict[str, Any]]:
-    """JSON-ready preset list in cartridge order."""
-    return [dict(p, parts=list(p["parts"])) for p in PRESETS.values()]
+    """JSON-ready preset list: Brady cartridges in cartridge order, then sheet stock."""
+    return [dict(p, parts=list(p["parts"]), sheet=dict(p["sheet"]) if p["sheet"] else None) for p in PRESETS.values()]
+
+
+def is_sheet(preset: Union[str, Dict[str, Any]]) -> bool:
+    p = PRESETS.get(preset) if isinstance(preset, str) else preset
+    return bool(p and p.get("sheet"))
+
+
+def sheet_slots(preset: str) -> List[Dict[str, float]]:
+    """Label rectangles of one page in fill order (left to right, then down): ``{x, y, width, height}`` in mm."""
+    p = PRESETS[preset]
+    s = p["sheet"]
+    if not s:
+        raise ValueError(f"label preset '{preset}' is not a sheet")
+    return [{"x": round(s["left_mm"] + c * s["pitch_x_mm"], 4), "y": round(s["top_mm"] + r * s["pitch_y_mm"], 4),
+             "width": float(p["width_mm"]), "height": float(p["height_mm"])}
+            for r in range(s["rows"]) for c in range(s["cols"])]
 
 
 def preset_size_text(preset: Union[str, Dict[str, Any]]) -> str:
@@ -60,6 +94,11 @@ def preset_size_text(preset: Union[str, Dict[str, Any]]) -> str:
 
 def _mm(v: float) -> str:
     s = f"{float(v):.2f}".rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def _mm4(v: float) -> str:
+    s = f"{float(v):.4f}".rstrip("0").rstrip(".")
     return s or "0"
 
 
@@ -238,11 +277,12 @@ def _text_block(x: float, y: float, width: float, height: float, fields: Dict[st
     return "".join(out)
 
 
-def _svg(doc: Doc, device: Dict[str, Any], preset: str, base_url: str, project: Optional[str], unit: str) -> str:
+def _label_body(doc: Doc, device: Dict[str, Any], preset: str, base_url: str, project: Optional[str]) -> Any:
+    """``(W, H, markup, title, fields)``: the label artwork in 300 dpi units, without the root element."""
     p = PRESETS[preset]
     w_mm, h_mm = float(p["width_mm"]), float(p["height_mm"])
     W, H = _px(w_mm), _px(h_mm)
-    m = MARGIN_MM * PX_PER_MM
+    m = float(p.get("margin_mm") or MARGIN_MM) * PX_PER_MM
     fields = label_fields(doc, device, base_url, project=project)
     big = fields["code"] or str(device.get("id") or "")
     inner_w, inner_h = W - 2 * m, H - 2 * m
@@ -261,14 +301,21 @@ def _svg(doc: Doc, device: Dict[str, Any], preset: str, base_url: str, project: 
         qr = min(inner_w, inner_h - text_h - gap)
         parts.append(_qr_group(fields["url"], m + (inner_w - qr) / 2, m, qr))
         parts.append(_text_block(m, m + qr + gap, inner_w, inner_h - qr - gap, fields, big))
+    title = fields["name"] + (f" ({fields['code']})" if fields["code"] else "")
+    return W, H, "".join(parts), title, fields
+
+
+def _svg(doc: Doc, device: Dict[str, Any], preset: str, base_url: str, project: Optional[str], unit: str) -> str:
+    p = PRESETS[preset]
+    w_mm, h_mm = float(p["width_mm"]), float(p["height_mm"])
+    W, H, body, title, _ = _label_body(doc, device, preset, base_url, project)
     if unit == "px":
         dims = f'width="{W}" height="{H}"'
     else:
-        dims = f'width="{_mm(w_mm)}mm" height="{_mm(h_mm)}mm"'
-    title = fields["name"] + (f" ({fields['code']})" if fields["code"] else "")
+        dims = f'width="{_mm4(w_mm)}mm" height="{_mm4(h_mm)}mm"'
     return (f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" {dims} viewBox="0 0 {W} {H}" '
             f'data-device="{_esc(device.get("id"))}" data-preset="{_esc(preset)}" role="img" aria-label="{_esc(title)}">'
-            f'<title>{_esc(title)}</title><rect width="{W}" height="{H}" fill="#fff"/>{"".join(parts)}</svg>')
+            f'<title>{_esc(title)}</title><rect width="{W}" height="{H}" fill="#fff"/>{body}</svg>')
 
 
 def device_label_svg(doc: Doc, device: Dict[str, Any], preset: str = DEFAULT_PRESET, base_url: str = "", project: Optional[str] = None) -> str:
@@ -278,14 +325,116 @@ def device_label_svg(doc: Doc, device: Dict[str, Any], preset: str = DEFAULT_PRE
     return _svg(doc, device, preset, base_url, project, "mm")
 
 
+# ------------------------------------------------------------------ sheet stock pages
+
+
+def check_skip(preset: str, skip: Any) -> int:
+    """``skip`` as an int in ``0 .. per_page - 1`` for a sheet preset (0 for anything else falsy); ValueError otherwise."""
+    if skip in (None, "", 0, "0"):
+        return 0
+    if not is_sheet(preset):
+        raise ValueError("skip applies to sheet presets only")
+    try:
+        n = int(str(skip).strip())
+    except ValueError:
+        raise ValueError("skip must be a whole number") from None
+    per = PRESETS[preset]["sheet"]["per_page"]
+    if not 0 <= n < per:
+        raise ValueError(f"skip must be 0-{per - 1}")
+    return n
+
+
+def sheet_pages_svg(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str, base_url: str = "", project: Optional[str] = None,
+                    skip: int = 0, guides: bool = False) -> List[str]:
+    """One SVG per page of sheet stock at true size (``width``/``height`` in mm, ``viewBox`` in mm).
+
+    Labels fill the stock's positions left to right, then down, starting after ``skip`` positions on the first
+    page; each is a nested ``svg.label`` at its die-cut rectangle holding the same artwork as
+    :func:`device_label_svg`. ``guides`` draws the die-cut outlines (``rect.guide``) for on-screen preview.
+    """
+    if not is_sheet(preset):
+        raise ValueError(f"label preset '{preset}' is not a sheet")
+    skip = check_skip(preset, skip)
+    s = PRESETS[preset]["sheet"]
+    slots = sheet_slots(preset)
+    per = s["per_page"]
+    pw, ph = _mm(s["page_width_mm"]), _mm(s["page_height_mm"])
+    placed = [None] * skip + list(devices)
+    pages: List[str] = []
+    for start in range(0, max(len(placed), 1), per):
+        chunk = placed[start:start + per]
+        parts: List[str] = []
+        if guides:
+            parts.extend(f'<rect class="guide" x="{_mm4(r["x"])}" y="{_mm4(r["y"])}" width="{_mm4(r["width"])}" height="{_mm4(r["height"])}" '
+                         f'rx="{_mm4(s["corner_mm"])}" fill="none" stroke="#b8b8b8" stroke-width="0.2" stroke-dasharray="1 1"/>' for r in slots)
+        n = 0
+        for k, dev in enumerate(chunk):
+            if dev is None:
+                continue
+            r = slots[k]
+            W, H, body, title, fields = _label_body(doc, dev, preset, base_url, project)
+            parts.append(f'<svg class="label" x="{_mm4(r["x"])}" y="{_mm4(r["y"])}" width="{_mm4(r["width"])}" height="{_mm4(r["height"])}" '
+                         f'viewBox="0 0 {W} {H}" data-device="{_esc(dev.get("id"))}" data-url="{_esc(fields["url"])}" data-slot="{k + 1}">'
+                         f'<title>{_esc(title)}</title>{body}</svg>')
+            n += 1
+        pages.append(f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{pw}mm" height="{ph}mm" viewBox="0 0 {pw} {ph}" '
+                     f'data-preset="{_esc(preset)}" data-page="{len(pages) + 1}" data-labels="{n}" role="img" '
+                     f'aria-label="{_esc(PRESETS[preset]["label"])}, page {len(pages) + 1}">'
+                     f'<rect width="{pw}" height="{ph}" fill="#fff"/>{"".join(parts)}</svg>')
+    return pages
+
+
+def _sheet_html(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str, base_url: str, title: str, project: Optional[str], skip: int) -> str:
+    p = PRESETS[preset]
+    s = p["sheet"]
+    pw, ph = _mm(s["page_width_mm"]), _mm(s["page_height_mm"])
+    pages = sheet_pages_svg(doc, devices, preset, base_url, project, skip=skip, guides=True) if devices else []
+    head = f"Print at 100 % on {s['page'].capitalize()} — {p['label']}"
+    hint = ("Printer dialog: paper size Letter, scale 100 % (“Actual size”, not “Fit to page”), margins None. "
+            "Dashed outlines show the die-cuts on screen only. Print one plain-paper test page and hold it over a sheet before using labels.")
+    if skip:
+        hint += f" The first {skip} position{'s' if skip != 1 else ''} on page 1 stay{'' if skip != 1 else 's'} empty."
+    css = f"""
+@page {{ size: {pw}mm {ph}mm; margin: 0; }}
+* {{ box-sizing: border-box; }}
+html, body {{ margin: 0; padding: 0; color: #000; font-family: system-ui, sans-serif; }}
+body {{ background: #e6e6e6; }}
+.head {{ max-width: {pw}mm; margin: 0 auto; padding: 6mm 0 4mm; }}
+h1 {{ font-size: 11pt; font-weight: 600; margin: 0 0 2mm; }}
+p.hint {{ font-size: 9pt; color: #333; margin: 0; }}
+.page {{ width: {pw}mm; height: {ph}mm; margin: 0 auto 8mm; background: #fff; box-shadow: 0 0 2mm rgba(0,0,0,.25); overflow: hidden;
+  break-after: page; page-break-after: always; }}
+.page:last-child {{ break-after: auto; page-break-after: auto; }}
+.page > svg {{ display: block; width: {pw}mm; height: {ph}mm; }}
+.empty {{ font-size: 11pt; color: #444; max-width: {pw}mm; margin: 0 auto; }}
+@media print {{ body {{ background: #fff; }} .head {{ display: none; }} .page {{ margin: 0; box-shadow: none; }} .guide {{ display: none; }} }}
+"""
+    body = "".join(f'<div class="page">{pg}</div>' for pg in pages) if pages else '<p class="empty">No devices match.</p>'
+    return (
+        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{_esc(title)}</title>'
+        f'<meta name="viewport" content="width=device-width, initial-scale=1"><style>{css}</style></head>'
+        f'<body data-labels="{len(devices)}" data-preset="{_esc(preset)}" data-pages="{len(pages)}" data-skip="{skip}">'
+        f'<div class="head"><h1>{_esc(head)}</h1><p class="hint">{_esc(hint)}</p></div>{body}</body></html>'
+    )
+
+
 # ------------------------------------------------------------------ sheet, CSV, ZIP
 
 
-def label_sheet_html(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str = DEFAULT_PRESET, base_url: str = "", title: str = "", project: Optional[str] = None) -> str:
-    """Self-contained printable sheet: every label as an inline SVG at true size. Print at 100 %."""
+def label_sheet_html(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str = DEFAULT_PRESET, base_url: str = "", title: str = "",
+                     project: Optional[str] = None, skip: int = 0) -> str:
+    """Self-contained printable page: every label as an inline SVG at true size. Print at 100 %.
+
+    Brady presets flow the labels with gaps (cut or import them); sheet presets lay them out on the stock's grid.
+    """
     if preset not in PRESETS:
         raise ValueError(f"unknown label preset '{preset}'")
     p = PRESETS[preset]
+    if p["sheet"]:
+        org = (doc.get("meta") or {}).get("org") or ""
+        return _sheet_html(doc, devices, preset, base_url, title or " · ".join(s for s in ("Device labels", org) if s), project,
+                           check_skip(preset, skip))
+    check_skip(preset, skip)
     org = (doc.get("meta") or {}).get("org") or ""
     title = title or " · ".join(s for s in ("Device labels", org) if s)
     head = f"Print at 100 % — {p['label']} ({preset_size_text(p)})"
@@ -378,12 +527,36 @@ def _render_pngs(svgs: Dict[str, str], preset: str) -> Dict[str, bytes]:
     return out
 
 
-def labels_zip(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str = DEFAULT_PRESET, base_url: str = "", project: Optional[str] = None, png: bool = True) -> bytes:
-    """``labels.csv``, ``<device_id>.svg`` per device, ``<device_id>.png`` per device when Chrome renders, ``README.txt``."""
+def labels_zip(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str = DEFAULT_PRESET, base_url: str = "", project: Optional[str] = None,
+               png: bool = True, skip: int = 0) -> bytes:
+    """``labels.csv``, ``<device_id>.svg`` per device, ``README.txt``; Brady presets add ``<device_id>.png`` per device when
+    Chrome renders, sheet presets add ``sheet-<n>.svg`` per page and ``labels.html`` (the printable sheet)."""
     if preset not in PRESETS:
         raise ValueError(f"unknown label preset '{preset}'")
     p = PRESETS[preset]
+    skip = check_skip(preset, skip)
     svgs = {str(d.get("id")): _svg(doc, d, preset, base_url, project, "mm") for d in devices}
+    if p["sheet"]:
+        s = p["sheet"]
+        pages = sheet_pages_svg(doc, devices, preset, base_url, project, skip=skip) if devices else []
+        readme = (
+            f"Fathom device labels\r\n\r\nPreset: {preset} — {p['label']}\r\n"
+            f"Stock: {', '.join(p['parts'])} — {s['cols']} × {s['rows']} labels of {preset_size_text(p)} per {s['page'].capitalize()} page\r\n"
+            f"Labels: {len(svgs)} on {len(pages)} page(s)" + (f", first {skip} position(s) of page 1 left empty" if skip else "") + "\r\n\r\n"
+            f"Print labels.html (or sheet-<n>.svg) on {s['page'].capitalize()} paper at 100 % scale (\"Actual size\", not \"Fit to page\"), "
+            "margins None. Test on plain paper first.\r\n"
+            "labels.csv holds the same text per device for mail-merge or label software.\r\n"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("README.txt", readme)
+            zf.writestr("labels.csv", labels_csv(doc, devices, base_url, project=project))
+            zf.writestr("labels.html", label_sheet_html(doc, devices, preset, base_url, project=project, skip=skip))
+            for n, page in enumerate(pages, 1):
+                zf.writestr(f"sheet-{n}.svg", page)
+            for dev_id, svg in svgs.items():
+                zf.writestr(f"{dev_id}.svg", svg)
+        return buf.getvalue()
     pngs = _render_pngs({k: _svg(doc, d, preset, base_url, project, "px") for k, d in ((str(d.get("id")), d) for d in devices)}, preset) if png and devices else {}
     readme = (
         f"Fathom device labels\r\n\r\nPreset: {preset} — {p['label']} ({preset_size_text(p)})\r\n"
@@ -402,5 +575,5 @@ def labels_zip(doc: Doc, devices: Sequence[Dict[str, Any]], preset: str = DEFAUL
     return buf.getvalue()
 
 
-__all__ = ["PRESETS", "DEFAULT_PRESET", "CSV_COLUMNS", "presets", "preset_size_text", "label_fields", "select_devices",
-           "device_label_svg", "label_sheet_html", "labels_csv", "labels_zip"]
+__all__ = ["PRESETS", "DEFAULT_PRESET", "CSV_COLUMNS", "presets", "preset_size_text", "is_sheet", "sheet_slots", "check_skip",
+           "label_fields", "select_devices", "device_label_svg", "sheet_pages_svg", "label_sheet_html", "labels_csv", "labels_zip"]

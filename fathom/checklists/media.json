@@ -41,6 +41,8 @@
     "midi":   [{"id": "midi-channel", "symptoms": ["general", "lighting_no_response"], "text": "Check the MIDI cable from {device} to {next_device} and that both use the same MIDI channel."}],
     "timecode": [{"id": "ltc-level", "symptoms": ["general", "lighting_no_response", "latency"], "text": "Check the timecode from {device} reaches {next_device} at a usable level and frame rate."}],
     "sync":   [{"id": "sync-ref", "symptoms": ["dropout", "noise", "flicker"], "text": "Check the word clock / genlock from {device} to {next_device} and that {next_device} is set to external sync."}],
-    "power_dc": [{"id": "dc-supply", "symptoms": ["no_power"], "text": "Check the DC supply from {device} to {next_device} (adapter, polarity, voltage)."}]
+    "power_dc": [{"id": "dc-supply", "symptoms": ["no_power"], "text": "Check the DC supply from {device} to {next_device} (adapter, polarity, voltage)."}],
+    "optocore": [{"id": "optocore-ring", "symptoms": ["no_audio", "dropout"], "text": "Check the OptoCore fiber between {device} and {next_device} (opticalCON clean and seated, ring/loop status, ID and sample rate)."}],
+    "ultranet": [{"id": "ultranet-link", "symptoms": ["no_audio", "dropout", "noise"], "text": "Check the Ultranet cable from {device} to {next_device} (shielded Cat5e, not plugged into a network switch, link LED)."}]
   }
 }

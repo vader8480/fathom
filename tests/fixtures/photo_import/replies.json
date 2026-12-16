@@ -1,0 +1,30 @@
+{
+  "about": "Recorded-shape provider replies for inventory photo import tests (synthetic invoice; no real receipt, image or account). Served by a post_json recorder; no socket is opened.",
+  "arguments": {
+    "items": [
+      {"name": "Shure SM58 microphone", "manufacturer": "Shure", "model": "SM58", "kind": "mic", "quantity": 6,
+       "serials": ["SM58-0001", "SM58-0002"], "unit_cost": 99.0, "confidence": "high", "source": "receipt"},
+      {"name": "Radial ProDI", "manufacturer": "Radial", "model": "ProDI", "kind": "other", "quantity": 2, "unit_cost": "$89.99",
+       "confidence": "medium", "source": "receipt"},
+      {"name": "Behringer X32 Rack", "manufacturer": "Behringer", "model": "X32 Rack", "kind": "console", "quantity": 1,
+       "serials": ["S1100123456"], "asset_tags": ["CCC-0420"], "unit_cost": 1599, "condition": "new", "confidence": "low", "source": "nameplate"},
+      {"name": "", "manufacturer": "", "model": ""}
+    ],
+    "document": {"vendor": "Full Compass", "date": "2026-11-30", "po": "PO-7781", "currency": "usd"},
+    "note": "Line 4 was unreadable."
+  },
+  "openai_chat": {"status": 200, "response": {"id": "chatcmpl-pi1", "model": "gpt-4o", "choices": [{"index": 0, "finish_reason": "tool_calls",
+    "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_pi1", "type": "function",
+      "function": {"name": "propose_inventory_items", "arguments": "@ARGS@"}}]}}], "usage": {"prompt_tokens": 1200, "completion_tokens": 210}}},
+  "openai_responses": {"status": 200, "response": {"id": "resp_pi1", "status": "completed", "output": [{"type": "function_call", "call_id": "call_pi1",
+    "name": "propose_inventory_items", "arguments": "@ARGS@"}], "usage": {"input_tokens": 1200, "output_tokens": 210}}},
+  "anthropic": {"status": 200, "response": {"id": "msg_pi1", "type": "message", "role": "assistant", "stop_reason": "tool_use",
+    "content": [{"type": "tool_use", "id": "toolu_pi1", "name": "propose_inventory_items", "input": "@ARGS_OBJECT@"}],
+    "usage": {"input_tokens": 1200, "output_tokens": 210}}},
+  "text_json": {"status": 200, "response": {"id": "chatcmpl-pi2", "choices": [{"index": 0, "finish_reason": "stop",
+    "message": {"role": "assistant", "content": "Here you go:\n```json\n@ARGS@\n```"}}]}},
+  "no_items_text": {"status": 200, "response": {"id": "chatcmpl-pi3", "choices": [{"index": 0, "finish_reason": "stop",
+    "message": {"role": "assistant", "content": "I can't see any equipment."}}]}},
+  "image_rejected": {"status": 400, "response": {"error": {"message": "Invalid content type. image_url is only supported by certain models.", "type": "invalid_request_error"}}},
+  "tools_rejected": {"status": 400, "response": {"error": {"message": "registry.ollama.ai/library/llava does not support tools"}}}
+}

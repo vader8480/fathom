@@ -92,6 +92,9 @@ export function createApi(opts) {
     createProject: function (o) { return send('POST', 'api/v2/projects', { name: o.name, template: o.template || 'blank', org: o.org || '' }); },
     // Moves the project to the trash (restorable from Settings › Trash); {purge: true} deletes it for good.
     deleteProject: function (name, o) { o = o || {}; return send('DELETE', proj(name), undefined, { confirm: name, purge: o.purge ? 1 : '' }); },
+    duplicateProject: function (name, o) { o = o || {}; return send('POST', proj(name) + '/duplicate', { name: o.name, title: o.title || '' }); },
+    // Totals per readable project and units (asset tag / serial) listed in more than one project.
+    crossInventory: function () { return get('api/v2/inventory'); },
     listTrash: function () { return get('api/v2/trash'); },
     restoreTrash: function (name) { return send('POST', 'api/v2/trash/' + enc(name) + '/restore', {}); },
     purgeTrash: function (name) { return send('DELETE', 'api/v2/trash/' + enc(name)); },
@@ -126,6 +129,8 @@ export function createApi(opts) {
     mergeDevices: function (name, survivor, duplicates, choices, baseRevision) {
       return send('POST', proj(name) + '/devices/merge', { survivor: survivor, duplicates: duplicates, choices: choices || {}, base_revision: baseRevision });
     },
+    swapPreview: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap/preview', { template: o.template, ports: o.ports || {}, rename: !!o.rename }); },
+    swapDevice: function (name, device, o) { o = o || {}; return send('POST', proj(name) + '/devices/' + enc(device) + '/swap', { template: o.template, ports: o.ports || {}, rename: !!o.rename, base_revision: o.baseRevision }); },
     channels: function (name, device) { return get(proj(name) + '/devices/' + enc(device) + '/channels'); },
     applyChannels: function (name, device) { return send('POST', proj(name) + '/devices/' + enc(device) + '/channels/apply', {}); },
     offlineManifest: function (name) { return get(proj(name) + '/offline-manifest'); },
@@ -166,6 +171,16 @@ export function createApi(opts) {
     ask: function (name, payload) { return send('POST', proj(name) + '/assistant', payload); },
     // Applies a proposal the assistant returned: body {proposal | id, base_revision} -> {revision, applied, summary}; 423 when locked.
     applyProposal: function (name, body) { return send('POST', proj(name) + '/assistant/apply', body || {}); },
+    // Inventory photo import (FR-INV-14..16, §5.10.2): availability + destination, read photos (after consent) -> proposals,
+    // apply reviewed items -> {revision, devices, units, summary}; 423 when locked.
+    photoImportStatus: function (name) { return get(proj(name) + '/inventory/photo-import'); },
+    photoImport: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import', body || {}); },
+    photoImportApply: function (name, body) { return send('POST', proj(name) + '/inventory/photo-import/apply', body || {}); },
+    // Documentation import (FR-IMP-14..18): status, inspect (pages / sheets), read (local or Helper) and apply.
+    docImportStatus: function (name) { return get(proj(name) + '/doc-import'); },
+    docImportInspect: function (name, body) { return send('POST', proj(name) + '/doc-import/inspect', body || {}); },
+    docImportRead: function (name, body) { return send('POST', proj(name) + '/doc-import/read', body || {}); },
+    docImportApply: function (name, body) { return send('POST', proj(name) + '/doc-import/apply', body || {}); },
     // Language-model settings (P4A, admin): providers catalogue, saved settings, model list and a connection test.
     llmProviders: function () { return get('api/v2/llm/providers'); },
     llmSettings: function () { return get('api/v2/llm/settings'); },
@@ -181,10 +196,10 @@ export function createApi(opts) {
     planSnap: function (name, fp, point, max) { return send('POST', proj(name) + '/floorplans/' + enc(fp) + '/runs/snap', { point: point, max: max }); },
     // body {cables: [ids] | all: true, base_revision, round_to} -> {revision, updated [{cable, from_m, to_m}], skipped}; 409 stale, 423 locked.
     planEstimate: function (name, fp, body) { return send('POST', proj(name) + '/floorplans/' + enc(fp) + '/runs/estimate', body || {}); },
-    // Plan export (P5C): fmt svg|png|pdf; opts {runs: bool, scene}.
+    // Plan export (P5C): fmt svg|png|pdf; opts {runs: bool, scene, annotations: false leaves them out}.
     floorplanExportUrl: function (name, fp, fmt, opts) {
       opts = opts || {};
-      return url(proj(name) + '/floorplans/' + enc(fp) + '.' + (fmt || 'svg'), { runs: opts.runs ? 1 : '', scene: opts.scene });
+      return url(proj(name) + '/floorplans/' + enc(fp) + '.' + (fmt || 'svg'), { runs: opts.runs ? 1 : '', scene: opts.scene, annotations: opts.annotations === false ? 0 : '' });
     },
     fileUrl: function (name, att) { return url(proj(name) + '/files/' + enc(att.id) + '/' + enc(att.name || 'file')); },
     deleteFile: function (name, attId) { return send('DELETE', proj(name) + '/files/' + enc(attId)); },
@@ -193,6 +208,20 @@ export function createApi(opts) {
     deleteBuild: function (name, run) { return send('DELETE', proj(name) + '/builds/' + enc(run)); },
     library: function (params) { return get('api/v2/library', params); },
     presets: function () { return get('api/v2/presets'); },
+    // Equipment shelf (org-wide inventory, SPEC §5.17).
+    shelf: function (o) { o = o || {}; return get('api/v2/shelf', { archived: o.archived ? 1 : '' }); },
+    shelfItem: function (id) { return get('api/v2/shelf/items/' + enc(id)); },
+    createShelfItem: function (body) { return send('POST', 'api/v2/shelf/items', body); },
+    updateShelfItem: function (id, body) { return send('PATCH', 'api/v2/shelf/items/' + enc(id), body); },
+    purgeShelfItem: function (id) { return send('DELETE', 'api/v2/shelf/items/' + enc(id)); },
+    setShelfLocations: function (locations) { return send('PUT', 'api/v2/shelf/locations', { locations: locations }); },
+    placeFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/place', body); },
+    unassignFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/unassign', body); },
+    shelfLink: function (id) {
+      const path = base + 'shelf/' + enc(id);
+      if (typeof location === 'undefined' || !location.href) return path.charAt(0) === '/' ? path : '/' + path;
+      try { return new URL(path, location.href).href; } catch (e) { return path; }
+    },
     suggestModels: function (q) { return get('api/v2/library/suggest', q || {}); },
     template: function (id, project) { return get('api/v2/library/' + enc(id), { project: project }); },
     saveTemplate: function (t, override) { return send('POST', 'api/v2/library', t, { override: override ? 1 : '' }); },
@@ -240,6 +269,18 @@ export function createApi(opts) {
     shares: function (name) { return get(proj(name) + '/shares'); },
     createShare: function (name, o) { return send('POST', proj(name) + '/shares', o || {}); },
     deleteShare: function (name, token) { return send('DELETE', proj(name) + '/shares/' + enc(token)); },
+    // Gallery folders, Move to, access and Make signed-in only (§5.17).
+    folders: function () { return get('api/v2/folders'); },
+    // fid recreates a deleted folder under its old id (gallery Undo).
+    createFolder: function (folderName, fid) { return send('POST', 'api/v2/folders', fid ? { name: folderName, id: fid } : { name: folderName }); },
+    renameFolder: function (fid, folderName) { return send('PATCH', 'api/v2/folders/' + enc(fid), { name: folderName }); },
+    deleteFolder: function (fid) { return send('DELETE', 'api/v2/folders/' + enc(fid)); },
+    moveProject: function (name, fid) { return send('PUT', proj(name) + '/folder', { folder: fid || '' }); },
+    projectAccess: function (name) { return get(proj(name) + '/access'); },
+    makePrivate: function (name) { return send('POST', proj(name) + '/make-private', {}); },
+    membersOnly: function (name) { return get(proj(name) + '/members-only'); },
+    setMembersOnly: function (name, enabled) { return send('PUT', proj(name) + '/members-only', { enabled: !!enabled, confirm: name }); },
+    undoPrivate: function (name) { return send('POST', proj(name) + '/make-private/undo', {}); },
   };
 }
 

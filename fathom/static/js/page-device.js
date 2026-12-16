@@ -19,9 +19,11 @@ import { createTable, openTableDialog } from './datatable.js';
 import { inlineError, reviewBadge, confirmScope, skeleton, emptyState } from './feedback.js';
 import { bulkAdd } from './wizard.js';
 import { fetchDuplicates, openMergeDialog } from './merge-ui.js';
+import { openSwapDialog } from './swap-ui.js';
 import { openTraceDrawer } from './trace-ui.js';
 import { pagesForDevice } from './views-sop.js';
 import { channelLabel, groupOf, GROUPS, sortChannels } from './console-core.js';
+import { mountWallEditor } from './ledwall.js';
 
 const DOT = ' \u00b7 ';
 const GLYPH = '\u25EB';
@@ -204,6 +206,7 @@ export function mount(el, ctxIn) {
     const tabs = deviceTabs(doc(), d);
     if (tabs.indexOf(S.tab) < 0) { showDevice(S.route); return; }
     if (S.tabRows && S.table) S.table.setRows(S.tabRows());
+    else if (S.tab === 'ledwall' && S.wallKey === wallKey(d)) return;
     else renderTab();
   }
 
@@ -253,7 +256,7 @@ export function mount(el, ctxIn) {
 
   function addDevice() {
     if (typeof ctx.pickTemplate !== 'function') return;
-    Promise.resolve(ctx.pickTemplate({})).then(function (t) {
+    Promise.resolve(ctx.pickTemplate({ shelf: true })).then(function (t) {
       if (!t || S.destroyed) return;
       const r = room();
       const target = r === '*' ? ((doc().settings && doc().settings.default_room) || '') : r;
@@ -418,6 +421,7 @@ export function mount(el, ctxIn) {
     const overflow = [];
     if (!ro()) overflow.push({ key: 'duplicate', label: 'Duplicate', run: function () { duplicate(d); } });
     if (!ro() && ctx.api) overflow.push({ key: 'merge', label: 'Merge\u2026', run: function () { merge(d); } });
+    if (!ro() && ctx.api) overflow.push({ key: 'swap', label: 'Swap device\u2026', run: function () { openSwapDialog(ctx, d.id); } });
     if (ctx.api && typeof ctx.api.qrUrl === 'function') overflow.push({ key: 'qr', label: 'QR code', href: ctx.api.qrUrl(ctx.project, d.id), target: '_blank' });
     if (!ro()) {
       if (overflow.length) overflow.push({ separator: true });
@@ -562,8 +566,13 @@ export function mount(el, ctxIn) {
     return S.table;
   }
 
+  function wallKey(d) {
+    return JSON.stringify([d.led_wall, d.count, d.name, d.manufacturer, d.model, ro()]);
+  }
+
   function renderTab() {
     destroyTable();
+    S.wallKey = null;
     const d = S.device;
     const body = S.body;
     body.textContent = '';
@@ -943,6 +952,12 @@ export function mount(el, ctxIn) {
         onRow: openProc, csvName: d.id + '-procedures.csv',
         empty: emptyFor('procedures', d, name),
       } });
+    },
+    // Re-rendered only when the stored wall changes, so a doc event does not wipe unsaved edits.
+    ledwall: function (body, d) {
+      S.tabRows = null;
+      S.wallKey = wallKey(d);
+      mountWallEditor(body, ctx, d, { readOnly: ro(), commit: commit, toast: toast });
     },
     files: function (body, d, name) {
       tabTable(body, 'device.files', { rows: function () { return fileRows(S.device); }, opts: {

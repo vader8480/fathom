@@ -13,6 +13,10 @@ import {
   fitView, zoomAt, panBy, pinchView, screenToWorld,
   PATH_KINDS, PATH_KIND_LABELS, ESTIMATE_ROUND, pathById, polylineLength, snapToPaths, resolveRun, runsForPlan,
   estimateChanges, runLabel, roundUp, pathUsers, addPathOps, updatePathOps, deletePathOps, setRouteOps, clearRouteOps, normalizeRoute,
+  ANNOTATION_LABELS, ANNOTATION_COLORS, MARK_COLOR, NOTE_COLOR, ANNOTATION_COLOR_NAMES, TEXT_SIZES, TEXT_SIZE_LABELS, STROKES, STROKE_LABELS, MIN_ANNOTATION,
+  annotationsOf, annotationById, annotationBox, textSizePx, strokePx, inkOn, addAnnotationOps, updateAnnotationOps,
+  deleteAnnotationOps, moveAnnotation, moveAnnotationOps, resizeAnnotation, rectFromPoints, simplifyStroke,
+  SHAPE_TYPES, isPointed, shapePath, GRID_PRESETS, gridOf, gridKey, parseGridKey, gridGeometry, gridOps,
 } from './floorplan-core.js';
 import { h, on as listen } from './dom.js';
 import { layoutFor } from './router-core.js';
@@ -36,6 +40,12 @@ const ACCEPT = '.png,.jpg,.jpeg,.svg,.pdf,.drawio,.xml,.dxf,.dwg';
 const DRAG_SLOP = 5;
 const EXPLORER_KEY = 'plan-unplaced';
 const RUNS_KEY = 'fathom.ui.plan.runs';
+const ANNOS_KEY = 'fathom.ui.plan.annotations';
+const ANNO_TOOLS = [['an-text', 'Text'], ['an-note', 'Note'], ['an-image', 'Image'], ['an-box', 'Box'], ['an-circle', 'Circle'],
+  ['an-triangle', 'Triangle'], ['an-halfcircle', 'Half circle'], ['an-polygon', 'Polygon'], ['an-draw', 'Draw']];
+const DRAG_TOOLS = ['an-box', 'an-circle', 'an-triangle', 'an-halfcircle', 'an-draw'];
+const CLOSE_PX = 14;
+let gridSeq = 0;
 const SNAP_PX = 20;
 const LONG_PRESS_MS = 500;
 const CHROME_HINT = 'Needs Chrome on the server';
@@ -56,6 +66,32 @@ function readRunsPref() {
 
 function writeRunsPref(on) {
   try { const s = storage(); if (s) s.setItem(RUNS_KEY, on ? '1' : '0'); } catch (e) { /* storage full or disabled */ }
+}
+
+function readAnnosPref() {
+  try {
+    const s = storage();
+    return !(s && s.getItem(ANNOS_KEY) === '0');
+  } catch (e) { return true; }
+}
+
+function writeAnnosPref(on) {
+  try { const s = storage(); if (s) s.setItem(ANNOS_KEY, on ? '1' : '0'); } catch (e) { /* storage full or disabled */ }
+}
+
+function isAnnoTool(t) { return typeof t === 'string' && t.indexOf('an-') === 0; }
+
+// Pasted SVG markup as a File; null when the text is not an SVG document.
+function svgFile(text) {
+  const t = String(text || '').trim();
+  if (!/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>]*>\s*)?<svg[\s>]/i.test(t)) return null;
+  return new File([t], 'pasted-plan.svg', {type: 'image/svg+xml'});
+}
+
+function imageFileOf(blob, type) {
+  const t = type || blob.type || 'image/png';
+  const ext = /jpe?g/.test(t) ? 'jpg' : /gif/.test(t) ? 'gif' : /webp/.test(t) ? 'webp' : /svg/.test(t) ? 'svg' : 'png';
+  return new File([blob], 'pasted-plan.' + ext, {type: t});
 }
 
 // The shell loads explorer.css through the VIEWS registry; the dev harness only
@@ -133,6 +169,9 @@ export function mount(el, ctx) {
     // after a 404), selected run / path, device filter, route editing, export probe.
     runs: readRunsPref(), server: {}, fetching: {}, runSel: null, pathSel: null, runFilter: null,
     routeEdit: false, dragRun: null, chrome: null, pathDraft: null,
+    // Annotations: layer shown, annotation bar open, selected annotation, the shape or stroke
+    // being drawn, the move / resize / text preview of one annotation, a paste awaiting a choice.
+    annos: readAnnosPref(), anBar: false, anSel: null, anDraft: null, anDrag: null, pasted: null, anPanel: false, anFocusText: false, anColor: MARK_COLOR,
   };
   const offs = [];
   function on(target, type, fn, opts) { offs.push(listen(target, type, fn, opts)); }
@@ -147,6 +186,10 @@ export function mount(el, ctx) {
   const btnDelete = h('button', {type: 'button', class: 'fp-btn fp-danger', text: 'Delete'});
   const upload = h('input', {id: 'fp-upload', type: 'file', accept: ACCEPT, class: 'fp-file'});
   const uploadLabel = h('label', {for: 'fp-upload', class: 'fp-btn fp-upload-btn', text: 'Upload plan\u2026'});
+  const btnPaste = h('button', {id: 'fp-paste', type: 'button', class: 'fp-btn', text: 'Paste plan',
+    title: 'Paste a floor plan image or SVG from the clipboard (or press Ctrl+V / \u2318V on the plan)'});
+  const btnAnnotate = h('button', {id: 'fp-annotate', type: 'button', class: 'fp-btn', 'aria-pressed': 'false', 'aria-controls': 'fp-anbar', text: 'Annotate',
+    title: 'Add text, sticky notes, images, shapes and drawings'});
   const devSelect = h('select', {id: 'fp-dev-plan', 'aria-label': 'Sample plan'});
   const devAdd = h('button', {type: 'button', class: 'fp-btn', text: 'Add plan'});
   const btnCal = h('button', {id: 'fp-calibrate', type: 'button', class: 'fp-btn', 'aria-pressed': 'false', text: 'Calibrate'});
@@ -165,10 +208,10 @@ export function mount(el, ctx) {
   const btnFit = h('button', {id: 'fp-fit', type: 'button', class: 'fp-btn', 'aria-label': 'Fit plan to view', text: 'Fit'});
   const readout = h('span', {class: 'fp-readout', role: 'status'});
   const devGroup = h('span', {class: 'fp-group fp-devplans'}, [devSelect, devAdd]);
-  const uploadGroup = h('span', {class: 'fp-group fp-upload'}, [upload, uploadLabel]);
+  const uploadGroup = h('span', {class: 'fp-group fp-upload'}, [upload, uploadLabel, btnPaste]);
   // Inline at lg when the row has room, otherwise inside the ⋯ menu (fitToolbar).
   const tools = h('span', {class: 'fp-group fp-tools'}, [
-    uploadGroup, devGroup, btnCal, btnMeasure, btnPaths, btnRuns, h('span', {class: 'fp-layers-wrap'}, [btnLayers, layersPop]), exportWrap,
+    uploadGroup, devGroup, btnCal, btnMeasure, btnAnnotate, btnPaths, btnRuns, h('span', {class: 'fp-layers-wrap'}, [btnLayers, layersPop]), exportWrap,
     h('span', {class: 'fp-group fp-planedit'}, [btnUp, btnDown, btnRename, btnDelete]),
   ]);
   const menuBtn = h('button', {type: 'button', class: 'fp-btn fp-icon fp-menu-more', 'aria-haspopup': 'true', 'aria-expanded': 'false',
@@ -188,7 +231,16 @@ export function mount(el, ctx) {
   const labelsEl = h('div', {class: 'fp-runlabels'});
   const handlesEl = h('div', {class: 'fp-handles'});
   const markersEl = h('div', {class: 'fp-markers'});
-  const world = h('div', {class: 'fp-world'}, [img, runsSvg, overlay, labelsEl, markersEl, handlesEl]);
+  // Annotations draw in three stacked layers: images, then boxes / circles / drawings, then text
+  // and notes (the same order as plan_svg); the selection frame and resize handle sit on top.
+  const annoImgs = h('div', {class: 'fp-an-imgs'});
+  const annoSvg = svgEl('svg', {class: 'fp-an-shapes'});
+  const annoTexts = h('div', {class: 'fp-an-texts'});
+  const annoEl = h('div', {class: 'fp-annos'}, [annoImgs, annoSvg, annoTexts]);
+  const anSelEl = h('div', {class: 'fp-ansel'});
+  const gridSvg = svgEl('svg', {class: 'fp-grid', 'aria-hidden': 'true'});
+  const gridPat = 'fp-grid-pat-' + (++gridSeq);
+  const world = h('div', {class: 'fp-world'}, [img, gridSvg, annoEl, runsSvg, overlay, labelsEl, markersEl, handlesEl, anSelEl]);
   const empty = h('div', {class: 'fp-empty', hidden: true});
   // Plan image state: a skeleton under the (hidden) image while it loads, an inline error with
   // Retry over the canvas when it fails. Markers stay usable in both.
@@ -217,9 +269,21 @@ export function mount(el, ctx) {
   pathForm.appendChild(h('div', {class: 'fp-poprow'}, [h('button', {type: 'submit', class: 'fp-btn fp-primary', id: 'fp-path-save', text: 'Save path'}), pathCancel]));
   const panel = h('div', {class: 'fp-pop fp-runpanel', id: 'fp-runpanel', hidden: true, role: 'region', 'aria-label': 'Cable run'});
   const runsBar = h('div', {class: 'fp-runsbar', hidden: true});
+  // Annotation bar (tools; Image opens the file picker through its label), edit panel and the
+  // "new plan or image?" prompt for a paste onto an existing plan.
+  const annoFile = h('input', {id: 'fp-anno-file', type: 'file', accept: 'image/*', class: 'fp-file', tabindex: '-1'});
+  const anBar = h('div', {id: 'fp-anbar', class: 'fp-anbar', role: 'toolbar', 'aria-label': 'Annotation tools', hidden: true},
+    ANNO_TOOLS.map(function (t) {
+      if (t[0] === 'an-image') return h('label', {for: 'fp-anno-file', class: 'fp-btn fp-antool', 'data-tool': t[0], title: 'Place an image or photo', text: t[1]});
+      return h('button', {type: 'button', class: 'fp-btn fp-antool', 'data-tool': t[0], 'aria-pressed': 'false', text: t[1]});
+    }).concat([annoFile,
+      h('button', {type: 'button', id: 'fp-anno-finish', class: 'fp-btn fp-primary', 'data-act': 'finish-polygon', hidden: true, text: 'Finish'}),
+      h('button', {type: 'button', class: 'fp-btn fp-icon', 'data-act': 'close-anbar', 'aria-label': 'Close annotation tools', text: '\u00d7'})]));
+  const annoPanel = h('div', {class: 'fp-pop fp-runpanel fp-annopanel', id: 'fp-annopanel', hidden: true, role: 'region', 'aria-label': 'Annotation'});
+  const pastePop = h('div', {class: 'fp-pop fp-pastepop', hidden: true, role: 'dialog', 'aria-label': 'Paste'});
   const viewport = h('div', {class: 'fp-viewport', role: 'application', tabindex: '0',
     'aria-label': 'Floor plan. Arrow keys pan, plus and minus zoom, F fits. With a marker focused, arrows move it, Delete removes it, Enter opens it.'},
-  [imgLoad, world, empty, imgError, crosshair, calForm, pathForm, runsBar, pop, panel, readout]);
+  [imgLoad, world, empty, imgError, crosshair, calForm, pathForm, runsBar, pop, panel, annoPanel, anBar, pastePop, readout]);
   const ghost = h('div', {class: 'fp-ghost', hidden: true, 'aria-hidden': 'true'});
   root.appendChild(toolbar);
   root.appendChild(main);
@@ -372,7 +436,11 @@ export function mount(el, ctx) {
     const tbKey = [ro, rs, exportWrap.hidden].join('|');
     if (tbKey !== S.tbKey) { S.tbKey = tbKey; fitToolbar(true); }
     btnMeasure.disabled = !fp;
-    btnLayers.disabled = !fp || !(fp.layers && fp.layers.length);
+    btnPaste.disabled = ro;
+    btnAnnotate.hidden = ro;
+    btnAnnotate.disabled = ro || !fp;
+    if ((ro || !fp) && (S.anBar || isAnnoTool(S.tool))) closeAnBar();
+    btnLayers.disabled = !fp;
     btnZoomIn.disabled = btnZoomOut.disabled = btnFit.disabled = !fp;
     // image
     empty.hidden = !!fp;
@@ -393,6 +461,12 @@ export function mount(el, ctx) {
       runsSvg.setAttribute('width', sz.w);
       runsSvg.setAttribute('height', sz.h);
       runsSvg.setAttribute('viewBox', '0 0 ' + sz.w + ' ' + sz.h);
+      annoSvg.setAttribute('width', sz.w);
+      annoSvg.setAttribute('height', sz.h);
+      annoSvg.setAttribute('viewBox', '0 0 ' + sz.w + ' ' + sz.h);
+      gridSvg.setAttribute('width', sz.w);
+      gridSvg.setAttribute('height', sz.h);
+      gridSvg.setAttribute('viewBox', '0 0 ' + sz.w + ' ' + sz.h);
       markersEl.style.width = sz.w + 'px';
       markersEl.style.height = sz.h + 'px';
       img.alt = 'Floor plan: ' + fp.name;
@@ -404,9 +478,12 @@ export function mount(el, ctx) {
     renderMarkers();
     renderDevList();
     renderLayers();
+    renderGrid();
+    renderAnnos();
     renderOverlay();
     renderRuns();
     renderPanel();
+    renderAnnoPanel();
     renderTool();
     applyView();
     probeRuns();
@@ -434,7 +511,7 @@ export function mount(el, ctx) {
       text = 'Pick a sample plan and press \u201CAdd plan\u201D.';
       action = {label: 'Add plan', run: onDevAdd};
     } else if (!ro) {
-      text = 'Upload a PDF, SVG or image (PNG, JPG); Draw.io and DXF drawings work too.';
+      text = 'Upload a PDF, SVG or image (PNG, JPG); Draw.io and DXF drawings work too. Or paste an image or SVG (Ctrl+V / \u2318V, or Paste plan).';
       action = {label: 'Upload', run: function () { upload.click(); }};
     }
     empty.innerHTML = '';
@@ -544,13 +621,63 @@ export function mount(el, ctx) {
   function renderLayers() {
     layersPop.innerHTML = '';
     const fp = plan();
-    if (!fp || !fp.layers || !fp.layers.length) { layersPop.hidden = true; btnLayers.setAttribute('aria-expanded', 'false'); return; }
-    fp.layers.forEach(function (l, i) {
+    const nAnnos = fp ? annotationsOf(fp).length : 0;
+    const layers = (fp && fp.layers) || [];
+    if (!fp) { layersPop.hidden = true; btnLayers.setAttribute('aria-expanded', 'false'); return; }
+    // The grid is part of the plan (shared, exported), so only editors change it, on a calibrated plan.
+    const g = gridOf(fp);
+    const calibrated = metersPerPx(fp) != null;
+    const opts = [h('option', {value: '', text: 'Off', selected: !g})];
+    const presets = GRID_PRESETS.slice();
+    if (g && !presets.some(function (p) { return gridKey(p) === gridKey(g); })) presets.push(g);
+    presets.forEach(function (p) { opts.push(h('option', {value: gridKey(p), text: gridKey(p), selected: !!g && gridKey(p) === gridKey(g)})); });
+    layersPop.appendChild(h('div', {class: 'fp-layer fp-gridrow'}, [h('label', {for: 'fp-grid', text: 'Grid'}),
+      h('select', {id: 'fp-grid', 'data-grid': '1', disabled: readOnly() || (!calibrated && !g)}, opts)]));
+    if (!calibrated) layersPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-grid-hint', text: 'Calibrate the plan to draw a grid.'}));
+    // Annotations are a view preference (remembered per browser), so viewers can toggle them too.
+    if (nAnnos) {
+      const cb = h('input', {type: 'checkbox', id: 'fp-layer-annos', 'data-annos': '1', checked: S.annos});
+      layersPop.appendChild(h('div', {class: 'fp-layer'}, [cb, h('label', {for: 'fp-layer-annos', text: 'Annotations (' + nAnnos + ')'})]));
+    }
+    layers.forEach(function (l, i) {
       const id = 'fp-layer-' + i;
       const cb = h('input', {type: 'checkbox', id: id, 'data-layer': l.name, checked: layerVisible(fp, l), disabled: readOnly()});
       layersPop.appendChild(h('div', {class: 'fp-layer'}, [cb, h('label', {for: id, text: l.name + (l.count != null ? ' (' + l.count + ')' : '')})]));
     });
-    if (harness) layersPop.appendChild(h('p', {class: 'fp-hint', text: 'Harness: layer rendering needs the server.'}));
+    if (harness && layers.length) layersPop.appendChild(h('p', {class: 'fp-hint', text: 'Harness: layer rendering needs the server.'}));
+  }
+
+  // Grid lines every cell through the calibration's first point; hidden while a cell is under
+  // 4 screen px (zoomed far out) so the plan stays readable.
+  function renderGrid() {
+    while (gridSvg.firstChild) gridSvg.removeChild(gridSvg.firstChild);
+    const fp = plan();
+    const geo = fp ? gridGeometry(fp) : null;
+    S.gridStep = geo ? geo.step : 0;
+    gridSvg.setAttribute('data-grid', geo ? gridKey(gridOf(fp)) : '');
+    if (!geo) { gridSvg.style.display = 'none'; return; }
+    const sz = planSize(fp);
+    const sw = Math.max(0.5, Math.min(sz.w, sz.h) * 0.0008);
+    const pat = svgEl('pattern', {id: gridPat, patternUnits: 'userSpaceOnUse', x: geo.x0 % geo.step, y: geo.y0 % geo.step, width: geo.step, height: geo.step});
+    pat.appendChild(svgEl('path', {d: 'M ' + geo.step + ' 0 L 0 0 0 ' + geo.step, class: 'fp-gridline', 'stroke-width': sw}));
+    const defs = svgEl('defs', {});
+    defs.appendChild(pat);
+    gridSvg.appendChild(defs);
+    gridSvg.appendChild(svgEl('rect', {width: sz.w, height: sz.h, fill: 'url(#' + gridPat + ')'}));
+    gridZoom();
+  }
+
+  function gridZoom() {
+    gridSvg.style.display = S.gridStep && S.gridStep * (S.view.k || 1) >= 4 ? '' : 'none';
+  }
+
+  function setGrid(key) {
+    const fp = plan();
+    if (!fp || readOnly()) return;
+    const g = key ? parseGridKey(key) : null;
+    commit(gridOps(doc(), fp.id, g), g ? 'Set the grid to ' + gridKey(g) + ' on ' + fp.name : 'Turned the grid off on ' + fp.name);
+    const sel = layersPop.querySelector('#fp-grid');
+    if (sel) sel.focus();
   }
 
   function renderOverlay() {
@@ -578,6 +705,32 @@ export function mount(el, ctx) {
         overlay.appendChild(pl);
       }
       S.points.forEach(function (p) { dot(p, 'fp-pathdraft-pt'); });
+    } else if (isAnnoTool(S.tool)) {
+      const color = S.anColor;
+      const sw = strokePx(fp, 'medium');
+      if (S.tool === 'an-polygon') {
+        const pts = S.points.map(function (p) { const q = normToImage(fp, p); return q.x + ',' + q.y; });
+        if (pts.length > 1) overlay.appendChild(svgEl('polyline', {class: 'fp-andraft', points: pts.join(' '), style: 'stroke:' + color + ';stroke-width:' + sw + 'px'}));
+        S.points.forEach(function (p, i) { dot(p, i === 0 && S.points.length >= 3 ? 'fp-pathdraft-pt fp-anclose' : 'fp-pathdraft-pt'); });
+        return;
+      }
+      const d = S.anDraft;
+      if (!d || d.pts.length < 2) return;
+      if (d.tool === 'an-draw') {
+        overlay.appendChild(svgEl('polyline', {class: 'fp-andraft', points: d.pts.map(function (p) { const q = normToImage(fp, p); return q.x + ',' + q.y; }).join(' '),
+          style: 'stroke:' + color + ';stroke-width:' + sw + 'px'}));
+      } else {
+        const r = rectFromPoints(d.pts[0], d.pts[d.pts.length - 1]);
+        const a = normToImage(fp, r);
+        const b = normToImage(fp, {x: r.x + r.w, y: r.y + r.h});
+        const attrs = {class: 'fp-andraft', style: 'stroke:' + color + ';stroke-width:' + sw + 'px'};
+        const sz = planSize(fp);
+        overlay.appendChild(d.tool === 'an-box'
+          ? svgEl('rect', Object.assign({x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y}, attrs))
+          : d.tool === 'an-circle'
+            ? svgEl('ellipse', Object.assign({cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, rx: (b.x - a.x) / 2, ry: (b.y - a.y) / 2}, attrs))
+            : svgEl('path', Object.assign({d: shapePath({type: d.tool.slice(3), x: r.x, y: r.y, w: r.w, h: r.h}, sz.w, sz.h)}, attrs)));
+      }
     } else if (S.tool) {
       const cls = S.tool === 'calibrate' ? 'fp-calline' : 'fp-mline';
       S.points.forEach(function (p) { dot(p, cls + '-pt'); });
@@ -597,8 +750,15 @@ export function mount(el, ctx) {
     btnMeasure.setAttribute('aria-pressed', S.tool === 'measure' ? 'true' : 'false');
     btnPaths.setAttribute('aria-pressed', S.tool === 'paths' ? 'true' : 'false');
     btnRuns.setAttribute('aria-pressed', S.runs ? 'true' : 'false');
+    btnAnnotate.setAttribute('aria-pressed', S.anBar ? 'true' : 'false');
+    anBar.hidden = !S.anBar;
+    Array.prototype.forEach.call(anBar.querySelectorAll('button.fp-antool'), function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-tool') === S.tool ? 'true' : 'false');
+    });
+    anBar.querySelector('#fp-anno-finish').hidden = !(S.tool === 'an-polygon' && S.points.length >= 3);
     viewport.classList.toggle('fp-tool', !!S.tool);
-    crosshair.hidden = !S.tool || !pathForm.hidden;
+    viewport.classList.toggle('fp-anbar-open', S.anBar);
+    crosshair.hidden = !S.tool || !pathForm.hidden || S.tool === 'an-draw';
     calForm.hidden = !(S.tool === 'calibrate' && S.points.length === 2);
     if (S.tool !== 'paths') pathForm.hidden = true;
     runsBar.hidden = !!S.tool || runsBar.childNodes.length === 0;
@@ -613,6 +773,14 @@ export function mount(el, ctx) {
     } else if (S.tool === 'paths') {
       txt = !pathForm.hidden ? 'Name the path and pick its kind'
         : 'Path: click to add corners (' + S.points.length + '), double-click or Enter to finish, Esc cancels (Space adds the crosshair point)';
+    } else if (S.tool === 'an-text' || S.tool === 'an-note') {
+      txt = (S.tool === 'an-text' ? 'Text' : 'Sticky note') + ': tap where it goes (Enter places it at the crosshair), Esc cancels';
+    } else if (S.tool === 'an-polygon') {
+      txt = 'Polygon: tap each corner (' + S.points.length + '); tap the first corner, double-click, Enter or Finish to close; Esc cancels';
+    } else if (DRAG_TOOLS.indexOf(S.tool) >= 0 && S.tool !== 'an-draw') {
+      txt = ANNOTATION_LABELS[S.tool.slice(3)] + ': drag from corner to corner (a tap makes a small one), Esc cancels';
+    } else if (S.tool === 'an-draw') {
+      txt = 'Draw: drag to draw, two fingers pan and zoom; Esc or Draw again when done';
     } else if (fp) {
       txt = metersPerPx(fp) == null ? 'Not calibrated' : 'Calibrated \u00b7 ' + Math.round(S.view.k * 100) + '%';
     }
@@ -847,6 +1015,7 @@ export function mount(el, ctx) {
   }
 
   function selectRun(id) {
+    deselectAnno();
     S.pathSel = null;
     S.runSel = id;
     S.routeEdit = false;
@@ -857,6 +1026,7 @@ export function mount(el, ctx) {
   }
 
   function selectPath(id) {
+    deselectAnno();
     S.runSel = null;
     S.routeEdit = false;
     S.pathSel = id;
@@ -1254,7 +1424,7 @@ export function mount(el, ctx) {
   // ----------------------------------------------------------- export menu
   function exportHrefs(fp) {
     return EXPORTS.map(function (f) {
-      return {fmt: f[0], label: f[1], href: ctx.api.floorplanExportUrl(ctx.project, fp.id, f[0], {runs: S.runs, scene: sceneId()})};
+      return {fmt: f[0], label: f[1], href: ctx.api.floorplanExportUrl(ctx.project, fp.id, f[0], {runs: S.runs, scene: sceneId(), annotations: S.annos})};
     });
   }
 
@@ -1274,6 +1444,12 @@ export function mount(el, ctx) {
     const note = missing ? MISSING_HINT + '.' : S.chrome === false ? CHROME_HINT + ' for PNG and PDF.'
       : (S.runs ? 'Includes the cable runs.' : 'Without the cable runs (turn Runs on to include them).');
     exportPop.appendChild(h('p', {class: 'fp-hint', text: note}));
+    if (!missing && annotationsOf(fp).length) {
+      exportPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-export-annos',
+        text: S.annos ? 'Includes the annotations.' : 'Without the annotations (show them under Layers to include them).'}));
+    }
+    const g = gridOf(fp);
+    if (!missing && g && metersPerPx(fp) != null) exportPop.appendChild(h('p', {class: 'fp-hint', id: 'fp-export-grid', text: 'Includes the ' + gridKey(g) + ' grid.'}));
   }
 
   // One HEAD on the PNG route tells whether the server can rasterise (400 chrome_missing) or lacks the
@@ -1321,6 +1497,7 @@ export function mount(el, ctx) {
   function setView(v, redrawOverlay) {
     S.view = v;
     applyView();
+    gridZoom();
     if (redrawOverlay && S.tool) renderOverlay();
   }
 
@@ -1362,6 +1539,7 @@ export function mount(el, ctx) {
 
   // ---------------------------------------------------------- selection
   function selectDevice(id, openPop) {
+    if (id) deselectAnno();
     S.sel = id;
     ctx.select(id ? {type: 'device', id: id} : null);
     renderMarkers();
@@ -1406,11 +1584,613 @@ export function mount(el, ctx) {
 
   function hidePop() { pop.hidden = true; S.popFor = null; }
 
+  // ------------------------------------------------------- annotations
+  function attachmentById(id) {
+    return (doc().attachments || []).filter(function (a) { return a.id === id; })[0] || null;
+  }
+
+  function attachmentUrl(att) {
+    if (!att) return '';
+    return ctx.api && ctx.api.fileUrl ? ctx.api.fileUrl(ctx.project, att) : (att.file || '');
+  }
+
+  // A live move, resize or text edit draws in place of the stored annotation until it commits.
+  function liveAnno(a) { return S.anDrag && S.anDrag.id === a.id ? S.anDrag.value : a; }
+
+  function annoLabel(a) {
+    const what = ANNOTATION_LABELS[a.type] || 'Annotation';
+    const text = (a.text || '').trim();
+    return what + (text ? ': ' + (text.length > 40 ? text.slice(0, 40) + '\u2026' : text) : '');
+  }
+
+  function renderAnnos() {
+    annoImgs.innerHTML = '';
+    annoTexts.innerHTML = '';
+    while (annoSvg.firstChild) annoSvg.removeChild(annoSvg.firstChild);
+    const fp = plan();
+    const show = !!fp && S.annos;
+    annoEl.hidden = !show;
+    if (show) {
+      const sz = planSize(fp);
+      const ro = readOnly();
+      annotationsOf(fp).forEach(function (stored) {
+        if (!stored || !stored.id) return;
+        const a = liveAnno(stored);
+        const b = annotationBox(a);
+        const attrs = {'data-anno': a.id, 'data-type': a.type, tabindex: ro ? null : '0', role: ro ? null : 'button', 'aria-label': annoLabel(a)};
+        if (a.type === 'image') {
+          const att = attachmentById(a.attachment);
+          const url = attachmentUrl(att);
+          const el = url
+            ? h('img', Object.assign({class: 'fp-anno fp-an-img', src: url, alt: '', draggable: 'false'}, attrs))
+            : h('div', Object.assign({class: 'fp-anno fp-an-img fp-an-missing', text: 'Image missing'}, attrs));
+          boxStyle(el, b, sz, true);
+          annoImgs.appendChild(el);
+        } else if (a.type === 'text' || a.type === 'note') {
+          const el = h('div', Object.assign({class: 'fp-anno fp-an-' + a.type, text: a.text || ''}, attrs));
+          boxStyle(el, b, sz, a.type === 'note');
+          el.style.fontSize = textSizePx(fp, a.size) + 'px';
+          if (a.type === 'note') {
+            el.style.background = a.color;
+            el.style.color = inkOn(a.color);
+          } else {
+            el.style.color = a.color;
+            el.style.setProperty('--fp-halo', inkOn(a.color));
+          }
+          annoTexts.appendChild(el);
+        } else {
+          annoSvg.appendChild(shapeEl(fp, a, attrs));
+        }
+      });
+    }
+    renderAnnoSel();
+  }
+
+  function boxStyle(el, b, sz, withHeight) {
+    el.style.left = (b.x * sz.w) + 'px';
+    el.style.top = (b.y * sz.h) + 'px';
+    el.style.width = (b.w * sz.w) + 'px';
+    if (withHeight) el.style.height = (b.h * sz.h) + 'px';
+  }
+
+  // A shape or drawing plus a wide transparent twin that takes the taps.
+  function shapeEl(fp, a, attrs) {
+    const sz = planSize(fp);
+    const g = svgEl('g', {class: 'fp-anno fp-an-shape' + (a.fill ? ' fp-an-filled' : '')});
+    Object.keys(attrs).forEach(function (k) { if (attrs[k] != null) g.setAttribute(k, attrs[k]); });
+    const sw = strokePx(fp, a.stroke);
+    const paint = 'stroke:' + a.color + ';stroke-width:' + sw + 'px;fill:' + (a.fill ? a.color : 'none');
+    function both(tag, geo) {
+      g.appendChild(svgEl(tag, Object.assign({class: 'fp-an-hit'}, geo)));
+      g.appendChild(svgEl(tag, Object.assign({class: 'fp-an-ink', style: paint}, geo)));
+    }
+    if (a.type === 'draw') {
+      both('polyline', {points: (a.points || []).map(function (p) { return (p[0] * sz.w) + ',' + (p[1] * sz.h); }).join(' ')});
+    } else if (a.type === 'triangle' || a.type === 'halfcircle' || a.type === 'polygon') {
+      both('path', {d: shapePath(a, sz.w, sz.h)});
+    } else {
+      const b = annotationBox(a);
+      const x = b.x * sz.w, y = b.y * sz.h, w = b.w * sz.w, hh = b.h * sz.h;
+      if (a.type === 'box') both('rect', {x: x, y: y, width: w, height: hh});
+      else both('ellipse', {cx: x + w / 2, cy: y + hh / 2, rx: w / 2, ry: hh / 2});
+    }
+    return g;
+  }
+
+  function annoNode(id) {
+    return annoEl.querySelector('[data-anno="' + cssEscape(id) + '"]');
+  }
+
+  // Selection frame with one resize handle (bottom right); text resizes its width only.
+  function renderAnnoSel() {
+    anSelEl.innerHTML = '';
+    const fp = plan();
+    const stored = fp && S.anSel ? annotationById(fp, S.anSel) : null;
+    if (!stored || !S.annos || readOnly()) return;
+    const a = liveAnno(stored);
+    const sz = planSize(fp);
+    const b = annotationBox(a);
+    let hpx = b.h * sz.h;
+    if (a.type === 'text') { const n = annoNode(a.id); hpx = n ? n.offsetHeight : textSizePx(fp, a.size) * 1.3; }
+    const frame = h('div', {class: 'fp-anbox'});
+    frame.style.left = (b.x * sz.w) + 'px';
+    frame.style.top = (b.y * sz.h) + 'px';
+    frame.style.width = (b.w * sz.w) + 'px';
+    frame.style.height = hpx + 'px';
+    anSelEl.appendChild(frame);
+    const handle = h('div', {class: 'fp-anhandle', 'data-anno-handle': a.id, title: 'Drag to resize', 'aria-hidden': 'true'}, [h('span', {class: 'fp-handle-in'})]);
+    handle.style.left = ((b.x + b.w) * sz.w) + 'px';
+    handle.style.top = ((b.y * sz.h) + hpx) + 'px';
+    anSelEl.appendChild(handle);
+  }
+
+  function selectAnno(id, openPanel) {
+    S.anSel = id;
+    if (openPanel) S.anPanel = true;
+    hidePop();
+    if (S.runSel || S.pathSel) closePanel();
+    if (S.sel) { S.sel = null; ctx.select(null); renderMarkers(); }
+    renderAnnos();
+    renderAnnoPanel();
+  }
+
+  function deselectAnno() {
+    if (!S.anSel && !S.anPanel) return;
+    S.anSel = null;
+    S.anPanel = false;
+    S.anDrag = null;
+    renderAnnos();
+    renderAnnoPanel();
+  }
+
+  function refocusAnno(id) {
+    const n = annoNode(id);
+    if (n && n.focus) n.focus();
+  }
+
+  function commitAnno(ops, label) {
+    S.anDrag = null;
+    if (!ops.length) { renderAnnos(); return; }
+    commit(ops, label);
+  }
+
+  function deleteAnno(id) {
+    const fp = plan();
+    const a = fp && annotationById(fp, id);
+    if (!a) return;
+    if (S.anSel === id) { S.anSel = null; S.anPanel = false; }
+    commitAnno(deleteAnnotationOps(doc(), fp.id, id), 'Removed ' + (ANNOTATION_LABELS[a.type] || 'annotation').toLowerCase() + ' from ' + fp.name);
+    viewport.focus();
+  }
+
+  function toggleAnnos(want) {
+    S.annos = !!want;
+    writeAnnosPref(S.annos);
+    if (!S.annos) { S.anSel = null; S.anPanel = false; if (isAnnoTool(S.tool)) S.tool = ''; S.anBar = false; }
+    render();
+  }
+
+  function openAnBar() {
+    if (!S.annos) toggleAnnos(true);
+    S.anBar = true;
+    renderTool();
+    const first = anBar.querySelector('.fp-antool');
+    if (first && first.offsetParent) first.focus();
+  }
+
+  function closeAnBar() {
+    S.anBar = false;
+    S.anDraft = null;
+    if (isAnnoTool(S.tool)) S.tool = '';
+    renderOverlay();
+    renderTool();
+  }
+
+  function onAnBarClick(e) {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.getAttribute('data-act') === 'close-anbar') { closeAnBar(); btnAnnotate.focus(); return; }
+    if (b.getAttribute('data-act') === 'finish-polygon') { finishPolygon(); return; }
+    const t = b.getAttribute('data-tool');
+    if (t) setTool(t);
+  }
+
+  // Normalised size of a `px`-by-`py` box measured in fractions of the plan's shorter side.
+  function squareish(fp, fx, fy) {
+    const sz = planSize(fp);
+    const m = Math.min(sz.w, sz.h);
+    return {w: Math.min(1, fx * m / sz.w), h: Math.min(1, fy * m / sz.h)};
+  }
+
+  function clampedAt(n, w, hh) {
+    return {x: Math.max(0, Math.min(1 - w, n.x)), y: Math.max(0, Math.min(1 - hh, n.y))};
+  }
+
+  function addAnno(spec, label, opts) {
+    const fp = plan();
+    if (!fp) return '';
+    const res = addAnnotationOps(doc(), fp.id, spec);
+    if (!res.ops.length) return '';
+    commit(res.ops, label + ' on ' + fp.name);
+    S.anSel = res.id;
+    if (!opts || opts.panel !== false) S.anPanel = true;
+    S.anFocusText = !!(opts && opts.focusText);
+    hidePop();
+    render();
+    if (S.anFocusText) focusAnnoText();
+    return res.id;
+  }
+
+  // A tap with a tool: Text and Note place one, shapes make a default-size one, Polygon adds a corner.
+  function placeAnno(tool, n) {
+    const fp = plan();
+    if (!fp || readOnly()) return;
+    if (tool === 'an-polygon') { addPolygonPoint(n); return; }
+    const one = tool !== 'an-draw';
+    if (one) S.tool = '';
+    if (tool === 'an-text') {
+      const s = squareish(fp, 0.3, 0);
+      const at = clampedAt(n, s.w, 0);
+      addAnno({type: 'text', x: at.x, y: at.y, w: s.w, text: 'Text', size: 'm', color: S.anColor}, 'Added text', {focusText: true});
+    } else if (tool === 'an-note') {
+      const s = squareish(fp, 0.16, 0.12);
+      const at = clampedAt(n, s.w, s.h);
+      addAnno({type: 'note', x: at.x, y: at.y, w: s.w, h: s.h, text: '', size: 'm', color: NOTE_COLOR}, 'Added sticky note', {focusText: true});
+    } else if (DRAG_TOOLS.indexOf(tool) >= 0 && tool !== 'an-draw') {
+      const s = squareish(fp, 0.1, 0.1);
+      const at = clampedAt({x: n.x - s.w / 2, y: n.y - s.h / 2}, s.w, s.h);
+      addAnno({type: tool.slice(3), x: at.x, y: at.y, w: s.w, h: s.h, color: S.anColor, stroke: 'medium'}, 'Added ' + ANNOTATION_LABELS[tool.slice(3)].toLowerCase());
+    }
+    renderTool();
+  }
+
+  // A polygon corner; tapping near the first corner (3+ corners) closes the shape.
+  function addPolygonPoint(n) {
+    const fp = plan();
+    const k = S.view.k || 1;
+    const near = function (p, q) { const a = normToImage(fp, p), b = normToImage(fp, q); return Math.hypot(a.x - b.x, a.y - b.y) * k; };
+    const reach = coarsePointer() ? CLOSE_PX * 1.6 : CLOSE_PX;
+    if (S.points.length >= 3 && near(n, S.points[0]) <= reach) { finishPolygon(); return; }
+    // The second click of a double-click lands on the last corner.
+    if (S.points.length && near(n, S.points[S.points.length - 1]) <= 2) return;
+    S.points.push(n);
+    renderOverlay();
+    renderTool();
+  }
+
+  function finishPolygon() {
+    if (S.tool !== 'an-polygon') return;
+    const pts = S.points.map(function (p) { return [p.x, p.y]; });
+    if (pts.length < 3) { ctx.toast('A polygon needs at least three corners.', 'warn'); return; }
+    S.points = [];
+    S.tool = '';
+    renderOverlay();
+    addAnno({type: 'polygon', points: pts, color: S.anColor, stroke: 'medium'}, 'Added polygon');
+    renderTool();
+  }
+
+  function coarsePointer() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  }
+
+  function clampN(n) { return {x: Math.max(0, Math.min(1, n.x)), y: Math.max(0, Math.min(1, n.y))}; }
+
+  // End of a shape or Draw drag. Drawing stays on for the next stroke.
+  function finishDraft(moved, endN) {
+    const d = S.anDraft;
+    S.anDraft = null;
+    renderOverlay();
+    const fp = plan();
+    if (!d || !fp) return;
+    if (!moved) { if (d.tool !== 'an-draw') placeAnno(d.tool, endN); return; }
+    if (d.tool === 'an-draw') {
+      const sz = planSize(fp);
+      const pts = simplifyStroke(d.pts, 1.5 / ((S.view.k || 1) * Math.max(sz.w, sz.h)));
+      if (pts.length < 2) return;
+      addAnno({type: 'draw', points: pts, color: S.anColor, stroke: 'medium'}, 'Added drawing', {panel: S.anPanel});
+      return;
+    }
+    const r = rectFromPoints(d.pts[0], d.pts[d.pts.length - 1]);
+    if (r.w < MIN_ANNOTATION || r.h < MIN_ANNOTATION) { placeAnno(d.tool, endN); return; }
+    S.tool = '';
+    addAnno({type: d.tool.slice(3), x: r.x, y: r.y, w: r.w, h: r.h, color: S.anColor, stroke: 'medium'}, 'Added ' + ANNOTATION_LABELS[d.tool.slice(3)].toLowerCase());
+    renderTool();
+  }
+
+  function focusAnnoText() {
+    S.anFocusText = false;
+    const ta = annoPanel.querySelector('#fp-anno-text');
+    if (!ta) return;
+    ta.focus();
+    ta.select();
+  }
+
+  let annoPanelKey = '';
+  function renderAnnoPanel() {
+    const fp = plan();
+    const a = fp && S.anSel ? annotationById(fp, S.anSel) : null;
+    viewport.classList.toggle('fp-annopanel-open', !!a && S.anPanel && S.annos && !readOnly());
+    if (!a || !S.anPanel || !S.annos || readOnly()) {
+      annoPanel.hidden = true;
+      annoPanel.innerHTML = '';
+      annoPanelKey = '';
+      return;
+    }
+    // Rebuilding would drop the caret mid-typing; only a changed annotation rebuilds.
+    const key = fp.id + '|' + JSON.stringify(a);
+    if (key === annoPanelKey && !annoPanel.hidden) return;
+    annoPanelKey = key;
+    annoPanel.innerHTML = '';
+    annoPanel.setAttribute('aria-label', ANNOTATION_LABELS[a.type] || 'Annotation');
+    annoPanel.appendChild(h('div', {class: 'fp-runhead'}, [
+      h('strong', {class: 'fp-runtitle', text: ANNOTATION_LABELS[a.type] || 'Annotation'}),
+      h('button', {type: 'button', class: 'fp-btn fp-icon', 'data-act': 'anno-close', 'aria-label': 'Close', text: '\u00d7'}),
+    ]));
+    if (a.type === 'text' || a.type === 'note') {
+      const ta = h('textarea', {id: 'fp-anno-text', rows: '3', maxlength: '2000', 'aria-label': 'Text',
+        placeholder: a.type === 'note' ? 'Write a note' : 'Text (clearing it removes the text)'});
+      ta.value = a.text || '';
+      annoPanel.appendChild(h('label', {class: 'fp-runfield'}, [h('span', {text: 'Text'}), ta]));
+      annoPanel.appendChild(h('label', {class: 'fp-runfield'}, [h('span', {text: 'Size'}),
+        h('select', {id: 'fp-anno-size', 'data-field': 'size', 'aria-label': 'Text size'}, Object.keys(TEXT_SIZES).map(function (k) {
+          return h('option', {value: k, text: TEXT_SIZE_LABELS[k], selected: k === a.size});
+        }))]));
+    }
+    if (a.type !== 'image') {
+      annoPanel.appendChild(h('div', {class: 'fp-runfield'}, [h('span', {id: 'fp-anno-color-l', text: 'Colour'}),
+        h('div', {class: 'fp-swatches', role: 'radiogroup', 'aria-labelledby': 'fp-anno-color-l'}, ANNOTATION_COLORS.map(function (c) {
+          const on = c === a.color;
+          const sw = h('button', {type: 'button', class: 'fp-swatch', role: 'radio', 'data-color': c, 'aria-checked': on ? 'true' : 'false',
+            'aria-label': ANNOTATION_COLOR_NAMES[c] || c, title: ANNOTATION_COLOR_NAMES[c] || c});
+          sw.style.background = c;
+          return sw;
+        }))]));
+    }
+    if (SHAPE_TYPES.indexOf(a.type) >= 0 || a.type === 'draw') {
+      annoPanel.appendChild(h('label', {class: 'fp-runfield'}, [h('span', {text: 'Line'}),
+        h('select', {id: 'fp-anno-stroke', 'data-field': 'stroke', 'aria-label': 'Line width'}, Object.keys(STROKES).map(function (k) {
+          return h('option', {value: k, text: STROKE_LABELS[k], selected: k === a.stroke});
+        }))]));
+    }
+    if (SHAPE_TYPES.indexOf(a.type) >= 0) {
+      annoPanel.appendChild(h('div', {class: 'fp-checkrow'}, [h('input', {type: 'checkbox', id: 'fp-anno-fill', 'data-field': 'fill', checked: !!a.fill}),
+        h('label', {for: 'fp-anno-fill', class: 'fp-check', text: 'Filled'})]));
+    }
+    if (a.type === 'triangle' || a.type === 'halfcircle') {
+      annoPanel.appendChild(h('div', {class: 'fp-poprow'}, [h('button', {type: 'button', class: 'fp-btn', id: 'fp-anno-rotate', 'data-act': 'anno-rotate',
+        'aria-label': 'Rotate a quarter turn clockwise', text: 'Rotate 90\u00b0'})]));
+    }
+    if (a.type === 'image') {
+      const att = attachmentById(a.attachment);
+      annoPanel.appendChild(h('p', {class: 'fp-hint', text: att ? (att.name || att.id) : 'The image file is missing.'}));
+    }
+    annoPanel.appendChild(h('p', {class: 'fp-hint', text: 'Drag to move, the corner handle resizes. Arrow keys nudge, Delete removes.'}));
+    annoPanel.appendChild(h('div', {class: 'fp-poprow'}, [
+      h('button', {type: 'button', class: 'fp-btn fp-danger', id: 'fp-anno-delete', 'data-act': 'anno-delete', text: 'Delete'}),
+      h('button', {type: 'button', class: 'fp-btn', 'data-act': 'anno-close', text: 'Done'}),
+    ]));
+    annoPanel.hidden = false;
+    if (S.anFocusText) focusAnnoText();
+  }
+
+  function closeAnnoPanel() {
+    const id = S.anSel;
+    S.anPanel = false;
+    renderAnnoPanel();
+    if (id) refocusAnno(id); else viewport.focus();
+  }
+
+  function onAnnoPanelClick(e) {
+    const fp = plan();
+    const id = S.anSel;
+    if (!fp || !id) return;
+    const sw = e.target.closest('[data-color]');
+    if (sw) {
+      const c = sw.getAttribute('data-color');
+      const a = annotationById(fp, id);
+      if (a && a.type !== 'note') S.anColor = c;
+      commitAnno(updateAnnotationOps(doc(), fp.id, id, {color: c}), 'Changed annotation colour');
+      const again = annoPanel.querySelector('[data-color="' + c + '"]');
+      if (again) again.focus();
+      return;
+    }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const act = b.getAttribute('data-act');
+    if (act === 'anno-close') closeAnnoPanel();
+    else if (act === 'anno-delete') deleteAnno(id);
+    else if (act === 'anno-rotate') {
+      const a = annotationById(fp, id);
+      if (!a) return;
+      commitAnno(updateAnnotationOps(doc(), fp.id, id, {rotation: ((Number(a.rotation) || 0) + 90) % 360}), 'Rotated ' + ANNOTATION_LABELS[a.type].toLowerCase());
+      const again = annoPanel.querySelector('#fp-anno-rotate');
+      if (again) again.focus();
+    }
+  }
+
+  function onAnnoPanelInput(e) {
+    if (e.target.id !== 'fp-anno-text') return;
+    const fp = plan();
+    const a = fp && annotationById(fp, S.anSel);
+    if (!a) return;
+    S.anDrag = {id: a.id, value: Object.assign({}, a, {text: e.target.value})};
+    renderAnnos();
+  }
+
+  function onAnnoPanelChange(e) {
+    const fp = plan();
+    const id = S.anSel;
+    if (!fp || !id) return;
+    const t = e.target;
+    if (t.id === 'fp-anno-text') {
+      const was = annotationById(fp, id);
+      const gone = was && was.type === 'text' && !t.value.trim();
+      commitAnno(updateAnnotationOps(doc(), fp.id, id, {text: t.value}), gone ? 'Removed text from ' + fp.name : 'Edited annotation text');
+      if (gone) { S.anSel = null; S.anPanel = false; render(); viewport.focus(); }
+      return;
+    }
+    const field = t.getAttribute('data-field');
+    if (!field) return;
+    const patch = {};
+    patch[field] = field === 'fill' ? t.checked : t.value;
+    commitAnno(updateAnnotationOps(doc(), fp.id, id, patch), 'Changed annotation ' + (field === 'fill' ? 'fill' : field === 'size' ? 'text size' : 'line width'));
+    const again = annoPanel.querySelector('[data-field="' + field + '"]');
+    if (again) again.focus();
+  }
+
+  function onAnnoPanelKey(e) {
+    if (e.key === 'Enter' && e.target.id === 'fp-anno-text' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.blur(); closeAnnoPanel(); }
+  }
+
+  function imageSize(file) {
+    return new Promise(function (resolve) {
+      if (typeof URL === 'undefined' || !URL.createObjectURL) { resolve({w: 4, h: 3}); return; }
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = function () { resolve({w: im.naturalWidth || 4, h: im.naturalHeight || 3, url: url}); };
+      im.onerror = function () { resolve({w: 4, h: 3, url: url}); };
+      im.src = url;
+    });
+  }
+
+  // Image (or SVG) placed as an annotation, centred on `n` (default: the middle of the view).
+  // On the server the file goes to /files first; the harness keeps an object URL.
+  function addImageAnno(file, n) {
+    const fp = plan();
+    if (!fp || readOnly() || !file) return;
+    if (!/^image\//.test(file.type || '')) { ctx.toast('Pick an image file (PNG, JPG, SVG, \u2026).', 'warn'); return; }
+    const fpId = fp.id;
+    const at = n || centerNorm();
+    readout.textContent = 'Adding ' + (file.name || 'image') + '\u2026';
+    imageSize(file).then(function (dim) {
+      const cur = S.fpId === fpId ? plan() : findPlan(doc(), fpId);
+      if (!cur) return null;
+      const sz = planSize(cur);
+      const m = Math.min(sz.w, sz.h);
+      let wpx = 0.3 * m;
+      let hpx = wpx * dim.h / dim.w;
+      if (hpx > 0.5 * m) { hpx = 0.5 * m; wpx = hpx * dim.w / dim.h; }
+      const w = Math.min(1, wpx / sz.w);
+      const hh = Math.min(1, hpx / sz.h);
+      const pos = clampedAt({x: at.x - w / 2, y: at.y - hh / 2}, w, hh);
+      const spec = {type: 'image', x: pos.x, y: pos.y, w: w, h: hh};
+      if (!ctx.api || !ctx.api.upload) {
+        const attId = 'att-' + Math.random().toString(16).slice(2, 10);
+        const attOp = {op: 'put', coll: 'attachments', id: attId, value: {id: attId, name: file.name || 'image', file: dim.url || '', mime: file.type, kind: 'photo'}};
+        const res = addAnnotationOps(doc(), fpId, Object.assign(spec, {attachment: attId}));
+        commit([attOp].concat(res.ops), 'Added image on ' + cur.name);
+        if (S.fpId === fpId) { S.anSel = res.id; S.anPanel = true; }
+        render();
+        return null;
+      }
+      if (dim.url) URL.revokeObjectURL(dim.url);
+      const go = ctx.flush ? Promise.resolve(ctx.flush()) : Promise.resolve();
+      return go.then(function () { return ctx.api.upload(ctx.project, 'files', [file], {kind: 'photo'}); }).then(function (res) {
+        const att = res && res.attachments && res.attachments[0];
+        if (!att) throw new Error('Upload failed');
+        if (store.applyRemote && !attachmentById(att.id)) store.applyRemote([{op: 'put', coll: 'attachments', id: att.id, value: att}], 'remote');
+        if (res.revision && store.setRevision && !(store.revision >= res.revision)) store.setRevision(res.revision);
+        Object.assign(spec, {attachment: att.id});
+        if (S.fpId === fpId) { addAnno(spec, 'Added image'); return; }
+        const later = findPlan(doc(), fpId);
+        if (later) commit(addAnnotationOps(doc(), fpId, spec).ops, 'Added image on ' + later.name);
+      });
+    }).then(function () { renderTool(); }, function (err) {
+      ctx.toast((err && err.message) || 'Could not add the image', 'err');
+      renderTool();
+    });
+  }
+
+  function onAnnoFile() {
+    const f = annoFile.files && annoFile.files[0];
+    annoFile.value = '';
+    if (S.tool && isAnnoTool(S.tool)) S.tool = '';
+    if (f) addImageAnno(f);
+  }
+
+  // --------------------------------------------------------------- paste
+  // Ctrl+V / ⌘V anywhere on the plan view (not in a text field) or the Paste plan button.
+  // An image or SVG becomes a new plan, or (with a plan open) the user picks plan or annotation;
+  // plain text with the plan focused becomes a text annotation.
+  function pasteTarget(e) {
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return false;
+    return !S.destroyed && !readOnly() && root.isConnected && !!root.offsetParent;
+  }
+
+  function clipboardImage(dt) {
+    const items = Array.prototype.slice.call(dt.items || []);
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === 'file' && /^image\//.test(items[i].type)) {
+        const f = items[i].getAsFile();
+        if (f) return f.name && f.name !== 'image.png' ? f : imageFileOf(f, items[i].type);
+      }
+    }
+    const files = Array.prototype.slice.call(dt.files || []);
+    for (let j = 0; j < files.length; j++) if (/^image\//.test(files[j].type)) return files[j];
+    return null;
+  }
+
+  function onPaste(e) {
+    if (!pasteTarget(e) || !e.clipboardData) return;
+    const dt = e.clipboardData;
+    const file = clipboardImage(dt) || svgFile(dt.getData('image/svg+xml')) || svgFile(dt.getData('text/plain'));
+    if (file) { e.preventDefault(); pasteFile(file); return; }
+    const text = (dt.getData('text/plain') || '').trim();
+    const fp = plan();
+    if (text && fp && viewport.contains(document.activeElement)) {
+      e.preventDefault();
+      if (!S.annos) toggleAnnos(true);
+      const s = squareish(fp, 0.3, 0);
+      const c = centerNorm();
+      const at = clampedAt({x: c.x - s.w / 2, y: c.y}, s.w, 0);
+      addAnno({type: 'text', x: at.x, y: at.y, w: s.w, text: text, size: 'm', color: S.anColor}, 'Pasted text', {panel: false});
+    }
+  }
+
+  function onPasteButton() {
+    closeMenu(false);
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      ctx.toast('This browser cannot read the clipboard from a button here (it needs HTTPS). Press Ctrl+V / \u2318V on the plan, or use Upload plan.', 'warn');
+      return;
+    }
+    navigator.clipboard.read().then(function (items) {
+      let pick = null;
+      items.forEach(function (it) {
+        if (pick) return;
+        const img = it.types.filter(function (t) { return /^image\//.test(t); })[0];
+        if (img) pick = it.getType(img).then(function (b) { return imageFileOf(b, img); });
+        else if (it.types.indexOf('text/plain') >= 0) pick = it.getType('text/plain').then(function (b) { return b.text(); }).then(svgFile);
+      });
+      return pick || null;
+    }).then(function (file) {
+      if (file) pasteFile(file);
+      else ctx.toast('The clipboard has no image or SVG to paste.', 'info');
+    }, function () {
+      ctx.toast('Could not read the clipboard. Press Ctrl+V / \u2318V on the plan, or use Upload plan.', 'warn');
+    });
+  }
+
+  function pasteFile(file) {
+    if (!plan()) { uploadPlans([file], 'Pasted plan'); return; }
+    S.pasted = file;
+    pastePop.innerHTML = '';
+    pastePop.appendChild(h('p', {class: 'fp-deltitle'}, [h('strong', {text: 'Paste ' + (/svg/.test(file.type) ? 'SVG' : 'image')}), ' as\u2026']));
+    pastePop.appendChild(h('div', {class: 'fp-poprow'}, [
+      h('button', {type: 'button', class: 'fp-btn', id: 'fp-paste-plan', 'data-act': 'paste-plan', text: 'New floor plan'}),
+      h('button', {type: 'button', class: 'fp-btn', id: 'fp-paste-place', 'data-act': 'paste-place', text: 'Image on this plan'}),
+      h('button', {type: 'button', class: 'fp-btn', 'data-act': 'paste-cancel', text: 'Cancel'}),
+    ]));
+    pastePop.hidden = false;
+    const first = pastePop.querySelector('#fp-paste-place');
+    if (first) first.focus();
+  }
+
+  function closePastePop() {
+    S.pasted = null;
+    pastePop.hidden = true;
+    pastePop.innerHTML = '';
+  }
+
+  function onPastePopClick(e) {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const file = S.pasted;
+    const act = b.getAttribute('data-act');
+    closePastePop();
+    viewport.focus();
+    if (!file) return;
+    if (act === 'paste-plan') uploadPlans([file], 'Pasted plan');
+    else if (act === 'paste-place') { if (!S.annos) toggleAnnos(true); addImageAnno(file); }
+  }
+
   // ------------------------------------------------------------ tools
   function setTool(t) {
     S.tool = S.tool === t ? '' : t;
     S.points = [];
     S.measure = null;
+    S.anDraft = null;
+    if (isAnnoTool(S.tool) && !S.annos) { S.annos = true; writeAnnosPref(true); renderAnnos(); renderLayers(); }
     pathForm.hidden = true;
     if (S.tool === 'paths') { S.runSel = null; S.routeEdit = false; hidePop(); renderPanel(); }
     if (S.tool === 'calibrate') {
@@ -1427,6 +2207,7 @@ export function mount(el, ctx) {
   function addPoint(n) {
     const fp = plan();
     if (!fp || !S.tool) return;
+    if (isAnnoTool(S.tool)) { placeAnno(S.tool, clampN(n)); return; }
     if (S.tool === 'paths') {
       if (!pathForm.hidden) return;
       S.points.push({x: Math.max(0, Math.min(1, n.x)), y: Math.max(0, Math.min(1, n.y))});
@@ -1460,7 +2241,7 @@ export function mount(el, ctx) {
 
   function onDown(e) {
     if (e.button != null && e.button > 0 && e.pointerType === 'mouse') return;
-    if (e.target.closest('.fp-pop, .fp-empty, .fp-imgerror, .fp-runsbar')) return;
+    if (e.target.closest('.fp-pop, .fp-empty, .fp-imgerror, .fp-runsbar, .fp-anbar')) return;
     const pt = localPt(e);
     S.pointers[e.pointerId] = {id: e.pointerId, x: pt.x, y: pt.y};
     const ps = pointerList();
@@ -1474,6 +2255,12 @@ export function mount(el, ctx) {
     if (ps.length > 2) return;
     const mk = e.target.closest('.fp-marker');
     capture(viewport, e.pointerId);
+    if (DRAG_TOOLS.indexOf(S.tool) >= 0 && plan() && !readOnly()) {
+      S.anDraft = {tool: S.tool, pts: [clampN(normAtScreen(pt))]};
+      S.gesture = {type: 'andraw', start: pt, moved: false, pointer: e.pointerId};
+      e.preventDefault();
+      return;
+    }
     if (mk && !S.tool) {
       const id = mk.getAttribute('data-device');
       S.gesture = {type: 'marker', id: id, el: mk, start: pt, moved: false, pointer: e.pointerId};
@@ -1488,6 +2275,8 @@ export function mount(el, ctx) {
       e.preventDefault();
       return;
     }
+    const ag = !S.tool && S.annos && !readOnly() ? annoGesture(e, pt) : null;
+    if (ag) { S.gesture = ag; e.preventDefault(); return; }
     const handle = e.target.closest('.fp-handle');
     if (handle && !S.tool && S.routeEdit && S.runSel && !readOnly()) {
       const g = handleGesture(handle, pt, e.pointerId);
@@ -1497,6 +2286,18 @@ export function mount(el, ctx) {
     const hitEl = S.tool ? null : e.target.closest('[data-run], [data-path]');
     const hit = hitEl ? (hitEl.getAttribute('data-run') ? {run: hitEl.getAttribute('data-run')} : {path: hitEl.getAttribute('data-path')}) : null;
     S.gesture = {type: 'pan', start: pt, view: S.view, moved: false, pointer: e.pointerId, hit: hit};
+  }
+
+  // Press on an annotation (move) or on the selection's resize handle.
+  function annoGesture(e, pt) {
+    const fp = plan();
+    if (!fp) return null;
+    const hd = e.target.closest('.fp-anhandle');
+    const el = hd ? null : e.target.closest('[data-anno]');
+    const id = hd ? hd.getAttribute('data-anno-handle') : el ? el.getAttribute('data-anno') : '';
+    const a = id ? annotationById(fp, id) : null;
+    if (!a) return null;
+    return {type: hd ? 'anresize' : 'anmove', id: id, orig: a, start: pt, startN: normAtScreen(pt), moved: false, pointer: e.pointerId};
   }
 
   let longPress = 0;
@@ -1526,6 +2327,22 @@ export function mount(el, ctx) {
       positionPop();
     } else if (g.type === 'handle') {
       moveHandle(g, pt);
+    } else if (g.type === 'andraw') {
+      const n = clampN(normAtScreen(pt));
+      if (S.anDraft.tool === 'an-draw') S.anDraft.pts.push(n); else S.anDraft.pts[1] = n;
+      renderOverlay();
+    } else if (g.type === 'anmove' || g.type === 'anresize') {
+      const n = normAtScreen(pt);
+      let next;
+      if (g.type === 'anmove') {
+        next = moveAnnotation(g.orig, n.x - g.startN.x, n.y - g.startN.y);
+      } else {
+        const b = annotationBox(g.orig);
+        next = resizeAnnotation(g.orig, {x: b.x, y: b.y, w: n.x - b.x, h: n.y - b.y}, g.orig.type === 'image' && b.h > 0 ? b.w / b.h : 0);
+      }
+      S.anDrag = {id: g.id, value: next};
+      renderAnnos();
+      hidePop();
     } else if (g.type === 'marker') {
       if (readOnly() || g.longPressed) return;
       const fp = plan();
@@ -1564,12 +2381,27 @@ export function mount(el, ctx) {
       }
     } else if (g.type === 'handle') {
       endHandle(g);
+    } else if (g.type === 'andraw') {
+      finishDraft(g.moved, clampN(normAtScreen(pt)));
+    } else if (g.type === 'anmove' || g.type === 'anresize') {
+      const fp = plan();
+      if (g.moved && S.anDrag && fp) {
+        const v = S.anDrag.value;
+        const what = (ANNOTATION_LABELS[g.orig.type] || 'annotation').toLowerCase();
+        commitAnno(updateAnnotationOps(doc(), fp.id, g.id, isPointed(v) ? {points: v.points} : {x: v.x, y: v.y, w: v.w, h: v.h}),
+          (g.type === 'anmove' ? 'Moved ' : 'Resized ') + what + ' on ' + fp.name);
+        if (S.anSel !== g.id) selectAnno(g.id, false); else renderAnnoSel();
+      } else {
+        S.anDrag = null;
+        selectAnno(g.id, true);
+      }
+      refocusAnno(g.id);
     } else if (g.type === 'pan') {
       if (!g.moved) {
         if (S.tool) addPoint(normAtScreen(pt));
         else if (g.hit && g.hit.run) selectRun(g.hit.run);
         else if (g.hit && g.hit.path) selectPath(g.hit.path);
-        else { selectDevice(null, false); if (S.runSel || S.pathSel) closePanel(); }
+        else { selectDevice(null, false); if (S.runSel || S.pathSel) closePanel(); deselectAnno(); }
       } else { renderOverlay(); }
     }
   }
@@ -1578,12 +2410,17 @@ export function mount(el, ctx) {
     const g = S.gesture;
     if (g && g.type === 'marker' && g.moved) renderMarkers();
     if (g && g.type === 'handle') { S.dragRun = null; viewport.classList.remove('fp-snapping'); renderRuns(); }
+    if (g && g.type === 'andraw') { S.anDraft = null; renderOverlay(); }
+    if (g && (g.type === 'anmove' || g.type === 'anresize')) { S.anDrag = null; renderAnnos(); }
     clearLongPress();
     S.gesture = null;
   }
 
   function onDblClick(e) {
     if (S.tool === 'paths') { e.preventDefault(); finishPath(); return; }
+    if (S.tool === 'an-polygon') { e.preventDefault(); if (S.points.length >= 3) finishPolygon(); return; }
+    const an = !S.tool && !readOnly() ? e.target.closest('.fp-an-text, .fp-an-note') : null;
+    if (an) { e.preventDefault(); S.anFocusText = true; selectAnno(an.getAttribute('data-anno'), true); focusAnnoText(); return; }
     const hd = e.target.closest('.fp-handle.fp-corner');
     if (hd && S.routeEdit && S.runSel && !readOnly()) { e.preventDefault(); removeCorner(parseInt(hd.getAttribute('data-corner'), 10)); }
   }
@@ -1712,9 +2549,12 @@ export function mount(el, ctx) {
 
   // ----------------------------------------------------------- keyboard
   function onKey(e) {
-    if (e.target.closest('input,select,textarea,form,.fp-pop,.fp-empty,.fp-imgerror,.fp-runsbar')) {
+    if (e.target.closest('input,select,textarea,form,.fp-pop,.fp-empty,.fp-imgerror,.fp-runsbar,.fp-anbar')) {
       if (e.key === 'Escape') {
         if (!pathForm.hidden) { cancelPathForm(); viewport.focus(); return; }
+        if (!pastePop.hidden) { closePastePop(); viewport.focus(); return; }
+        if (annoPanel.contains(e.target)) { closeAnnoPanel(); return; }
+        if (anBar.contains(e.target) && !S.tool) { closeAnBar(); btnAnnotate.focus(); return; }
         if (S.tool) setTool(S.tool);
         hidePop();
         if (S.runSel || S.pathSel) closePanel();
@@ -1741,9 +2581,34 @@ export function mount(el, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); if (S.points.length >= 2) finishPath(); else addPoint(centerNorm()); return; }
       if (e.key === ' ') { e.preventDefault(); addPoint(centerNorm()); return; }
     }
+    if (S.tool === 'an-polygon') {
+      if (e.key === 'Enter') { e.preventDefault(); if (S.points.length >= 3) finishPolygon(); else addPoint(centerNorm()); return; }
+      if (e.key === ' ') { e.preventDefault(); addPoint(centerNorm()); return; }
+    }
     const mk = e.target.closest('.fp-marker');
     const step = e.shiftKey ? 0.025 : 0.005;
     const dirs = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+    const anEl = e.target.closest('[data-anno]');
+    const anId = anEl ? anEl.getAttribute('data-anno') : S.anSel;
+    if (anId && annotationById(fp, anId) && !readOnly() && S.annos && (anEl || !mk)) {
+      if (anEl && dirs[e.key]) {
+        e.preventDefault();
+        commitAnno(moveAnnotationOps(doc(), fp.id, anId, dirs[e.key][0] * step, dirs[e.key][1] * step), 'Moved annotation on ' + fp.name);
+        if (S.anSel !== anId) selectAnno(anId, false);
+        refocusAnno(anId);
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteAnno(anId); return; }
+      if (anEl && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        const a = annotationById(fp, anId);
+        S.anFocusText = a.type === 'text' || a.type === 'note';
+        selectAnno(anId, true);
+        if (S.anFocusText) focusAnnoText(); else { const first = annoPanel.querySelector('button, select, input'); if (first) first.focus(); }
+        return;
+      }
+      if (anEl && e.key === 'Escape') { e.preventDefault(); deselectAnno(); viewport.focus(); return; }
+    }
     if (mk) {
       const id = mk.getAttribute('data-device');
       const m = markerOf(fp, id);
@@ -1780,6 +2645,8 @@ export function mount(el, ctx) {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (S.tool) setTool(S.tool);
+      else if (S.anSel) deselectAnno();
+      else if (S.anBar) closeAnBar();
       else if (S.runSel || S.pathSel) closePanel();
       else selectDevice(null, false);
     }
@@ -1867,6 +2734,11 @@ export function mount(el, ctx) {
     S.routeEdit = false;
     S.runFilter = null;
     S.dragRun = null;
+    S.anSel = null;
+    S.anPanel = false;
+    S.anDrag = null;
+    S.anDraft = null;
+    closePastePop();
     pathForm.hidden = true;
     exportPop.hidden = true;
     btnExport.setAttribute('aria-expanded', 'false');
@@ -2048,8 +2920,28 @@ export function mount(el, ctx) {
     upload.value = '';
     if (!files.length) return;
     if (!ctx.api) { ctx.toast('Uploading needs the server. In the harness, pick a sample plan instead.', 'warn'); return; }
-    const r = room() === '*' ? ((doc().settings && doc().settings.default_room) || '') : room();
-    const name = files[0].name.replace(/\.(drawio\.xml|[a-z0-9]+)$/i, '');
+    uploadPlans(files, files[0].name.replace(/\.(drawio\.xml|[a-z0-9]+)$/i, ''));
+  }
+
+  function uploadRoom() {
+    return room() === '*' ? ((doc().settings && doc().settings.default_room) || '') : room();
+  }
+
+  // The harness has no server: a pasted image becomes a plan backed by an object URL.
+  function harnessPlan(file, name) {
+    imageSize(file).then(function (dim) {
+      const svg = /svg/.test(file.type);
+      const res = newPlanOps(doc(), {room: uploadRoom(), name: name, file: dim.url || '', mime: file.type,
+        image: {kind: svg ? 'svg' : 'png', width: dim.w, height: dim.h}, source: {attachment: '', kind: svg ? 'svg' : 'png', page: 0}});
+      commit(res.ops, 'Added plan ' + name);
+      S.fpId = res.id;
+      render();
+    });
+  }
+
+  function uploadPlans(files, name) {
+    if (!ctx.api) { harnessPlan(files[0], name); return; }
+    const r = uploadRoom();
     readout.textContent = 'Uploading ' + files[0].name + '\u2026';
     Promise.resolve(ctx.api.upload(ctx.project, 'floorplans', files, {room: r, name: name})).then(function (res) {
       const fpNew = res && res.floorplan;
@@ -2079,6 +2971,8 @@ export function mount(el, ctx) {
   }
 
   function onLayerChange(e) {
+    if (e.target.closest('input[data-annos]')) { toggleAnnos(e.target.checked); return; }
+    if (e.target.closest('select[data-grid]')) { setGrid(e.target.value); return; }
     const cb = e.target.closest('input[data-layer]');
     if (!cb) return;
     const name = cb.getAttribute('data-layer');
@@ -2145,6 +3039,16 @@ export function mount(el, ctx) {
   on(devAdd, 'click', onDevAdd);
   on(btnCal, 'click', function () { setTool('calibrate'); });
   on(btnMeasure, 'click', function () { setTool('measure'); });
+  on(btnAnnotate, 'click', function () { if (S.anBar) closeAnBar(); else openAnBar(); });
+  on(anBar, 'click', onAnBarClick);
+  on(annoFile, 'change', onAnnoFile);
+  on(annoPanel, 'click', onAnnoPanelClick);
+  on(annoPanel, 'input', onAnnoPanelInput);
+  on(annoPanel, 'change', onAnnoPanelChange);
+  on(annoPanel, 'keydown', onAnnoPanelKey);
+  on(pastePop, 'click', onPastePopClick);
+  on(btnPaste, 'click', onPasteButton);
+  on(document, 'paste', onPaste);
   on(btnPaths, 'click', function () { setTool('paths'); });
   on(btnRuns, 'click', function () { toggleRuns(); });
   on(btnExport, 'click', function () { toggleExport(); });

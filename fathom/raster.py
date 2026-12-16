@@ -102,6 +102,28 @@ def svg_to_pdf(svg_text: str, out_path: Path, *, paper: str = "A3", landscape: b
     return out_path
 
 
+def html_to_pdf(html_text: str, out_path: Path, *, paper: str = "letter", landscape: bool = True) -> Path:
+    """Print a self-contained HTML page (e.g. a schedule table) into ``out_path``, as many ``paper`` pages as it needs, 10 mm margins."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    size = paper if paper in PAPERS else "letter"
+    css = f"<style>@page{{size:{size} {'landscape' if landscape else 'portrait'};margin:10mm}}</style>"
+    page_html = html_text.replace("</head>", css + "</head>", 1) if "</head>" in html_text else css + html_text
+    with tempfile.TemporaryDirectory(prefix="fathom-raster-") as tmp:
+        page = Path(tmp) / "page.html"
+        page.write_text(page_html, encoding="utf-8")
+        _run(["--no-pdf-header-footer", f"--print-to-pdf={out_path.resolve()}", "--virtual-time-budget=2000", page.resolve().as_uri()], out_path)
+    return out_path
+
+
+def html_pdf_bytes(html_text: str, *, paper: str = "letter", landscape: bool = True) -> bytes:
+    """``html_to_pdf`` into a temp file, returned as bytes."""
+    with tempfile.TemporaryDirectory(prefix="fathom-raster-") as tmp:
+        out = Path(tmp) / "out.pdf"
+        html_to_pdf(html_text, out, paper=paper, landscape=landscape)
+        return out.read_bytes()
+
+
 def render_bytes(svg_text: str, fmt: str, *, width: int = 2000, paper: str = "A3", landscape: bool = True) -> bytes:
     """``svg_to_png`` / ``svg_to_pdf`` into a temp file, returned as bytes (``fmt`` ``png`` or ``pdf``)."""
     with tempfile.TemporaryDirectory(prefix="fathom-raster-") as tmp:
@@ -119,4 +141,4 @@ def available() -> bool:
     return bool(find_chrome())
 
 
-__all__ = ["RasterError", "svg_to_png", "svg_to_pdf", "render_bytes", "viewbox_size", "available", "MAX_PNG_WIDTH", "PAPERS"]
+__all__ = ["RasterError", "svg_to_png", "svg_to_pdf", "html_to_pdf", "html_pdf_bytes", "render_bytes", "viewbox_size", "available", "MAX_PNG_WIDTH", "PAPERS"]

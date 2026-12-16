@@ -43,6 +43,10 @@ def messages_payload(messages: Sequence[Message]) -> List[Dict[str, Any]]:
                                     "tool_calls": [{"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": arguments_string(tc)}}
                                                    for tc in m.tool_calls]}
             out.append(item)
+        elif m.role == "user" and m.images:
+            parts: List[Dict[str, Any]] = [{"type": "text", "text": m.content or ""}]
+            parts.extend({"type": "image_url", "image_url": {"url": img.data_url()}} for img in m.images)
+            out.append({"role": "user", "content": parts})
         else:
             out.append({"role": m.role, "content": m.content or ""})
     return out
@@ -148,6 +152,7 @@ class ChatCompletions(Provider):
 
     max_tokens_field = "max_tokens"
     tolerate_models_404 = False
+    supports_images = True
 
     def chat_url(self) -> str:
         if self.base_url.endswith("/chat/completions"):  # legacy FATHOM_LLM_URL pointing at the full endpoint
@@ -182,7 +187,7 @@ class ChatCompletions(Provider):
         if stream:
             events = http.post_stream(self.chat_url(), body, self.headers(), tmo)
             return assemble_stream(events, on_delta)
-        status, data = http.post_json(self.chat_url(), body, self.headers(), tmo)
+        status, data = http.post_json(self.chat_url(), body, self.headers(), tmo, **self.request_cap(msgs))
         self.check_status(status, data)
         return parse_reply(data)
 

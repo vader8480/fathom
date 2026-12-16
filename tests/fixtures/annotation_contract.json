@@ -1,0 +1,26 @@
+{
+  "types": ["text", "note", "image", "box", "circle", "triangle", "halfcircle", "polygon", "draw"],
+  "colors": ["#e5484d", "#f5a524", "#f7d154", "#30a46c", "#3e8ef7", "#8e4ec6", "#1b1f2a", "#ffffff"],
+  "text_sizes": {"s": 0.012, "m": 0.02, "l": 0.032, "xl": 0.05},
+  "strokes": {"thin": 0.002, "medium": 0.004, "thick": 0.008},
+  "note_color": "#f7d154",
+  "mark_color": "#e5484d",
+  "shape_types": ["box", "circle", "triangle", "halfcircle", "polygon"],
+  "rotations": [0, 90, 180, 270],
+  "grid_presets": [{"size": 1, "unit": "ft"}, {"size": 2, "unit": "ft"}, {"size": 5, "unit": "ft"}, {"size": 10, "unit": "ft"}, {"size": 0.5, "unit": "m"}, {"size": 1, "unit": "m"}, {"size": 2, "unit": "m"}, {"size": 5, "unit": "m"}],
+  "grid_bounds": [0.01, 1000],
+  "shape_paths": {
+    "plan": [1000, 700],
+    "cases": [
+      {"annotation": {"type": "triangle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25}, "d": "M 250 140 L 400 315 L 100 315 Z"},
+      {"annotation": {"type": "halfcircle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25}, "d": "M 100 315 A 150 175 0 0 1 400 315 Z"},
+      {"annotation": {"type": "triangle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 90}, "d": "M 400 227.5 L 100 315 L 100 140 Z"},
+      {"annotation": {"type": "halfcircle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 90}, "d": "M 100 140 A 300 87.5 0 0 1 100 315 Z"},
+      {"annotation": {"type": "triangle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 180}, "d": "M 250 315 L 100 140 L 400 140 Z"},
+      {"annotation": {"type": "halfcircle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 180}, "d": "M 400 140 A 150 175 0 0 1 100 140 Z"},
+      {"annotation": {"type": "triangle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 270}, "d": "M 100 227.5 L 400 140 L 400 315 Z"},
+      {"annotation": {"type": "halfcircle", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25, "rotation": 270}, "d": "M 400 315 A 300 87.5 0 0 1 400 140 Z"},
+      {"annotation": {"type": "polygon", "points": [[0.1, 0.1], [0.5, 0.125], [0.333, 0.6]]}, "d": "M 100 70 L 500 87.5 L 333 420 Z"}
+    ]
+  }
+}

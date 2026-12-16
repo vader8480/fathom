@@ -1,0 +1,71 @@
+/* Device swap dialog (js/swap-ui.js, prefix sw-). Loaded on first open. */
+.app-dialog.sw-dialog{width:min(1080px,100%)}
+.sw-head{display:flex;flex-direction:column;gap:8px;margin-bottom:6px}
+.sw-route{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sw-side{display:flex;flex-direction:column;min-width:0}
+.sw-lbl{color:var(--muted);font-size:10.5px;letter-spacing:1px;text-transform:uppercase;font-weight:700}
+.sw-from,.sw-to{font-size:14px}
+.sw-sub{font-size:11.5px}
+.sw-arrow{font-size:20px;color:var(--accent)}
+.sw-change{margin-left:auto}
+.sw-rename{cursor:pointer;gap:6px;align-self:flex-start}
+.sw-rename input,.sw-toggle input{margin:0}
+.sw-explain{margin:0;font-size:12px}
+.sw-status{padding:4px 0;font-size:12px}
+.sw-callout{border:1px solid var(--err);background:rgba(240,106,168,.08);border-radius:8px;padding:8px 10px;font-size:12.5px;margin:6px 0}
+.sw-chip-row{margin:8px 0;gap:6px}
+.sw-chip.sw-tone-ok{color:var(--ok);border-color:var(--ok)}
+.sw-chip.sw-tone-warn{color:var(--warn);border-color:var(--warn)}
+.sw-chip.sw-tone-err{color:var(--err);border-color:var(--err)}
+.sw-toggle{cursor:pointer;gap:6px}
+.sw-table-wrap{border:1px solid var(--border);border-radius:8px;overflow:auto;max-height:50vh;max-height:50dvh}
+.sw-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;min-width:640px}
+.sw-table thead th{text-align:left;color:var(--muted);font-weight:600;font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;padding:7px 8px;border-bottom:1px solid var(--border);background:var(--panel);position:sticky;top:0;z-index:1}
+.sw-table td,.sw-table th.sw-old{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top;text-align:left}
+.sw-table tbody tr:last-child td,.sw-table tbody tr:last-child th{border-bottom:0}
+.sw-old{min-width:130px;font-weight:400}
+.sw-pname{font-weight:600}
+.sw-plabel{color:var(--accent)}
+.sw-pmeta{font-size:11px}
+.sw-conns ul,.sw-issues{list-style:none;margin:0;padding:0}
+.sw-conns li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.sw-new{min-width:200px}
+.sw-pick{width:100%;max-width:260px}
+.sw-quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.sw-check{min-width:160px}
+.sw-pill-ok,.sw-pill-kept{color:var(--ok)}
+.sw-pill-warn,.sw-pill-removed{color:var(--warn)}
+.sw-pill-error,.sw-pill-unresolved{color:var(--err)}
+.sw-pill-dropped{color:var(--muted)}
+.sw-match{font-size:11px}
+.sw-issues{margin-top:4px;font-size:11.5px}
+.sw-issues .sw-error{color:var(--err)}
+.sw-issues .sw-warn{color:var(--warn)}
+.sw-issues .sw-info{color:var(--muted)}
+.sw-row.sw-st-unresolved th,.sw-row.sw-st-error th{box-shadow:inset 3px 0 0 var(--err)}
+.sw-row.sw-st-warn th{box-shadow:inset 3px 0 0 var(--warn)}
+.sw-none{padding:14px 10px}
+.sw-tail{margin-top:10px;font-size:12.5px;display:flex;flex-direction:column;gap:8px}
+.sw-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sw-col h3{margin:0 0 4px;font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.sw-changes{margin:0;padding-left:16px}
+.sw-kept{margin:0;color:var(--muted)}
+.sw-warnings{margin:0;padding-left:18px;color:var(--warn)}
+@media (max-width:699px){
+  .sw-cols{grid-template-columns:1fr}
+  .sw-change{margin-left:0}
+  .sw-arrow{display:none}
+  .sw-table{min-width:0}
+  .sw-table thead{display:none}
+  .sw-table,.sw-table tbody{display:block}
+  .sw-table tr{display:block;padding:8px 10px;border-bottom:1px solid var(--border)}
+  .sw-table th.sw-old,.sw-table td{display:block;padding:3px 0;border:0;min-width:0}
+  .sw-table td::before{content:attr(data-label);display:block;color:var(--muted);font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;margin-bottom:1px}
+  .sw-row.sw-st-unresolved,.sw-row.sw-st-error{box-shadow:inset 3px 0 0 var(--err)}
+  .sw-row.sw-st-unresolved th,.sw-row.sw-st-error th,.sw-row.sw-st-warn th{box-shadow:none}
+  .sw-pick{max-width:none}
+  .sw-conns li{white-space:normal}
+  .sw-table-wrap{max-height:none;border:0;overflow:visible}
+  .app-dialog.sw-dialog .body{padding:10px 12px}
+}
+@media (pointer:coarse){.sw-pick,.sw-quick button,.sw-change{min-height:44px}.sw-toggle,.sw-rename{min-height:44px}}

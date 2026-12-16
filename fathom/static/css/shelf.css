@@ -1,0 +1,108 @@
+/* Equipment shelf view and its dialogs (shelf.js, shelf-place.js): layout around the shared DataTable.
+   Breakpoints are D3 only: sm < 700, coarse pointer 44 px. Colours and type come from app.css vars. */
+.app-view > .shf-root { height: auto; flex: none; }
+.shf-root { display: flex; flex-direction: column; gap: 10px; padding: 10px; min-width: 0; max-width: 100%; }
+.shf-head { display: flex; flex-direction: column; gap: 2px; }
+.shf-title { margin: 0; font-size: 18px; }
+.shf-sub { margin: 0; color: var(--muted); font-size: 12.5px; max-width: 70ch; }
+.shf-tablehost { min-width: 0; max-width: 100%; }
+.shf-root .dt-root { --dt-max-h: max(320px, calc(100vh - 300px)); }
+@supports (height: 100dvh) { .shf-root .dt-root { --dt-max-h: max(320px, calc(100dvh - 300px)); } }
+
+.shf-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.shf-tile { border: 1px solid var(--border); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.shf-tile-n { font-size: 18px; font-weight: 700; }
+.shf-tile-l { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shf-tile-warn { border-color: var(--warn); }
+.shf-tile-warn .shf-tile-n { color: var(--warn); }
+
+.shf-root .dt-root input[type=search].dt-search { min-height: 40px; }
+.shf-root .dt-root select, .shf-btn, .shf-toggle { min-height: 40px; }
+.shf-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; white-space: nowrap;
+}
+.shf-btn:hover { border-color: var(--border-2); }
+.shf-btn:focus-visible, .shf-name:focus-visible, .shf-dep-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shf-primary { background: var(--accent); border-color: var(--accent); color: #0b0e14; font-weight: 600; }
+.shf-danger { color: var(--err); }
+.shf-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+
+.shf-root .dt-table td { white-space: nowrap; }
+.shf-root .dt-table td[data-col=placed] { max-width: 24em; overflow: hidden; text-overflow: ellipsis; }
+.shf-name { background: none; border: 0; padding: 0; min-height: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.shf-name:hover { text-decoration: underline; }
+.shf-neg { color: var(--err); font-weight: 600; }
+.shf-chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.shf-chip-in-use { color: var(--accent); border-color: var(--accent); }
+.shf-chip-free, .shf-chip-installed { color: var(--ok); border-color: var(--ok); }
+.shf-chip-reserved { color: var(--accent); border-color: var(--accent); border-style: dashed; }
+.shf-chip-over, .shf-chip-double { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+.shf-chip-archived { border-style: dashed; }
+.shf-chip-draft { border-style: dashed; color: var(--muted); }
+.shf-empty p { margin: 0 0 8px; }
+.shf-muted { color: var(--muted); }
+
+/* item dialog */
+.shf-detail { display: flex; flex-direction: column; gap: 8px; }
+.shf-detail-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shf-avail { font-weight: 600; }
+.shf-h { margin: 4px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.shf-deps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.shf-deps li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shf-unassign { min-height: 32px; padding: 0 10px; }
+.shf-dep-link { color: var(--accent); }
+.shf-dep-draft, .shf-dep-hidden { color: var(--muted); }
+.shf-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0 0; font-size: 13px; }
+.shf-dl dt { color: var(--muted); }
+.shf-dl dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.shf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* forms (add / edit, place, locations) */
+.shf-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.shf-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.shf-field > label, .shf-label { font-size: 12px; color: var(--muted); }
+.shf-field input, .shf-field select, .shf-field textarea { min-height: 40px; width: 100%; box-sizing: border-box; }
+.shf-form > .shf-field { margin-top: 10px; }
+.shf-hint { font-size: 11.5px; color: var(--muted); }
+.shf-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.shf-tpl { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }
+.shf-place { display: flex; flex-direction: column; gap: 10px; }
+.shf-place-head { display: flex; flex-direction: column; gap: 2px; }
+.shf-check { margin: 0; font-size: 12.5px; }
+.shf-check-warn { color: var(--warn); font-weight: 600; }
+.shf-check-error { color: var(--err); font-weight: 600; }
+.shf-force { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 12.5px; cursor: pointer; }
+.shf-cfs { display: flex; flex-direction: column; gap: 6px; }
+.shf-cf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 40px; gap: 6px; align-items: center; }
+.shf-cf input { min-height: 40px; min-width: 0; }
+.shf-locs { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.shf-loc { display: grid; grid-template-columns: minmax(8em, 1.4fr) minmax(8em, 1.4fr) minmax(6em, 1fr) auto minmax(8em, 1fr) 40px; gap: 6px; align-items: center; }
+.shf-loc input, .shf-loc select { min-height: 40px; min-width: 0; }
+.shf-loc-addrow { margin-top: 8px; }
+.shf-loc-addrow input { flex: 1; min-height: 40px; }
+.pick-list .sub.warn { color: var(--warn); font-weight: 600; }
+
+@media (pointer: coarse) {
+  .shf-root .dt-root input[type=search].dt-search, .shf-root .dt-root select, .shf-btn, .shf-toggle, .shf-force,
+  .shf-field input, .shf-field select, .shf-loc input, .shf-loc select, .shf-loc-addrow input, .shf-cf input { min-height: 44px; }
+  .shf-cf { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 44px; }
+  .shf-name, .shf-dep-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .shf-loc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+}
+
+@media (max-width: 1099px) {
+  .shf-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 699px) {
+  .shf-root { padding: 8px 8px calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .shf-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shf-root .dt-filters { flex: 1 0 100%; }
+  .shf-root .dt-filter .dt-caret { display: none; }
+  .shf-root .dt-table td { white-space: normal; }
+  .shf-fields { grid-template-columns: minmax(0, 1fr); }
+  .shf-loc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-left: 0 !important; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .shf-btn, .shf-name, .shf-dep-link { min-height: 44px; }
+  .shf-actions .shf-btn { flex: 1 1 calc(50% - 8px); }
+}

@@ -95,6 +95,9 @@ SHELL_ASSETS = [
     "static/js/schedules.js", "static/js/inventory.js", "static/js/views-admin.js", "static/js/merge-ui.js", "static/js/views-discovery.js", "static/js/suggest-ui.js",
     "static/js/views-sop.js", "static/css/sop.css", "static/icons/icon-192.png", "manifest.webmanifest",
     "static/js/speech.js", "static/js/assistant-core.js", "static/css/assistant.css",
+    "static/js/photo-import.js", "static/js/photo-import-core.js", "static/css/photo-import.css",
+    "static/js/doc-import.js", "static/js/doc-import-core.js", "static/css/doc-import.css",
+    "static/js/image-consent.js", "static/js/image-consent-core.js",
 ]
 SCHEDULE_KINDS = ("patch", "cables", "ip", "dmx", "bom", "inventory", "racks", "labels")
 _STATUS_TEXT = {
@@ -336,11 +339,19 @@ class Request:
         return str((self.user or {}).get("username") or "")
 
     def role_for(self, project: str = "") -> str:
+        """Role on ``project``; ``"none"`` on a members-only project the caller is not a member of (FR-ACC-02)."""
+        from .access import members_only
         from .users import effective_role
 
+        restricted = bool(project) and members_only(project)
         if self.user is None:
-            return "viewer"
-        return effective_role(self.user, project)
+            return "none" if restricted else "viewer"
+        return effective_role(self.user, project, restricted)
+
+    def can_see(self, project: str) -> bool:
+        from .users import role_at_least
+
+        return role_at_least(self.role_for(project), "viewer")
 
 
 class Response:
@@ -563,13 +574,18 @@ def _csv(columns: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
-def _html_table(title: str, columns: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> str:
+def _html_table(title: str, columns: List[Dict[str, Any]], rows: List[Dict[str, Any]], printable: bool = False) -> str:
     e = html_mod.escape
+    # Wide schedules (inventory has 26+ columns) must wrap inside the page instead of running off its edge.
+    size = 9 if len(columns) <= 12 else 7 if len(columns) <= 20 else 5.5
+    extra = (f"body{{font-size:{size}pt;margin:0}}h1{{font-size:13pt}}table{{width:100%;table-layout:fixed}}"
+             "td,th{padding:2px 3px;overflow-wrap:anywhere;vertical-align:top}"
+             "thead{display:table-header-group}tr{break-inside:avoid}") if printable else ""
     head = "".join(f'<th scope="col">{e(str(c.get("label", c.get("key"))))}</th>' for c in columns)
     body = "".join("<tr>" + "".join(f"<td>{e('' if r.get(c.get('key')) is None else str(r.get(c.get('key'))))}</td>" for c in columns) + "</tr>" for r in rows)
     return (f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{e(title)}</title><style>body{{font:14px system-ui,sans-serif;margin:24px}}table{{border-collapse:collapse}}"
-            f"td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}</style></head><body><h1>{e(title)}</h1>"
+            f"td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}{extra}</style></head><body><h1>{e(title)}</h1>"
             f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></body></html>")
 
 
@@ -1167,6 +1183,8 @@ def _doc_for_query(req: Request) -> Optional[Dict[str, Any]]:
     name = req.query.get("project") or ""
     if not name:
         return None
+    if not req.can_see(name):
+        raise ApiError(404, "project not found", "not_found")
     return _load(_project_dir(name))[0]
 
 
@@ -1263,13 +1281,210 @@ def r_library_delete(req: Request) -> Response:
 
 @route("GET", "/api/v2/projects", role="viewer", summary="List projects", tags=["projects"])
 def r_projects_v2(req: Request) -> Response:
+    from .gallery import folder_map
+    from .users import role_at_least
+
     rows = []
-    for n in list_projects():
+    from .access import members_only
+
+    names = [n for n in list_projects() if req.can_see(n)]
+    folders = folder_map(names)
+    for n in names:
         info = project_info_v2(n)
         info["role"] = req.role_for(n)
+        info["members_only"] = members_only(n)
         info.update(_lock_flags(n))
+        info["folder"] = folders.get(n, "")
+        if role_at_least(info["role"], "editor"):
+            info["share_links"] = len(_read_shares(projects_root() / n))
         rows.append(info)
     return Response.json({"projects": rows})
+
+
+# ---- equipment shelf (FR-SHELF): org-wide inventory outside every project; allocations computed live
+
+
+_SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
+
+
+@route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
+def r_shelf(req: Request) -> Response:
+    from .shelf import LOCATION_KINDS, listing
+    from .vocab import CONDITIONS
+
+    out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
+    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
+    return Response.json(out)
+
+
+@route("POST", "/api/v2/shelf/items", role="editor", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_create(req: Request) -> Response:
+    from .shelf import create_item, item_view
+
+    item = create_item(req.json(), author=req.username)
+    return Response.json(item_view(item["id"], req.role_for), 201)
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="viewer", summary="One shelf item with its live allocation", tags=["shelf"])
+def r_shelf_item(req: Request) -> Response:
+    from .shelf import item_view
+
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="editor", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
+def r_shelf_update(req: Request) -> Response:
+    from .shelf import item_view, update_item
+
+    update_item(req.params["item"], req.json(), author=req.username)
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="admin", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
+def r_shelf_purge(req: Request) -> Response:
+    from .shelf import purge_item
+
+    purge_item(req.params["item"])
+    return Response.empty(204)
+
+
+@route("PUT", "/api/v2/shelf/locations", role="editor", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
+def r_shelf_locations(req: Request) -> Response:
+    from .shelf import set_locations
+
+    return Response.json({"locations": set_locations(req.json().get("locations"))})
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/place", role="editor", summary="Place a shelf item in the project as a device",
+       tags=["shelf"], body="ShelfPlace")
+def r_shelf_place(req: Request) -> Response:
+    """Adds one device linked by ``inventory.item`` (``count`` units). Needs editor on the project and shelf
+    access; refuses 409 ``over_allocated`` / ``double_booked`` when the units are not free unless ``force``.
+    A draft project (``settings.inventory_mode: "draft"``) never counts, so it is never refused."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    item_id = str(body.get("item") or "")
+    count = body.get("count", 1)
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ApiError(400, "count must be a whole number", "bad_value")
+    room = str(body.get("room") or "")
+    status = str(body.get("status") or "planned")
+    if status not in shelf.PLACE_STATUSES:
+        raise ApiError(400, "status must be planned, spare or installed", "bad_value")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        item = shelf.get_item(item_id)
+        if item is None:
+            raise ApiError(404, "no such shelf item", "not_found")
+        if room and room not in _room_ids(doc):
+            raise ApiError(400, f"unknown room '{room}'", "bad_ref")
+        draft = (doc.get("settings") or {}).get("inventory_mode") == "draft"
+        shelf.check_placement(item, count, force=body.get("force") is True, draft=draft)
+        dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""), status=status)
+        ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
+        res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
+    view = shelf.item_view(item_id, req.role_for)
+    return Response.json({"device": dev["id"], "value": value, "revision": res["revision"], "mode": "draft" if draft else "live",
+                          "allocation": view["allocation"]}, 201, headers={"ETag": f'"r{res["revision"]}"'})
+
+
+def _device_uses(doc: Dict[str, Any], dev_id: str) -> Dict[str, int]:
+    """What in the project still points at a device: cables, floor-plan markers, a rack slot, contents, flow cards, stored scenes."""
+    def ends(c: Dict[str, Any]) -> List[Any]:
+        return [c[k].get("device") for k in ("from", "to") if isinstance(c.get(k), dict)]
+
+    dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), {})
+    uses = {
+        "cables": sum(1 for c in doc.get("cables") or [] if isinstance(c, dict) and dev_id in ends(c)),
+        "markers": sum(1 for fp in doc.get("floorplans") or [] if isinstance(fp, dict)
+                       for m in fp.get("markers") or [] if isinstance(m, dict) and m.get("device") == dev_id),
+        "racked": 1 if isinstance(dev.get("rack"), dict) and dev["rack"].get("id") else 0,
+        "contents": sum(1 for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("container") == dev_id),
+        "cards": sum(1 for r in doc.get("rooms") or [] if isinstance(r, dict)
+                     for x in ((r.get("flow") or {}).get("extra_cards") or []) if isinstance(x, dict) and x.get("device") == dev_id),
+        "scenes": sum(1 for sc in doc.get("scenes") or [] if isinstance(sc, dict) and _scene_uses(sc.get("data"), dev_id, ends)),
+    }
+    return {k: v for k, v in uses.items() if v}
+
+
+def _scene_uses(data: Any, dev_id: str, ends: Callable[[Dict[str, Any]], List[Any]]) -> bool:
+    """A stored scene (FR-SCN) wires the device, puts it on a floor plan or racks it, so switching to that
+    scene would bring back references to a removed device. A bare room or canvas position is not a use."""
+    if not isinstance(data, dict):
+        return False
+    if any(isinstance(c, dict) and dev_id in ends(c) for c in data.get("cables") or []):
+        return True
+    markers = data.get("markers") if isinstance(data.get("markers"), dict) else {}
+    if any(isinstance(m, dict) and m.get("device") == dev_id for ms in markers.values() if isinstance(ms, list) for m in ms):
+        return True
+    place = (data.get("devices") or {}).get(dev_id) if isinstance(data.get("devices"), dict) else None
+    return isinstance(place, dict) and isinstance(place.get("rack"), dict) and bool(place["rack"].get("id"))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/shelf/unassign", role="editor", summary="Undo a shelf placement: unlink or remove the device",
+       tags=["shelf"], body="ShelfUnassign")
+def r_shelf_unassign(req: Request) -> Response:
+    """``mode: "unlink"`` (default) drops ``inventory.item`` so the units go back on the shelf; the device,
+    its cables and placement stay. ``mode: "remove"`` deletes the device, only while nothing in the project
+    refers to it (409 ``device_in_use`` with ``details`` counts otherwise), for undoing a mistaken placement."""
+    from . import shelf
+    from .users import role_at_least
+
+    if not role_at_least(req.role_for(""), "viewer"):
+        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    dev_id = str(body.get("device") or "")
+    mode = str(body.get("mode") or "unlink")
+    if mode not in ("unlink", "remove"):
+        raise ApiError(400, "mode must be unlink or remove", "bad_value")
+    with shelf.lock():
+        doc, _ = _load(pdir)
+        dev = next((d for d in doc.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+        if dev is None:
+            raise ApiError(404, "no such device", "not_found")
+        item_id = (dev.get("inventory") or {}).get("item") if isinstance(dev.get("inventory"), dict) else None
+        if not isinstance(item_id, str) or not item_id:
+            raise ApiError(409, "the device is not linked to the shelf", "not_linked")
+        if mode == "remove":
+            uses = _device_uses(doc, dev_id)
+            if uses:
+                raise ApiError(409, "the device is wired or placed in the project or one of its scenes; unlink it instead", "device_in_use", details=uses)
+            ops = [{"op": "del", "coll": "devices", "id": dev_id}]
+            summary = f"Removed {dev.get('name') or dev_id} (placed from the shelf by mistake)"
+        else:
+            ops = [{"op": "merge", "coll": "devices", "id": dev_id, "value": {"inventory": {"item": None}}}]
+            summary = f"Unassigned {dev.get('name') or dev_id} from the shelf"
+        ops = _lock_guard_ops(req, doc, ops)
+        res = _server_ops(req, pdir, ops, summary, "shelf")
+        saved, _ = _load(pdir)
+    value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
+    allocation = None
+    if shelf.get_item(item_id) is not None:
+        allocation = shelf.item_view(item_id, req.role_for)["allocation"]
+    return Response.json({"device": dev_id, "item": item_id, "mode": mode, "value": value, "revision": res["revision"],
+                          "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
+
+
+@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the app", tags=["shelf"], page="app")
+def r_shelf_link(req: Request) -> Response:
+    from . import shelf
+
+    if shelf.get_item(req.params["item"]) is None:
+        return _not_found_page(req, "No shelf item has that link", "It may have been deleted, or the link belongs to another Fathom server.")
+    root = req.script_root or ""
+    names = shelf.visible_projects(req.role_for)
+    if not names:
+        return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{root}/"})
+    target = f"{root}/#/{quote(names[0], safe='')}/*/shelf/{req.params['item']}"
+    return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
 
 
 # ---- room starters (phase3 P3C): bundled one-room church samples offered as project templates and as rooms to add
@@ -1324,6 +1539,7 @@ def r_room_save_starter(req: Request) -> Response:
     from .starters import StarterError, save_starter
 
     pdir = _project_dir(req.params["name"])
+    _guard_open(pdir)
     doc, _ = _load(pdir)
     room = _room_or_404(doc, req.params["room"])
     body = req.json()
@@ -1493,6 +1709,50 @@ def r_device_merge(req: Request) -> Response:
     return Response.json(res, headers={"ETag": f'"r{res["revision"]}"'})
 
 
+def _swap_body(req: Request, pdir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from .swap import SwapError, swap_plan
+
+    body = req.json()
+    template = body.get("template")
+    if not isinstance(template, str) or not template:
+        raise ApiError(400, "template (library template id) is required")
+    ports = body.get("ports") or {}
+    if not isinstance(ports, dict) or not all(isinstance(k, str) and isinstance(v, (str, type(None))) for k, v in ports.items()):
+        raise ApiError(400, "ports must map old port ids to a new port id, 'keep', 'drop' or 'auto'")
+    if len(ports) > 2000:
+        raise ApiError(400, "too many port choices")
+    doc, _ = _load(pdir)
+    try:
+        plan = swap_plan(doc, req.params["device"], template, ports, rename=bool(body.get("rename")))
+    except SwapError as exc:
+        raise ApiError(404 if exc.code in ("not_found", "template_not_found") else 400, str(exc), exc.code)
+    plan["revision"] = _rev(doc)
+    return body, plan
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + r"/devices/(?P<device>" + _EID + ")/swap/preview", role="editor",
+       summary="Preview swapping a device to another template: port mapping, compatibility, unresolved cables (no write)", tags=["devices"], body="SwapRequest")
+def r_device_swap_preview(req: Request) -> Response:
+    _, plan = _swap_body(req, _project_dir(req.params["name"]))
+    return Response.json(plan)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + r"/devices/(?P<device>" + _EID + ")/swap", role="editor",
+       summary="Swap a device to another template keeping its identity and wiring (one revision; 409 while cables are unresolved)", tags=["devices"], body="SwapRequest")
+def r_device_swap(req: Request) -> Response:
+    pdir = _project_dir(req.params["name"])
+    body, plan = _swap_body(req, pdir)
+    if not plan["applicable"]:
+        raise ApiError(409, f"{len(plan['unresolved'])} unresolved port(s) and {len(plan['errors'])} incompatible mapping(s); resolve them first",
+                       "unresolved", {"unresolved": plan["unresolved"], "errors": plan["errors"]})
+    ops = _lock_guard_ops(req, _load(pdir)[0], plan["ops"])
+    base = body.get("base_revision")
+    res = _changes(req, pdir, ops, plan["revision"] if base is None else _int(base, -1), plan["summary"], "swap")
+    res.update({"device": plan["device"]["id"], "template": plan["template"]["id"], "summary": plan["summary"],
+                "counts": plan["counts"], "warnings": plan["warnings"], "ops": plan["ops"]})
+    return Response.json(res, headers={"ETag": f'"r{res["revision"]}"'})
+
+
 def _device_or_404(doc: Dict[str, Any], device_id: str) -> Dict[str, Any]:
     for d in doc.get("devices") or []:
         if isinstance(d, dict) and d.get("id") == device_id:
@@ -1546,8 +1806,60 @@ def r_project_delete_v2(req: Request) -> Response:
     if req.query.get("confirm") != name:
         raise ApiError(400, "pass ?confirm=<name> to delete a project and its builds")
     purge = str(req.query.get("purge") or "").lower() in ("1", "true", "yes")
-    delete_project(name, purge=purge, by=req.username)
-    return Response.json({"ok": True, "trashed": not purge})
+    entry = delete_project(name, purge=purge, by=req.username)
+    out: Dict[str, Any] = {"ok": True, "trashed": not purge}
+    if entry:
+        out["trash"] = entry["dir"]
+    return Response.json(out)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/duplicate", role="editor", summary="Copy a project under a new name (model and files; no history, share links or lock)",
+       tags=["projects"], body="ProjectDuplicate")
+def r_project_duplicate(req: Request) -> Response:
+    from .gallery import folder_of, set_folder
+    from .project import ProjectExists, duplicate_project, members_only, projects_root
+    from .users import forget_project, role_at_least
+
+    src = _project_dir(req.params["name"]).name
+    if req.user is not None and not role_at_least(req.role_for(""), "editor"):
+        raise ApiError(403, "creating projects needs the editor role", "forbidden")
+    if req.user is not None and members_only(projects_root() / src) and req.role_for("") != "admin":
+        raise ApiError(403, "a members-only project can only be duplicated by an admin: the copy is members-only and starts with no members",
+                       "members_only")
+    body = req.json()
+    name = str(body.get("name", "")).strip()
+    if not safe_name(name):
+        raise ApiError(400, "name must be letters, digits, . _ - (max 64)")
+    try:
+        pdir = duplicate_project(src, name, title=str(body.get("title") or "").strip()[:120])
+    except ProjectExists as exc:
+        raise ApiError(409, str(exc), "exists")
+    forget_project(pdir.name)
+    fid = folder_of(src)
+    if fid:
+        set_folder(pdir.name, fid, by=req.username)
+    doc, _ = _load(pdir)
+    return Response.json({"name": pdir.name, "revision": _rev(doc), "source": src, "folder": fid}, 201)
+
+
+@route("GET", r"/api/v2/inventory", role="viewer", summary="Inventory across the projects you can read: per-project totals and units listed in more than one project",
+       tags=["devices"], response="CrossInventory")
+def r_cross_inventory(req: Request) -> Response:
+    from . import shelf
+    from .bom import cross_project_inventory
+
+    allocations = {it["id"]: it["allocation"] for it in shelf.listing(req.role_for, include_archived=True)["items"]}
+    docs = []
+    for n in list_projects():
+        if not req.can_see(n):
+            continue
+        try:
+            doc, _ = _load(projects_root() / n)
+        except Exception:
+            continue
+        if isinstance(doc, dict):
+            docs.append((n, doc))
+    return Response.json(cross_project_inventory(docs, allocations=allocations))
 
 
 # ---- trash and short codes (phase 1, FR-INV-07 / FR-INV-09)
@@ -1595,9 +1907,13 @@ def r_code_lookup(req: Request) -> Response:
     from .project import find_by_short_code
     from .users import role_at_least
 
-    hit = find_by_short_code(req.params["code"])
+    from .access import members_only
+
+    hit = find_by_short_code(req.params["code"], visible=req.can_see)
     if hit is None or not role_at_least(req.role_for(hit["project"]), "viewer"):
         raise ApiError(404, "not_found", "not_found")
+    if members_only(hit["project"]):
+        return Response.json(hit, headers={"Cache-Control": "private, no-store", "X-Fathom-Restricted": "1"})
     return Response.json(hit)
 
 
@@ -1824,7 +2140,7 @@ def r_code_redirect(req: Request) -> Response:
     from .project import find_by_short_code
     from .users import role_at_least
 
-    hit = find_by_short_code(req.params["code"])
+    hit = find_by_short_code(req.params["code"], visible=req.can_see)
     if hit is None or not role_at_least(req.role_for(hit["project"]), "viewer"):
         return _not_found_page(req, "No device has that code", "The label may belong to another Fathom server, or the device was removed.")
     root = req.script_root or ""
@@ -1949,6 +2265,23 @@ def _read_shares(pdir: Path) -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def _guard_open(pdir: Path) -> None:
+    """409 ``members_only`` for writes that would let outsiders in. Call under ``project_lock`` (FR-ACC-04)."""
+    from .access import AccessError, guard_open
+
+    try:
+        guard_open(pdir.name)
+    except AccessError as exc:
+        raise ApiError(exc.status, str(exc), exc.code)
+
+
+def _active_shares(pdir: Path) -> Dict[str, Dict[str, Any]]:
+    from .history import utc_now
+
+    now = utc_now()
+    return {k: v for k, v in _read_shares(pdir).items() if not (str(v.get("expires") or "") and str(v.get("expires")) < now)}
+
+
 def _write_shares(pdir: Path, data: Dict[str, Dict[str, Any]]) -> None:
     tmp = pdir / ".shares.json.tmp"
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -1974,6 +2307,7 @@ def r_shares_create(req: Request) -> Response:
         raise ApiError(400, f"scope must be one of {', '.join(SHARE_SCOPES)}", "bad_enum")
     share = {"label": str(body.get("label") or ""), "created": utc_now(), "expires": str(body.get("expires") or ""), "by": req.username, "scope": scope}
     with project_lock(pdir):
+        _guard_open(pdir)
         data = _read_shares(pdir)
         data[token] = share
         _write_shares(pdir, data)
@@ -2001,11 +2335,14 @@ _SHARE_SOP_OK = re.compile(r"^(sop(/.*)?|files/.*)$")
 
 
 def _share_lookup(token: str) -> Tuple[str, Dict[str, Any]]:
+    from .access import members_only
     from .history import utc_now
 
     for n in list_projects():
         s = _read_shares(projects_root() / n).get(token)
         if s is not None:
+            if members_only(n):
+                return "", {}
             exp = str(s.get("expires") or "")
             if exp and exp < utc_now():
                 return "", {}
@@ -2022,6 +2359,223 @@ def _share_allows(share: Dict[str, Any], rest: str) -> bool:
     if scope == "sop":
         return bool(_SHARE_SOP_OK.match(rest))
     return True
+
+
+# ---- gallery folders, Move to, access summary and Make signed-in only (§3.29a, §5.17, FR-GAL-01..04)
+
+_FID = r"(?P<fid>f-[0-9a-f]{8})"
+_GALLERY_STATUS = {"not_found": 404, "exists": 409, "too_many": 409, "bad_request": 400}
+
+
+def _gallery_error(exc: Any) -> ApiError:
+    code = getattr(exc, "code", "") or "bad_request"
+    return ApiError(_GALLERY_STATUS.get(code, 400), str(exc), code)
+
+
+@route("GET", "/api/v2/folders", role="viewer", summary="Gallery folders with the number of projects in each", tags=["projects"])
+def r_folders(req: Request) -> Response:
+    from .gallery import list_folders
+
+    return Response.json({"folders": list_folders([n for n in list_projects() if req.can_see(n)])})
+
+
+@route("POST", "/api/v2/folders", role="editor", summary="Create a gallery folder ({name}; {id} recreates a deleted folder under its old id)",
+       tags=["projects"], body="Folder")
+def r_folders_create(req: Request) -> Response:
+    from .gallery import GalleryError, create_folder
+
+    body = req.json()
+    try:
+        folder = create_folder(body.get("name"), by=req.username, fid=body.get("id"))
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"folder": dict(folder, count=0)}, 201)
+
+
+@route("PATCH", r"/api/v2/folders/" + _FID, role="editor", summary="Rename a gallery folder ({name})", tags=["projects"], body="Folder")
+def r_folder_rename(req: Request) -> Response:
+    from .gallery import GalleryError, rename_folder
+
+    try:
+        folder = rename_folder(req.params["fid"], req.json().get("name"))
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"folder": folder})
+
+
+@route("DELETE", r"/api/v2/folders/" + _FID, role="editor",
+       summary="Delete a gallery folder; its projects go back to No folder and are never deleted (needs editor on each)", tags=["projects"])
+def r_folder_delete(req: Request) -> Response:
+    from .gallery import GalleryError, delete_folder, get_folder, members
+    from .users import role_at_least
+
+    fid = req.params["fid"]
+    if get_folder(fid) is None:
+        raise ApiError(404, "folder not found", "not_found")
+    names = list_projects()
+    inside = members(fid, names)
+    if any(not req.can_see(n) for n in inside):
+        raise ApiError(403, "this folder holds a members-only project you are not a member of; an admin can delete it", "forbidden")
+    blocked = [n for n in inside if not role_at_least(req.role_for(n), "editor")]
+    if blocked:
+        raise ApiError(403, "you are a viewer on " + ", ".join(blocked) + "; an admin or an editor of those projects can delete this folder", "forbidden")
+    try:
+        moved = delete_folder(fid, names)
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"ok": True, "unfiled": moved})
+
+
+@route("PUT", r"/api/v2/projects/" + _NAME + "/folder", role="editor", summary="Move a project to a gallery folder ({folder}; '' = No folder)", tags=["projects"], body="ProjectFolder")
+def r_project_folder(req: Request) -> Response:
+    from .gallery import GalleryError, set_folder
+
+    pdir = _project_dir(req.params["name"])
+    fid = req.json().get("folder")
+    if fid is None:
+        fid = ""
+    if not isinstance(fid, str):
+        raise ApiError(400, "folder must be a string", "bad_type")
+    try:
+        set_folder(pdir.name, fid, by=req.username)
+    except GalleryError as exc:
+        raise _gallery_error(exc)
+    return Response.json({"name": pdir.name, "folder": fid})
+
+
+def _access(req: Request, pdir: Path) -> Dict[str, Any]:
+    from .access import members_only
+    from .gallery import access_summary, read_revoked
+    from .history import utc_now
+    from .users import auth_enabled, effective_role, env_users, list_users, public_view
+
+    restricted = members_only(pdir.name)
+    out = access_summary(pdir.name, users=list_users(), env_admins=[u for u, _ in env_users()], auth_enabled=auth_enabled(),
+                         public_view=public_view(), shares=_read_shares(pdir), revoked=read_revoked(pdir), now=utc_now(),
+                         show_names=req.role_for(pdir.name) == "admin",
+                         effective_role=lambda u, p: effective_role(u, p, restricted))
+    out["members_only"] = restricted
+    return out
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/access", role="editor",
+       summary="Who can open this project: roles, overrides, share links, public viewer; names for admins only", tags=["shares"], response="Access")
+def r_project_access(req: Request) -> Response:
+    return Response.json(_access(req, _project_dir(req.params["name"])))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/make-private", role="editor",
+       summary="Make signed-in only: revoke every share link (kept for Undo); 409 when sign-in is off or the public viewer is on", tags=["shares"])
+def r_make_private(req: Request) -> Response:
+    from .gallery import make_private_support, read_revoked, write_revoked
+    from .project import project_lock
+    from .users import auth_enabled, public_view
+
+    pdir = _project_dir(req.params["name"])
+    support = make_private_support(auth_enabled(), public_view())
+    if not support["supported"]:
+        raise ApiError(409, support["reason"], support["code"])
+    with project_lock(pdir):
+        shares = _read_shares(pdir)
+        if shares:
+            kept = dict(read_revoked(pdir)["shares"])
+            kept.update(shares)
+            write_revoked(pdir, kept, by=req.username)
+            _write_shares(pdir, {})
+    revoked = [dict(v, token=k) for k, v in sorted(shares.items())]
+    return Response.json({"revoked": revoked, "access": _access(req, pdir)})
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/make-private/undo", role="editor",
+       summary="Bring back the share links revoked by Make signed-in only", tags=["shares"])
+def r_make_private_undo(req: Request) -> Response:
+    from .gallery import clear_revoked, read_revoked
+    from .project import project_lock
+
+    pdir = _project_dir(req.params["name"])
+    with project_lock(pdir):
+        _guard_open(pdir)
+        kept = read_revoked(pdir)["shares"]
+        if not kept:
+            raise ApiError(409, "no revoked share links to bring back", "nothing_to_undo")
+        shares = _read_shares(pdir)
+        restored = [t for t in sorted(kept) if t not in shares]
+        for t in restored:
+            shares[t] = kept[t]
+        _write_shares(pdir, shares)
+        clear_revoked(pdir)
+    return Response.json({"restored": restored, "access": _access(req, pdir)})
+
+
+# ---- members only (FR-ACC-01..06, §5.18): opt-in, admin-managed per-project restriction
+
+OFFLINE_NOTE = ("Copies people already downloaded or exported (PDFs, CSVs, label sheets, project.json, backups) and pages a "
+                "browser saved for offline use before this change cannot be recalled; Fathom stops serving the project to "
+                "non-members from now on and asks their browsers to drop cached pages.")
+
+
+def _members_state(pdir: Path) -> Dict[str, Any]:
+    from .access import members_only, read_access
+    from .users import auth_enabled, env_users, list_users, public_view
+
+    name = pdir.name
+    users = list_users()
+    members = sorted(({"username": str(u["username"]), "role": str((u.get("projects") or {})[name]), "disabled": bool(u.get("disabled"))}
+                      for u in users if u.get("role") != "admin" and name in (u.get("projects") or {})), key=lambda m: m["username"].casefold())
+    admins = sorted([str(u["username"]) for u in users if u.get("role") == "admin" and not u.get("disabled")] + [n for n, _ in env_users()],
+                    key=str.casefold)
+    others = sum(1 for u in users if u.get("role") != "admin" and not u.get("disabled") and name not in (u.get("projects") or {}))
+    active = _active_shares(pdir)
+    blockers = []
+    if not auth_enabled():
+        blockers.append({"code": "auth_off", "reason": "Sign-in is off on this server, so everyone is an admin and nobody can be kept out. "
+                                                       "Add a user (Settings \u203a Users) to turn sign-in on first."})
+    if active:
+        blockers.append({"code": "active_links", "reason": f"{len(active)} share link{'' if len(active) == 1 else 's'} still let people in without "
+                                                           "signing in. Revoke them first (Make signed-in only, or Settings \u203a Sharing)."})
+    data = read_access(name)
+    return {
+        "project": name, "members_only": members_only(name), "at": str(data.get("at") or ""), "by": str(data.get("by") or ""),
+        "supported": not blockers, "blockers": blockers, "members": members, "admins": {"count": len(admins), "names": admins},
+        "non_members": others, "active_links": [dict(v, token=k) for k, v in sorted(active.items())],
+        "auth_enabled": auth_enabled(), "public_view": public_view(), "offline_note": OFFLINE_NOTE,
+    }
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/members-only", role="admin",
+       summary="Members only: state, members (explicit per-project roles), admins and what blocks turning it on", tags=["access"], response="MembersOnly")
+def r_members_only(req: Request) -> Response:
+    return Response.json(_members_state(_project_dir(req.params["name"])))
+
+
+@route("PUT", r"/api/v2/projects/" + _NAME + "/members-only", role="admin",
+       summary="Turn Members only on or off ({enabled, confirm: <project name>}); 409 auth_off / active_links", tags=["access"],
+       body="MembersOnlySet", response="MembersOnly")
+def r_members_only_set(req: Request) -> Response:
+    from .access import AccessError, set_members_only
+    from .users import auth_enabled
+
+    pdir = _project_dir(req.params["name"])
+    body = req.json()
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ApiError(400, "enabled must be true or false", "bad_type")
+    if body.get("confirm") != pdir.name:
+        raise ApiError(400, f"pass confirm: \"{pdir.name}\" (the project name) to change Members only", "confirm")
+
+    def precheck(d: Path) -> None:
+        if not auth_enabled():
+            raise AccessError("sign-in is off on this server, so nobody can be kept out", "auth_off")
+        active = _active_shares(d)
+        if active:
+            raise AccessError(f"revoke the {len(active)} active share link(s) first", "active_links",
+                              extra={"active_links": [dict(v, token=k) for k, v in sorted(active.items())]})
+
+    try:
+        set_members_only(pdir.name, enabled, by=req.username, precheck=precheck if enabled else None)
+    except AccessError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, details=exc.extra or None)
+    return Response.json(_members_state(pdir))
 
 
 # ---- SOP pages (§4.3.15, §5.15)
@@ -3074,7 +3628,8 @@ def r_files_delete(req: Request) -> Response:
     doc, _ = _load(pdir)
     att = _attachment(doc, req.params["att"])
     users = [f.get("id") for f in doc.get("floorplans") or [] if isinstance(f, dict)
-             and att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))]
+             and (att["id"] in ((f.get("source") or {}).get("attachment"), (f.get("image") or {}).get("attachment"))
+                  or any(isinstance(a, dict) and a.get("type") == "image" and a.get("attachment") == att["id"] for a in f.get("annotations") or []))]
     if users:
         raise ApiError(409, f"used by floor plan {', '.join(str(u) for u in users)}", "in_use", {"floorplans": users})
     res = _server_ops(req, pdir, [{"op": "del", "coll": "attachments", "id": att["id"]}], f"Deleted {att.get('name')}", "files")
@@ -3215,7 +3770,7 @@ def r_floorplan_image(req: Request) -> Response:
     return _serve_user_file(path, str(img.get("mime") or _PLAN_MIME.get(str((fp.get("image") or {}).get("kind")), "")), path.name)
 
 
-@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers (?runs=1 adds paths and cable runs, ?scene=)", tags=["floorplans"], page="file")
+@route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.svg", role="viewer", summary="Floor plan export SVG with markers and annotations (?runs=1 adds paths and cable runs, ?annotations=0 leaves out annotations, ?scene=)", tags=["floorplans"], page="file")
 def r_floorplan_svg(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])
     doc, _ = _load(pdir)
@@ -3311,7 +3866,9 @@ def r_floorplan_runs_estimate(req: Request) -> Response:
 # ---- schedules, analysis, trace, search, QR
 
 
-@route("GET", r"/api/v2/projects/" + _NAME + r"/schedules/(?P<kind>[a-z]+)", role="viewer", summary="Schedules (patch, cables, ip, dmx, bom, inventory, racks, labels)", tags=["schedules"])
+@route("GET", r"/api/v2/projects/" + _NAME + r"/schedules/(?P<kind>[a-z]+)", role="viewer",
+       summary="Schedules (patch, cables, ip, dmx, bom, inventory, racks, labels); format=json|csv|html, or pdf (Chrome; ?paper=, ?orientation=, "
+               "400 chrome_missing without Chrome, HEAD probes without rendering)", tags=["schedules"])
 def r_schedule(req: Request) -> Response:
     from .schema import filter_state
 
@@ -3321,8 +3878,8 @@ def r_schedule(req: Request) -> Response:
         raise ApiError(404, f"unknown schedule '{kind}'")
     doc, _ = _load(pdir)
     fmt = req.query.get("format") or ("html" if kind == "labels" else "json")
-    if fmt not in ("json", "csv", "html"):
-        raise ApiError(400, "format must be json, csv or html")
+    if fmt not in ("json", "csv", "html", "pdf"):
+        raise ApiError(400, "format must be json, csv, html or pdf")
     room = req.query.get("room") or "*"
     state = req.query.get("state") or "all"
     disc = req.query.get("discipline") or ""
@@ -3330,6 +3887,23 @@ def r_schedule(req: Request) -> Response:
         raise ApiError(400, "state must be all, planned, as_built or everything")
     fdoc = filter_state(doc, state)
     name = pdir.name
+    if fmt == "pdf":
+        from . import raster
+
+        if kind == "labels":
+            raise ApiError(400, "labels are only available as format=html")
+        if not raster.available():
+            return _chrome_missing_response()
+        paper = req.query.get("paper") or "letter"
+        if paper not in raster.PAPERS:
+            raise ApiError(400, "paper must be A4, A3, letter or tabloid")
+        orient = req.query.get("orientation") or "landscape"
+        if orient not in ("landscape", "portrait"):
+            raise ApiError(400, "orientation must be landscape or portrait")
+        if req.is_head:
+            r = Response(b"", 200, "application/pdf", {"Cache-Control": "no-cache"})
+            r.csp = FILE_CSP
+            return r
     if kind == "labels":
         if fmt != "html":
             raise ApiError(400, "labels are only available as format=html")
@@ -3341,9 +3915,9 @@ def r_schedule(req: Request) -> Response:
         r.csp = VIEWER_CSP
         return r
     if kind == "patch" and fmt == "csv":
-        from .patch import patch_table, patch_table_csv
+        from .patch import custom_columns, patch_table, patch_table_csv
 
-        text = patch_table_csv(_compat(patch_table, fdoc, _overlay(doc, pdir, strict=False), room=room, discipline=disc))
+        text = patch_table_csv(_compat(patch_table, fdoc, _overlay(doc, pdir, strict=False), room=room, discipline=disc), custom_columns(doc))
         return Response.text(text, "text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-{kind}.csv"'})
     if kind == "patch":
         from .patch import patch_schedule
@@ -3379,6 +3953,17 @@ def r_schedule(req: Request) -> Response:
     rows = data.get("rows") or []
     if fmt == "csv":
         return Response.text(_csv(columns, rows), "text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-{kind}.csv"'})
+    if fmt == "pdf":
+        title = f"{name} · {kind}" + (f" · {room}" if room != "*" else "") + (f" · {state}" if state != "all" else "")
+        try:
+            data = raster.html_pdf_bytes(_html_table(title, columns, rows, printable=True), paper=paper, landscape=orient == "landscape")
+        except raster.RasterError as exc:
+            if exc.code == "chrome_missing":
+                return _chrome_missing_response()
+            raise ApiError(502, "PDF rendering failed on the server", "chrome_failed", {"detail": exc.detail})
+        r = Response(data, 200, "application/pdf", {"Cache-Control": "no-cache", "Content-Disposition": f'attachment; filename="{_safe_filename(f"{name}-{kind}.pdf")}"'})
+        r.csp = FILE_CSP
+        return r
     if fmt == "html":
         r = Response.text(_html_table(f"{name} · {kind}", columns, rows), "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
         r.csp = VIEWER_CSP
@@ -3693,7 +4278,13 @@ def _patch_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], room: str) ->
     sid = str(req.query.get("scene") or "").strip()
     if sid:
         _scene_or_404(doc, sid)
-    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state})
+    wires = req.query.get("wires") or "curves"
+    if wires not in ("curves", "angles"):
+        raise ApiError(400, "wires must be curves or angles")
+    system = str(req.query.get("system") or "").strip()
+    if system and not any(isinstance(x, dict) and x.get("id") == system for x in doc.get("systems") or []):
+        raise ApiError(400, f"system '{system}' not found")
+    return patch_svg(doc, room, overlay=_overlay(doc, pdir, strict=False), scene=sid or None, filter={"state": state, "system": system}, wires=wires)
 
 
 def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
@@ -3706,7 +4297,7 @@ def _patch_room(req: Request) -> Tuple[Path, Dict[str, Any], str]:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/rooms/(?P<room>" + _EID + r")/patch\.svg", role="viewer",
-       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all)", tags=["schedules"], page="file")
+       summary="Patch canvas of a room as SVG (?scene=<sid>, ?state=as_built|planned|all, ?wires=curves|angles, ?system=<id>)", tags=["schedules"], page="file")
 def r_patch_svg(req: Request) -> Response:
     pdir, doc, room = _patch_room(req)
     r = Response.text(_patch_svg_text(req, pdir, doc, room), "image/svg+xml; charset=utf-8",
@@ -3716,7 +4307,7 @@ def r_patch_svg(req: Request) -> Response:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/rooms/(?P<room>" + _EID + r")/patch\.(?P<fmt>png|pdf)", role="viewer",
-       summary="Patch canvas of a room as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=), rendered with Chrome; ?scene=, ?state= as the SVG; "
+       summary="Patch canvas of a room as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=), rendered with Chrome; ?scene=, ?state=, ?system= as the SVG; "
                "400 chrome_missing without Chrome; HEAD probes without rendering", tags=["schedules"], page="file")
 def r_patch_raster(req: Request) -> Response:
     pdir, doc, room = _patch_room(req)
@@ -3725,22 +4316,24 @@ def r_patch_raster(req: Request) -> Response:
 
 
 def _plan_svg_text(req: Request, pdir: Path, doc: Dict[str, Any], fid: str) -> str:
-    """``floorplan.plan_svg`` for the route's ``?runs=1``, ``?scene=`` and ``?hide=L1,L2`` (``hide`` overrides the plan's hidden layers)."""
+    """``floorplan.plan_svg`` for the route's ``?runs=1``, ``?annotations=0``, ``?grid=0``, ``?scene=`` and ``?hide=L1,L2`` (``hide`` overrides the plan's hidden layers)."""
     from .floorplan import plan_svg
 
     sid = str(req.query.get("scene") or "").strip()
     if sid:
         doc = _scene_view(doc, sid)  # applies the scene (404 when unknown), so plan_svg gets scene=None
     want_runs = str(req.query.get("runs") or "").strip().lower() in ("1", "true", "yes")
+    want_annotations = str(req.query.get("annotations") or "").strip().lower() not in ("0", "false", "no")
+    want_grid = str(req.query.get("grid") or "").strip().lower() not in ("0", "false", "no")
     hide = [x for x in (req.query.get("hide") or "").split(",") if x]
     if hide:
         doc = dict(doc)
         doc["floorplans"] = [dict(f, hidden_layers=hide) if isinstance(f, dict) and f.get("id") == fid else f for f in doc.get("floorplans") or []]
-    return plan_svg(doc, fid, pdir, runs=want_runs)
+    return plan_svg(doc, fid, pdir, runs=want_runs, annotations=want_annotations, grid=want_grid)
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/floorplans/(?P<fp>" + _EID + r")\.(?P<fmt>png|pdf)", role="viewer",
-       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, "
+       summary="Floor plan export as PNG (?width= ≤ 6000) or PDF (?paper=, ?orientation=) rendered with Chrome; ?runs=1 draws shared paths and cable runs, ?annotations=0 / ?grid=0 leave out annotations / the grid, "
                "?scene=, ?hide= as the image route; 400 chrome_missing without Chrome; HEAD probes without rendering", tags=["floorplans"], page="file")
 def r_floorplan_raster(req: Request) -> Response:
     pdir = _project_dir(req.params["name"])
@@ -3755,7 +4348,9 @@ def r_floorplan_raster(req: Request) -> Response:
 # ---- device labels for the Brady M511 (phase 1 P1B, §3.24 FR-QR-03..05, §5.8)
 
 
-@route("GET", r"/api/v2/labels/presets", role="viewer", summary="Device label presets: Brady M511 cartridge sizes (id, label, width_mm, height_mm, parts, continuous)", tags=["schedules"])
+@route("GET", r"/api/v2/labels/presets", role="viewer",
+       summary="Device label presets: Brady M511 cartridges and Avery 5160 sheet stock (id, label, width_mm, height_mm, parts, continuous, printer, margin_mm, sheet)",
+       tags=["schedules"])
 def r_label_presets(req: Request) -> Response:
     from .labels import DEFAULT_PRESET, presets
 
@@ -3763,15 +4358,20 @@ def r_label_presets(req: Request) -> Response:
 
 
 @route("GET", r"/api/v2/projects/" + _NAME + r"/labels/devices", role="viewer",
-       summary="Device labels at true size for the Brady M511 (?preset=, format=html|csv|zip|svg, devices=<id,id>, room=, status=, png=0)", tags=["schedules"])
+       summary="Device labels at true size for the Brady M511 or Avery 5160 sheets (?preset=, format=html|csv|zip|svg, devices=<id,id>, room=, status=, png=0, skip=<n> for sheets)",
+       tags=["schedules"])
 def r_device_labels(req: Request) -> Response:
-    from .labels import DEFAULT_PRESET, PRESETS, device_label_svg, label_sheet_html, labels_csv, labels_zip, select_devices
+    from .labels import DEFAULT_PRESET, PRESETS, check_skip, device_label_svg, label_sheet_html, labels_csv, labels_zip, select_devices
 
     pdir = _project_dir(req.params["name"])
     doc, _ = _load(pdir)
     preset = req.query.get("preset") or DEFAULT_PRESET
     if preset not in PRESETS:
         raise ApiError(400, "bad_preset", "bad_preset", {"presets": sorted(PRESETS)})
+    try:
+        skip = check_skip(preset, req.query.get("skip"))
+    except ValueError as exc:
+        raise ApiError(400, str(exc), "bad_skip") from None
     fmt = req.query.get("format") or "html"
     if fmt not in ("html", "csv", "zip", "svg"):
         raise ApiError(400, "format must be html, csv, zip or svg")
@@ -3793,12 +4393,13 @@ def r_device_labels(req: Request) -> Response:
         return Response.text(labels_csv(doc, devices, base_url=base, project=name), "text/csv; charset=utf-8",
                              headers={"Content-Disposition": 'attachment; filename="device-labels.csv"'})
     if fmt == "zip":
-        data = labels_zip(doc, devices, preset, base_url=base, project=name, png=req.query.get("png") != "0")
+        data = labels_zip(doc, devices, preset, base_url=base, project=name, png=req.query.get("png") != "0", skip=skip)
         r = Response(data, 200, "application/zip", {"Content-Disposition": f'attachment; filename="device-labels-{preset}.zip"', "Cache-Control": "no-cache"})
         r.csp = FILE_CSP
         return r
     title = " · ".join(s for s in ("Device labels", (doc.get("meta") or {}).get("org") or name) if s)
-    r = Response.text(label_sheet_html(doc, devices, preset, base_url=base, title=title, project=name), "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+    r = Response.text(label_sheet_html(doc, devices, preset, base_url=base, title=title, project=name, skip=skip), "text/html; charset=utf-8",
+                      headers={"Cache-Control": "no-cache"})
     r.csp = VIEWER_CSP
     return r
 
@@ -4088,6 +4689,178 @@ def r_assistant_apply(req: Request) -> Response:
                          headers={"ETag": f'"r{res["revision"]}"'})
 
 
+# ---- inventory photo import (FR-INV-14..16, §5.10.2)
+
+
+def _photo_room(doc: Dict[str, Any], room: Any) -> str:
+    """Room id for the import ("" = shared inventory); 404 for an unknown room."""
+    from .assistant_draft import resolve_room
+
+    if room in (None, ""):
+        return ""
+    rid = resolve_room(doc, room) if isinstance(room, str) else None
+    if not rid:
+        raise ApiError(404, "unknown room", "not_found", {"room": room})
+    return rid
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/inventory/photo-import", role="viewer",
+       summary="Whether photo import is available here, and where photos would be sent", tags=["inventory"])
+def r_photo_import_status(req: Request) -> Response:
+    from .photo_import import status
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    return Response.json(status(doc, req.role_for(pdir.name)))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/inventory/photo-import", role="editor",
+       summary="Read receipt / equipment photos into inventory proposals (nothing is saved; photos are not kept)",
+       tags=["inventory"], body="PhotoImport")
+def r_photo_import(req: Request) -> Response:
+    """Sends the photos once to the configured provider after explicit consent; returns proposals to review."""
+    from .photo_import import PhotoImportError, decode_images, extract
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _photo_room(doc, body.get("room"))
+    room_name = next((str(r.get("name") or r.get("id")) for r in doc.get("rooms") or [] if isinstance(r, dict) and r.get("id") == room), "")
+    try:
+        images = decode_images(body.get("images"))
+        res = extract(doc, images, role=req.role_for(pdir.name), consent=body.get("consent"), hint=str(body.get("hint") or ""),
+                      room_name=room_name)
+    except PhotoImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("images", None)
+    res["room"] = room
+    return Response.json(res)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/inventory/photo-import/apply", role="editor",
+       summary="Add reviewed photo-import items as devices (one revision; grouped units use device.count)",
+       tags=["inventory"], body="PhotoImportApply")
+def r_photo_import_apply(req: Request) -> Response:
+    from .photo_import import PhotoImportError, build_ops
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _photo_room(doc, body.get("room"))
+    try:
+        plan = build_ops(doc, body.get("items"), room, str(body.get("status") or ""))
+    except PhotoImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    base = body.get("base_revision")
+    base = _rev(doc) if base is None else _int(base, -1)
+    ops = _lock_guard_ops(req, doc, plan["ops"])
+    n = plan["devices"]
+    res = _changes(req, pdir, ops, base, f"Photo import: {n} device{'s' if n != 1 else ''}", "photo-import")
+    return Response.json({"revision": res["revision"], "applied": len(ops), "devices": [op["id"] for op in ops], "units": plan["units"],
+                          "summary": plan["summary"], "ops": ops, "rebased": res["rebased"], "problems": res["problems"]},
+                         headers={"ETag": f'"r{res["revision"]}"'})
+
+
+# ---- documentation import (FR-IMP-14..18, §5.10.3)
+
+
+def _doc_import_room(doc: Dict[str, Any], room: Any) -> str:
+    """Room id for the import (default room when empty); 404 for an unknown room."""
+    from .assistant_draft import resolve_room
+    from .schema import default_room_id
+
+    if room in (None, ""):
+        return default_room_id(doc) or ""
+    rid = resolve_room(doc, room) if isinstance(room, str) else None
+    if not rid:
+        raise ApiError(404, "unknown room", "not_found", {"room": room})
+    return rid
+
+
+@route("GET", r"/api/v2/projects/" + _NAME + "/doc-import", role="viewer",
+       summary="Documentation import: local reading, the Helper's availability and where documents would be sent", tags=["imports"])
+def r_doc_import_status(req: Request) -> Response:
+    from .doc_import import status
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    return Response.json(status(doc, req.role_for(pdir.name)))
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/inspect", role="editor",
+       summary="What the files hold (kinds, PDF pages with thumbnails, sheets, unsupported formats); no model, no write",
+       tags=["imports"], body="DocImportFiles")
+def r_doc_import_inspect(req: Request) -> Response:
+    from .doc_import import DocImportError, decode_files, inspect
+
+    body = req.json()
+    try:
+        out = inspect(decode_files(body.get("files")), thumbs=body.get("thumbs", True) is not False)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("files", None)
+    return Response.json(out)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/read", role="editor",
+       summary="Read documents into device and connection candidates (local, or the Helper after a one-time consent); nothing is saved",
+       tags=["imports"], body="DocImportRead")
+def r_doc_import_read(req: Request) -> Response:
+    from .doc_import import DocImportError, decode_files, read_assistant, read_local
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    mode = str(body.get("mode") or "local")
+    if mode not in ("local", "assistant"):
+        raise ApiError(400, "mode must be local or assistant", "bad_enum")
+    try:
+        room = _doc_import_room(doc, body.get("room"))
+        room_name = next((str(r.get("name") or r.get("id")) for r in doc.get("rooms") or [] if isinstance(r, dict) and r.get("id") == room), "")
+        files = decode_files(body.get("files"))
+        if mode == "local":
+            res = read_local(doc, files, room)
+        else:
+            res = read_assistant(doc, files, role=req.role_for(pdir.name), consent=body.get("consent"), hint=str(body.get("hint") or ""),
+                                 room=room, room_name=room_name)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    finally:
+        body.pop("files", None)
+    res["room"] = room
+    res["base_revision"] = _rev(doc)
+    return Response.json(res)
+
+
+@route("POST", r"/api/v2/projects/" + _NAME + "/doc-import/apply", role="editor",
+       summary="Add the selected documentation-import devices and connections (one revision, history source import)",
+       tags=["imports"], body="DocImportApply")
+def r_doc_import_apply(req: Request) -> Response:
+    from .doc_import import DocImportError, build_ops
+
+    pdir = _project_dir(req.params["name"])
+    doc, _ = _load(pdir)
+    body = req.json()
+    room = _doc_import_room(doc, body.get("room"))
+    names = [str(n)[:80] for n in body.get("files") or [] if isinstance(n, str)][:8]
+    source_note = ("Imported from " + ", ".join(names)) if names else ""
+    try:
+        plan = build_ops(doc, body.get("devices"), body.get("connections"), room, str(body.get("status") or ""), source_note)
+    except DocImportError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    base = body.get("base_revision")
+    base = _rev(doc) if base is None else _int(base, -1)
+    ops = _lock_guard_ops(req, doc, plan["ops"])
+    nd, nc = len(plan["devices"]), len(plan["cables"])
+    what = f"{nd} device{'s' if nd != 1 else ''}, {nc} connection{'s' if nc != 1 else ''}"
+    res = _changes(req, pdir, ops, base, f"Import documentation{': ' + ', '.join(names) if names else ''} ({what})", "import")
+    return Response.json({"revision": res["revision"], "applied": len(ops), "devices": plan["devices"], "cables": plan["cables"],
+                          "skipped": plan["skipped"], "summary": plan["summary"], "ops": ops, "rebased": res["rebased"],
+                          "problems": res["problems"]}, headers={"ETag": f'"r{res["revision"]}"'})
+
+
 # ---- builds
 
 
@@ -4176,7 +4949,7 @@ def r_meta(req: Request) -> Response:
 
 @route("GET", "/api/projects", role="viewer", summary="v1 project list", tags=["v1"])
 def r_projects(req: Request) -> Response:
-    return Response.json({"projects": [project_info(n) for n in list_projects()]})
+    return Response.json({"projects": [project_info(n) for n in list_projects() if req.can_see(n)]})
 
 
 @route("POST", "/api/projects", role="editor", summary="v1 create project", tags=["v1"], body="ProjectCreate")
@@ -4793,7 +5566,8 @@ def dispatch(req: Request) -> Response:
 
     needed = rt.role
     if needed != "public":
-        anonymous_ok = needed == "viewer" and public_view() and req.path.startswith(_PUBLIC_VIEW_PREFIXES)
+        project = req.params.get("name", "")
+        anonymous_ok = needed == "viewer" and public_view() and req.path.startswith(_PUBLIC_VIEW_PREFIXES) and req.role_for(project) != "none"
         if req.user is None and not anonymous_ok:
             if req.method == "GET" and rt.page == "app" and req.wants_html():
                 nxt = quote(req.script_root + req.path, safe="")
@@ -4803,13 +5577,23 @@ def dispatch(req: Request) -> Response:
                 hdrs["WWW-Authenticate"] = 'Basic realm="Fathom"'
             raise ApiError(401, "authentication required", "auth_required", headers=hdrs)
         if req.user is not None and needed in ("viewer", "editor", "admin"):
-            if not role_at_least(req.role_for(req.params.get("name", "")), needed):
+            role = req.role_for(project)
+            if role == "none":
+                raise ApiError(404, "project not found", "not_found")
+            if not role_at_least(role, needed):
                 raise ApiError(403, f"needs the {needed} role", "forbidden")
     return rt.handler(req)
 
 
 def _finish(req: Request, resp: Response) -> Response:
+    from .access import members_only
+
     h = resp.headers
+    project = (req.params or {}).get("name") if req.route is not None else None
+    if project and members_only(str(project)):
+        # FR-ACC-05: never kept by browsers, proxies or the service worker.
+        h["Cache-Control"] = "private, no-store"
+        h["X-Fathom-Restricted"] = "1"
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("Referrer-Policy", "same-origin")
     h.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -4846,6 +5630,8 @@ def _handle_exception(exc: BaseException) -> Response:
     if isinstance(exc, SchemaError):
         status = 409 if exc.code == "newer_schema" else 400
         return _error_response(status, str(exc), exc.code if exc.code not in ("invalid",) else "bad_request", {"ref": exc.ref} if exc.ref else None)
+    if type(exc).__name__ == "ShelfError" and type(exc).__module__ == "fathom.shelf":
+        return _error_response(exc.status, exc.message, exc.code, exc.details)  # type: ignore[attr-defined]
     if isinstance(exc, UserError):
         e = _user_error(exc)
         return _error_response(e.status, e.message, e.code)

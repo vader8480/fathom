@@ -20,6 +20,7 @@ import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
 import { openSearch } from './search.js';
 import { createNotices, mountBell, skeleton, inlineError } from './feedback.js';
 import { relTime } from './feedback-core.js';
+import { PAGES_CACHE_PREFIX, stalePaths, staleKeys } from './cache-core.js';
 
 export { h, esc, selToString, selFromString };
 
@@ -99,8 +100,9 @@ export const VIEWS = {
   rooms: { label: 'Rooms', module: './page-room.js', export: 'mount', css: PAGE_CSS.concat(['page-room.css']) },
   plan: { label: 'Plan', module: './floorplan.js', export: 'mount', css: ['plan.css', 'explorer.css'] },
   racks: { label: 'Racks', module: './rack.js', export: 'mount', css: ['plan.css', 'explorer.css', 'entity-header.css', 'datatable.css', 'rack.css'] },
-  devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css']) },
+  devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css', 'ledwall.css']) },
   inventory: { label: 'Inventory', module: './inventory.js', export: 'mount', css: ['plan.css', 'datatable.css', 'inventory.css'] },
+  shelf: { label: 'Shelf', module: './shelf.js', export: 'mount', css: ['plan.css', 'datatable.css', 'shelf.css'] },
   files: { label: 'Files', module: './files.js', export: 'mount', css: ['plan.css', 'datatable.css', 'files.css'] },
   schedules: { label: 'Schedules', module: './schedules.js', export: 'mount', css: ['plan.css', 'datatable.css', 'schedules.css'] },
   imports: { label: 'Imports', module: './views-admin.js', export: 'mountImports', css: ADMIN_CSS },
@@ -119,7 +121,7 @@ const SCENES_UNSUPPORTED = 'Scenes need a server with scene support';
 // kind; patch and plan draw cards on a canvas, so 'cards' is the closest shape.
 const SKELETON_KIND = {
   home: 'cards', patch: 'cards', plan: 'cards', map: 'cards', sop: 'list',
-  table: 'table', inventory: 'table', files: 'table', schedules: 'table', imports: 'table', discovery: 'table',
+  table: 'table', inventory: 'table', shelf: 'table', files: 'table', schedules: 'table', imports: 'table', discovery: 'table',
   history: 'table', builds: 'table', settings: 'table',
 };
 const PAGE_VIEWS = { devices: true, rooms: true, racks: true };
@@ -207,7 +209,8 @@ export function announce(text) {
   setTimeout(function () { live.textContent = text; }, 30);
 }
 
-export function toast(message, level) {
+// opts.ms keeps the toast longer (e.g. while it offers Undo); default 4 s, errors 7 s.
+export function toast(message, level, opts) {
   let host = document.getElementById('app-toasts');
   if (!host) {
     host = h('div', { id: 'app-toasts', class: 'app-toasts', 'aria-live': 'polite' });
@@ -217,7 +220,7 @@ export function toast(message, level) {
   const el = h('div', { class: 'app-toast ' + lv, role: lv === 'err' ? 'alert' : 'status' }, String(message));
   el.addEventListener('click', function () { el.remove(); });
   host.appendChild(el);
-  setTimeout(function () { el.remove(); }, lv === 'err' ? 7000 : 4000);
+  setTimeout(function () { el.remove(); }, (opts && opts.ms) || (lv === 'err' ? 7000 : 4000));
   return el;
 }
 
@@ -461,6 +464,63 @@ function presetsPanel(ctx, opts, onReady) {
   };
 }
 
+// Equipment shelf tab of the Add gear dialog (§6.17): searchable shelf items with live availability;
+// picking one hands the item to the placement dialog (shelf-place.js), which adds the device on the server.
+function shelfPickPanel(ctx, onPick) {
+  const input = h('input', { type: 'search', class: 'search-input', id: 'shf-pick-q', placeholder: 'Search the shelf (name, model, serial, asset tag)', 'aria-label': 'Search the equipment shelf' });
+  const list = h('ul', { class: 'pick-list', id: 'shf-pick-list', role: 'listbox', 'aria-label': 'Shelf items' });
+  const status = h('div', { class: 'muted', style: { marginTop: '6px', fontSize: '12px' } }, 'Loading the shelf\u2026');
+  const root = h('div', { class: 'pf-panel', hidden: true }, [input, list, status]);
+  const S = { items: null, core: null, byId: {} };
+  function render() {
+    list.innerHTML = '';
+    S.byId = {};
+    if (!S.items || !S.core) return;
+    const shown = S.core.filterShelf(S.items, input.value);
+    shown.forEach(function (it) {
+      S.byId[it.id] = it;
+      const st = S.core.shelfStatus(it);
+      list.appendChild(h('li', { 'data-pick': it.id, role: 'option', 'data-status': st }, [
+        h('div', null, [
+          h('div', null, it.name || it.id),
+          h('div', { class: 'muted', style: { fontSize: '11.5px' } }, [[it.manufacturer, it.model].filter(Boolean).join(' '), it.location_path, it.serial ? 'S/N ' + it.serial : '', it.asset_tag ? 'Tag ' + it.asset_tag : ''].filter(Boolean).join(' \u00b7 ')),
+        ]),
+        h('span', { class: 'sub' + (st === 'over' || st === 'double' ? ' warn' : '') }, S.core.availabilityText(it)),
+      ]));
+    });
+    status.textContent = S.items.length ? (shown.length + ' of ' + S.items.length + ' items \u00b7 placing adds a device linked to the shelf') : 'The shelf is empty. Add gear in Devices \u203a Shelf.';
+  }
+  input.addEventListener('input', render);
+  listNav(input, list, function (li) { const it = S.byId[li.getAttribute('data-pick')]; if (it) onPick(it); });
+  Promise.all([import('./shelf-core.js'), ctx.api.shelf()]).then(function (r) {
+    S.core = r[0];
+    S.items = (r[1] && r[1].items) || [];
+    render();
+  }, function (e) { status.textContent = errMsg(e); });
+  return { el: root, focus: function () { setTimeout(function () { input.focus(); }, 20); } };
+}
+
+// LED wall tab of the Add gear dialog: the ledwall.js form (loaded on first use) → template.
+function ledWallPanel(ctx) {
+  const root = h('div', { class: 'lw-panel' }, h('p', { class: 'muted' }, 'Loading\u2026'));
+  let mod = null;
+  let form = null;
+  const doc = ctx.store ? ctx.store.doc : null;
+  const ready = Promise.all([import('./ledwall.js'), ensureCss('ledwall.css')]).then(function (r) {
+    mod = r[0];
+    root.textContent = '';
+    form = mod.mountWallForm(root, { doc: doc, units: doc && doc.settings ? doc.settings.units : 'metric', showName: true });
+  }, function (e) { root.textContent = errMsg(e); });
+  return {
+    el: root,
+    focus: function () { ready.then(function () { if (form) form.focus(); }); },
+    result: function () {
+      const r = form ? form.result() : null;
+      return r ? mod.wallTemplate(r.name, r.wall) : null;
+    },
+  };
+}
+
 function makePickTemplate(getCtx) {
   return function pickTemplate(opts) {
     opts = opts || {};
@@ -476,7 +536,27 @@ function makePickTemplate(getCtx) {
     let dlg = null;
     let createBtn = null;
     const hasPresets = !!(ctx.api && ctx.api.presets);
-    let tab = hasPresets && readTab() !== 'library' ? 'presets' : 'library';
+    // Only callers that add a device opt in ({shelf: true}): placing adds the device on the server and resolves
+    // null, which a template-only picker (swap, suggestions) would read as a cancel after a device appeared.
+    // The LED wall tab builds a new wall device, so it is offered to the same callers only.
+    const hasShelf = !!(ctx.api && ctx.api.shelf && ctx.api.placeFromShelf) && opts.shelf === true;
+    const hasWall = opts.shelf === true && opts.ledWall !== false && (!opts.kind || opts.kind === 'display');
+    const saved = readTab();
+    let tab = hasShelf && saved === 'shelf' ? 'shelf' : hasWall && saved === 'ledwall' ? 'ledwall' : (hasPresets && saved !== 'library' ? 'presets' : 'library');
+    const shelfPanel = hasShelf ? shelfPickPanel(ctx, function (item) { if (dlg) dlg.close({ shelf: item }); }) : null;
+    let wall = null;
+    const wallHost = h('div', { class: 'pf-panel lw-host' });
+    wallHost.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && createBtn && !createBtn.hidden) { e.preventDefault(); createBtn.click(); }
+    });
+    function wallPanel() {
+      if (!wall && hasWall) { wall = ledWallPanel(ctx); wallHost.appendChild(wall.el); }
+      return wall;
+    }
+    function current() {
+      if (tab === 'ledwall') return wallPanel() ? wall.result() : null;
+      return presets ? presets.result() : null;
+    }
     const presets = hasPresets ? presetsPanel(ctx, opts, {
       step: function (s) { if (createBtn) createBtn.hidden = s !== 'form'; },
       create: function () { if (dlg && createBtn && !createBtn.hidden) createBtn.click(); },
@@ -485,19 +565,26 @@ function makePickTemplate(getCtx) {
     const tabs = h('div', { class: 'pf-tabs', role: 'tablist' });
     function renderTabs() {
       tabs.innerHTML = '';
-      [['presets', 'Presets'], ['library', 'Library']].forEach(function (t) {
+      [['presets', 'Presets'], ['library', 'Library'], ['shelf', 'Equipment shelf'], ['ledwall', 'LED wall']].forEach(function (t) {
         if (t[0] === 'presets' && !presets) return;
+        if (t[0] === 'shelf' && !shelfPanel) return;
+        if (t[0] === 'ledwall' && !hasWall) return;
         tabs.appendChild(h('button', { type: 'button', role: 'tab', class: 'pf-tab' + (tab === t[0] ? ' on' : ''), 'aria-selected': tab === t[0] ? 'true' : 'false', onclick: function () { setTab(t[0]); } }, t[1]));
       });
       if (presets) presets.el.hidden = tab !== 'presets';
       libraryPanel.hidden = tab !== 'library';
-      if (createBtn) createBtn.hidden = !(tab === 'presets' && presets && !presets.el.querySelector('.pf-form').hidden);
+      if (shelfPanel) shelfPanel.el.hidden = tab !== 'shelf';
+      wallHost.hidden = tab !== 'ledwall';
+      if (tab === 'ledwall') wallPanel();
+      if (createBtn) createBtn.hidden = !(tab === 'ledwall' || (tab === 'presets' && presets && !presets.el.querySelector('.pf-form').hidden));
     }
     function setTab(t) {
       tab = t;
       writeTab(t);
       renderTabs();
       if (t === 'library') setTimeout(function () { input.focus(); }, 20);
+      else if (t === 'shelf') shelfPanel.focus();
+      else if (t === 'ledwall') wallPanel().focus();
       else if (presets) presets.focus();
     }
     function renderChips() {
@@ -541,21 +628,27 @@ function makePickTemplate(getCtx) {
     renderTabs();
     load();
     return openDialog({
-      title: 'Add gear', wide: true,
-      body: h('div', { class: 'pf-root' }, [presets ? tabs : null, presets ? presets.el : null, libraryPanel]),
+      title: opts.title || 'Add gear', wide: true,
+      body: h('div', { class: 'pf-root' }, [presets || shelfPanel || hasWall ? tabs : null, presets ? presets.el : null, libraryPanel, shelfPanel ? shelfPanel.el : null, hasWall ? wallHost : null]),
       onOpen: function (d) {
         dlg = d;
         createBtn = d.box.querySelector('footer button.primary');
         renderTabs();
-        setTimeout(function () { if (tab === 'library') input.focus(); else if (presets) presets.focus(); }, 25);
+        setTimeout(function () { if (tab === 'library') input.focus(); else if (tab === 'shelf') shelfPanel.focus(); else if (tab === 'ledwall') wallPanel().focus(); else if (presets) presets.focus(); }, 25);
       },
-      buttons: [{ label: 'Cancel', value: null }].concat(presets ? [{
-        label: 'Create device', primary: true,
-        validate: function () { return !!presets.result(); },
-        value: function () { return { preset: presets.result() }; },
+      buttons: [{ label: 'Cancel', value: null }].concat(presets || hasWall ? [{
+        label: opts.ok || 'Create device', primary: true,
+        validate: function () { return !!current(); },
+        value: function () { return { preset: current() }; },
       }] : []),
     }).then(function (id) {
       if (!id) return null;
+      if (typeof id === 'object' && id.shelf) {
+        return import('./shelf-place.js').then(function (m) { return m.openPlaceDialog(ctx, id.shelf, { room: ctx.store && ctx.store.room }); }).then(function (dev) {
+          if (dev && typeof ctx.select === 'function') ctx.select({ type: 'device', id: dev });
+          return null;
+        });
+      }
       if (typeof id === 'object') return id.preset ? deepClone(id.preset) : null;
       const t = byId[id];
       if (t && Array.isArray(t.ports)) return deepClone(t);
@@ -1872,7 +1965,7 @@ function userMenu() {
   if (s.auth_enabled && u) {
     items.push({ label: 'Change password', action: changePasswordDialog });
     items.push({ sep: true });
-    items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
+    items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { return forgetCached(null); }).then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
   }
   openMenu($('app-user'), items);
 }
@@ -2328,7 +2421,7 @@ function loadProject(name, route) {
       refreshOverlay: refreshOverlay,
       get route() { return copyRoute(A.route); },
       get recent() { return recent.snapshot(); },
-      get projects() { return A.projects.map(function (x) { return { name: x.name, title: x.title || x.name }; }); },
+      get projects() { return A.projects.map(projectRow); },
       projectsStatus: function () { return { loading: A.projectsLoading, error: A.projectsError }; },
       reloadProjects: reloadProjects,
       reload: function () { return queue.resync().then(function (r) { afterResync(); return r; }); },
@@ -2406,12 +2499,37 @@ function loadProject(name, route) {
   });
 }
 
+// Drop what this browser stored for projects the user can no longer open (keep = names still listed), or
+// for every project (keep = null, on sign-out): service-worker pages and docs plus project data keys
+// (FR-ACC-05). Downloads and exports already saved elsewhere cannot be recalled.
+function forgetCached(keep) {
+  [window.localStorage, window.sessionStorage].forEach(function (store) {
+    try {
+      staleKeys(Object.keys(store), keep).forEach(function (k) { store.removeItem(k); });
+    } catch (e) { /* storage disabled */ }
+  });
+  if (!window.caches || typeof window.caches.keys !== 'function') return Promise.resolve();
+  const base = new URL(appRoot(), location.href).pathname;
+  return window.caches.keys().then(function (names) {
+    return Promise.all(names.filter(function (n) { return n.indexOf(PAGES_CACHE_PREFIX) === 0; }).map(function (n) {
+      return window.caches.open(n).then(function (cache) {
+        return cache.keys().then(function (reqs) {
+          const paths = reqs.map(function (r) { const p = new URL(r.url).pathname; return p.indexOf(base) === 0 ? p.slice(base.length) : ''; });
+          const drop = stalePaths(paths, keep);
+          return Promise.all(reqs.filter(function (r, i) { return drop.indexOf(paths[i]) >= 0; }).map(function (r) { return cache.delete(r); }));
+        });
+      });
+    }));
+  }).catch(function () { return null; });
+}
+
 function listProjects() {
   A.projectsLoading = true;
   return A.api.listProjects().then(function (r) {
     A.projectsLoading = false;
     A.projects = (r && r.projects) || [];
     A.projectsError = null;
+    forgetCached(A.projects.map(function (p) { return p.name; }));
     return A.projects;
   }, function (e) {
     A.projectsLoading = false;
@@ -2420,11 +2538,19 @@ function listProjects() {
   });
 }
 
+// ctx.projects row: what the home gallery shows (folder, role and share count drive its card menu).
+function projectRow(x) {
+  return {
+    name: x.name, title: x.title || x.name, org: x.org || '', rooms: x.rooms, devices: x.devices,
+    folder: x.folder || '', role: x.role || 'viewer', locked: !!x.locked, share_links: x.share_links, members_only: !!x.members_only,
+  };
+}
+
 // ctx.reloadProjects: refetch the project list (home's Retry); rejects when it fails again.
 function reloadProjects() {
   return listProjects().then(function (list) {
     renderPickers();
-    return list.map(function (x) { return { name: x.name, title: x.title || x.name }; });
+    return list.map(projectRow);
   });
 }
 

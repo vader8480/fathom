@@ -280,6 +280,34 @@ def set_disabled(username: str, disabled: bool) -> None:
     _update(username, fn)
 
 
+def forget_project(project: str) -> int:
+    """Drop every per-project override (users and open invitations) for ``project``; returns how many.
+    For a name that is about to hold a new project: an override left by an earlier project of that name
+    (purged, or trashed and not restored) must not carry over to a copy."""
+    n = 0
+    with _LOCK:
+        users = _load()
+        for u in users:
+            proj = u.get("projects")
+            if isinstance(proj, dict) and project in proj:
+                del proj[project]
+                if not proj:
+                    u.pop("projects", None)
+                n += 1
+        if n:
+            _save(users)
+        invites = _load_invites()
+        m = 0
+        for inv in invites:
+            proj = inv.get("projects")
+            if isinstance(proj, dict) and project in proj:
+                del proj[project]
+                m += 1
+        if m:
+            _save_invites(invites)
+    return n + m
+
+
 def remove_user(username: str) -> None:
     with _LOCK:
         users = _load()
@@ -487,7 +515,9 @@ def read_session(cookie_value: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def effective_role(user: Dict[str, Any], project: str = "") -> str:
+def effective_role(user: Dict[str, Any], project: str = "", members_only: bool = False) -> str:
+    """Role on ``project``. Admins are always admin. ``members_only`` (access.members_only) limits everyone
+    else to their explicit per-project role and gives ``"none"`` (no access) without one (FR-ACC-02)."""
     role = str((user or {}).get("role") or "viewer")
     if role == "admin":
         return "admin"
@@ -495,6 +525,8 @@ def effective_role(user: Dict[str, Any], project: str = "") -> str:
         override = ((user or {}).get("projects") or {}).get(project)
         if override in ("viewer", "editor"):
             return override
+        if members_only:
+            return "none"
     return role if role in ROLES else "viewer"
 
 

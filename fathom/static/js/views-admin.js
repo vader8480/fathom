@@ -10,6 +10,8 @@ import { skeleton, emptyState, inlineError, staleBadge, reviewBadge, confirmScop
 import { openWizard } from './wizard.js';
 import { slug, newId, deepClone } from './model-core.js';
 import { suggestionControl, applyChoice } from './suggest-ui.js';
+import { openDocImport } from './doc-import.js';
+import { assistantNote } from './doc-import-core.js';
 
 function msg(e) { return (e && e.details && typeof e.details.detail === 'string' && e.details.detail) || (e && e.message) || String(e); }
 function fmtTime(s) {
@@ -351,7 +353,7 @@ export function mountImports(el, ctx) {
           if (devOps.length) {
             out.appendChild(h('div', { class: 'imp-sugg' }, [h('div', { class: 'muted', style: { fontSize: '12px' } }, 'The library knows gear like these rows. Accept a model to create the device from its template (kind, model, ports), or keep the row as typed.')]
               .concat(devOps.map(function (op) {
-                controls[op.id] = suggestionControl(sugg[op.id], { label: op.value.name || op.id, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({}); } : null });
+                controls[op.id] = suggestionControl(sugg[op.id], { label: op.value.name || op.id, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({ ledWall: false }); } : null });
                 return h('div', { class: 'imp-sugg-row', 'data-device': op.id }, [h('div', { class: 'imp-sugg-dev' }, [op.value.name || op.id, h('div', { class: 'muted', style: { fontWeight: 400 } }, [op.value.manufacturer, op.value.model].filter(Boolean).join(' '))]), controls[op.id].el]);
               }))));
           }
@@ -468,7 +470,7 @@ export function mountImports(el, ctx) {
   function ovlEntry(d) {
     if (ovlCache[d.id]) return ovlCache[d.id];
     const sub = [d.manufacturer, d.model].filter(Boolean).join(' ') || d.sub || '';
-    const control = suggestionControl(ovlSugg[d.id] || [], { label: d.name || d.id, readOnly: !write, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({}); } : null });
+    const control = suggestionControl(ovlSugg[d.id] || [], { label: d.name || d.id, readOnly: !write, pickTemplate: ctx.pickTemplate ? function () { return ctx.pickTemplate({ ledWall: false }); } : null });
     const perr = errSlot('adm-row-err');
     function doPromote() {
       const dev = deepClone(d);
@@ -551,6 +553,24 @@ export function mountImports(el, ctx) {
 
   root.appendChild(h('h2', null, 'Imports'));
   root.appendChild(h('p', { class: 'muted' }, 'Console, Dante, Waves, Eos, MagicQ, Videohub and CSV exports. Imports never overwrite what you typed: they fill an overlay that is rebuilt every time.'));
+  if (write && ctx.api.docImportStatus) {
+    const docNote = h('div', { class: 'help', id: 'imp-doc-note' }, 'Drawing sets (PDF), patch sheets, input lists and equipment spreadsheets (XLSX, CSV, text), and photos with the Helper. You select every device and connection before it is added to the project (one undo step).');
+    const docBtn = h('button', { type: 'button', class: 'primary small', id: 'imp-doc' }, 'Import documentation\u2026');
+    const docOff = h('div', { class: 'muted', id: 'imp-doc-assistant' });
+    docBtn.addEventListener('click', function () {
+      docBtn.disabled = true;
+      ctx.api.docImportStatus(ctx.project).then(function (st) {
+        docBtn.disabled = false;
+        if (st && st.local && !st.local.available && !(st.assistant && st.assistant.available)) { ctx.toast(st.local.message || 'Not available', 'warn'); return; }
+        openDocImport(ctx, { status: st, onDone: function () { refreshOverlay(); } });
+      }, function (e) {
+        docBtn.disabled = false;
+        ctx.toast(actErr('Import documentation', e).message, 'err');
+      });
+    });
+    ctx.api.docImportStatus(ctx.project).then(function (st) { docOff.textContent = assistantNote(st); }, function () { return null; });
+    root.appendChild(h('div', { class: 'adm-card adm-doc-import', 'data-card': 'doc-import' }, [h('h4', null, 'Import documentation'), docNote, docOff, h('div', { class: 'row' }, docBtn)]));
+  }
   root.appendChild(h('h3', null, write ? 'Add an import' : 'Import templates'));
   const cards = h('div', { class: 'adm-cards' });
   if (!importers.length) cards.appendChild(h('div', { class: 'muted' }, 'The server did not list any importers.'));
@@ -860,7 +880,7 @@ function crudTable(ctx, coll, cols, opts) {
       input = h('input', { type: 'checkbox', 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
       input.checked = !!cur;
     } else {
-      input = h('input', { value: cur === undefined || cur === null ? '' : String(cur), inputmode: c.number ? 'numeric' : null, 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
+      input = h('input', { type: c.type === 'date' ? 'date' : null, value: cur === undefined || cur === null ? '' : String(cur), inputmode: c.number ? 'numeric' : null, 'aria-label': c.label + ' of ' + (ent.name || ent.id) });
     }
     input.addEventListener('change', function () {
       let v = c.type === 'check' ? (input.checked ? true : null) : (input.value.trim() === '' ? null : input.value.trim());
@@ -1143,6 +1163,35 @@ export function mountSettings(el, ctx) {
       ]),
       lockCard(),
     ];
+    if (role !== 'viewer' && ctx.api && ctx.api.duplicateProject) {
+      const dupErr = errSlot();
+      const duplicate = function (n, title) {
+        dupErr.clear();
+        return ctx.api.duplicateProject(ctx.project, { name: n, title: title }).then(function (r) {
+          ctx.toast('Copied to ' + ((r && r.name) || n), 'ok');
+          location.hash = buildRoute({ project: (r && r.name) || n, room: '', view: '' });
+        }, function (e) {
+          if (!destroyed) dupErr.show(actErr('Could not duplicate ' + ctx.project, e), function () { return duplicate(n, title); });
+        });
+      };
+      cards.push(h('section', { class: 'adm-card', 'data-card': 'duplicate' }, [h('h3', null, 'Duplicate project'),
+        h('p', { class: 'muted' }, 'Copies rooms, gear, patch, scenes, racks, plans and files into a new project. History, share links and the editing lock stay here; devices get new label codes.'),
+        h('div', null, h('button', { type: 'button', 'data-act': 'duplicate-project', onclick: function () {
+          const taken = {};
+          ((ctx.projects || []).map(function (p) { return p && (p.name || p); })).forEach(function (n) { taken[n] = true; });
+          let guess = ctx.project + '-copy';
+          for (let i = 2; taken[guess]; i++) guess = ctx.project + '-copy-' + i;
+          ctx.prompt('Name of the copy (letters, digits, dot, dash, underscore).', guess, { title: 'Duplicate project', ok: 'Duplicate' }).then(function (v) {
+            if (v === null || v === undefined) return;
+            const n = String(v).trim();
+            if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) { ctx.toast('Use letters, digits, dot, dash or underscore', 'warn'); return; }
+            const meta = store.doc.meta || {};
+            duplicate(n, meta.title ? meta.title + ' (copy)' : '');
+          });
+        } }, 'Duplicate\u2026')),
+        dupErr.el,
+      ]));
+    }
     if (role === 'admin' && ctx.api) {
       // Typing the name stays: it is a stronger guard than confirmScope for the one delete that
       // takes a whole project and its history.
@@ -1209,7 +1258,7 @@ export function mountSettings(el, ctx) {
   }
 
   function locationsPanel() {
-    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }], {
+    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }, { key: 'parent', label: 'Inside', options: function () { return (store.doc.locations || []).map(function (l) { return [l.id, l.name || l.id]; }); }, empty: '\u2014', hideOnMobile: true }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
       caption: 'Locations', primary: true,
       create: function (n) { return { id: newId(null, ids('locations'), n), name: n, kind: 'other' }; },
     });
@@ -1871,6 +1920,17 @@ export function mountSettings(el, ctx) {
       const web = h('input', { type: 'checkbox', id: 'adm-llm-web' });
       web.checked = !!s.web_lookup;
       const cap = h('input', { id: 'adm-llm-cap', type: 'number', inputmode: 'numeric', step: '1', min: '0', value: s.daily_cap === undefined || s.daily_cap === null ? '' : String(s.daily_cap) });
+      const photo = h('input', { type: 'checkbox', id: 'adm-llm-photo' });
+      photo.checked = s.photo_import === true;
+      const photoRole = h('select', { id: 'adm-llm-photo-role', 'aria-label': 'Who may import from photos' }, [['editor', 'Editors and admins'], ['admin', 'Admins only']].map(function (o) {
+        return h('option', { value: o[0], selected: (s.photo_import_role || 'editor') === o[0] ? true : null }, o[1]);
+      }));
+      const docImp = h('input', { type: 'checkbox', id: 'adm-llm-doc' });
+      docImp.checked = s.doc_import === true;
+      const docRole = h('select', { id: 'adm-llm-doc-role', 'aria-label': 'Who may send documents to the Helper' }, [['editor', 'Editors and admins'], ['admin', 'Admins only']].map(function (o) {
+        return h('option', { value: o[0], selected: (s.doc_import_role || 'editor') === o[0] ? true : null }, o[1]);
+      }));
+      const visionModel = h('input', { id: 'adm-llm-vision-model', list: 'adm-llm-models', autocomplete: 'off', spellcheck: 'false', placeholder: 'Same as the model above', value: s.vision_model || '' });
       const save = h('button', { type: 'button', class: 'primary', 'data-act': 'save' }, 'Save');
       const saveErr = errSlot('adm-llm-save-err');
       const saved = h('span', { class: 'muted adm-llm-saved', role: 'status' });
@@ -1982,6 +2042,11 @@ export function mountSettings(el, ctx) {
         put('max_tokens', num(maxTok, true));
         put('web_lookup', web.checked);
         put('daily_cap', num(cap, true));
+        put('photo_import', photo.checked);
+        put('photo_import_role', photoRole.value);
+        put('vision_model', visionModel.value.trim());
+        put('doc_import', docImp.checked);
+        put('doc_import_role', docRole.value);
         return Object.assign(out, keyBody());
       }
       const doSave = function () {
@@ -2022,8 +2087,21 @@ export function mountSettings(el, ctx) {
           [h('div', { class: 'muted adm-llm-hint' }, 'When off, the assistant never contacts the internet.')]),
         field('Daily request cap', cap, 'daily_cap', [h('div', { class: 'muted adm-llm-hint' }, 'Model requests per day for this server; 0 or empty means no cap.')]),
       ]);
+      const photoCard = h('section', { class: 'adm-card adm-form adm-llm-card', 'data-card': 'photo-import' }, [
+        h('h3', null, 'Photo import'),
+        field('Inventory from photos', h('label', { class: 'chk adm-llm-toggle', for: 'adm-llm-photo' }, [photo, h('span', null, 'Let people send photos of receipts and equipment labels to this provider')]), 'photo_import',
+          [h('div', { class: 'muted adm-llm-hint' }, 'Off by default. Each person confirms the destination before a photo is sent; Fathom does not keep the photos, and nothing is added until the items are reviewed.')]),
+        field('Who may use it', photoRole, 'photo_import_role'),
+        field('Photo model', visionModel, 'vision_model', [h('div', { class: 'muted adm-llm-hint' }, 'Optional: a vision-capable model for photos if the model above reads text only.')]),
+      ]);
+      const docCard = h('section', { class: 'adm-card adm-form adm-llm-card', 'data-card': 'doc-import' }, [
+        h('h3', null, 'Documentation import'),
+        field('Read documents with the Helper', h('label', { class: 'chk adm-llm-toggle', for: 'adm-llm-doc' }, [docImp, h('span', null, 'Let people send drawings, patch sheets and spreadsheets to this provider')]), 'doc_import',
+          [h('div', { class: 'muted adm-llm-hint' }, 'Off by default. Imports › Import documentation always reads CSV, XLSX, text and PDF text on this server without it. With it on, each send lists the files and pages and needs its own confirmation; Fathom keeps nothing it sent.')]),
+        field('Who may use it', docRole, 'doc_import_role'),
+      ]);
       return [
-        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard]),
+        h('div', { class: 'adm-grid adm-llm-grid' }, [llmCard, behaviourCard, photoCard, docCard]),
         h('div', { class: 'row adm-llm-actions' }, [save, saved]),
         saveErr.el,
       ];

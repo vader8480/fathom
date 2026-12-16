@@ -1,0 +1,77 @@
+{
+  "id": "ptzoptics-move-4k",
+  "manufacturer": "PTZOptics",
+  "model": "Move 4K",
+  "name": "Move 4K",
+  "kind": "camera",
+  "brand": "ptzoptics",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "HDMI Out",
+      "dir": "out",
+      "medium": "hdmi",
+      "connector": "HDMI-A"
+    },
+    {
+      "group": "SDI Out",
+      "dir": "out",
+      "medium": "sdi",
+      "connector": "BNC"
+    },
+    {
+      "group": "LAN",
+      "dir": "io",
+      "medium": "ndi",
+      "connector": "RJ45"
+    },
+    {
+      "group": "USB",
+      "dir": "out",
+      "medium": "usb",
+      "connector": "USB-A"
+    },
+    {
+      "group": "Audio In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "TRS 3.5mm"
+    },
+    {
+      "group": "Audio Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 3.5mm"
+    },
+    {
+      "group": "RS-232",
+      "dir": "io",
+      "medium": "rs232",
+      "connector": "mini DIN 8",
+      "names": [
+        "In",
+        "Out"
+      ]
+    },
+    {
+      "group": "RS-485",
+      "dir": "io",
+      "medium": "rs422",
+      "connector": "Phoenix"
+    },
+    {
+      "group": "DC In",
+      "dir": "in",
+      "medium": "power_dc",
+      "connector": "barrel"
+    }
+  ],
+  "tags": [
+    "ptz",
+    "ndi"
+  ],
+  "source_url": "https://docs.ptzoptics.com/docs/cameras/move-4k/technical-specs/",
+  "notes": "LAN carries NDI|HX3, IP streaming and control, and accepts PoE+ (the 12 V DC input is the alternative). HDMI 2.0 and 3G-SDI are not output at the same time at every resolution. Control: VISCA / Pelco-D / Pelco-P on RS-232 and RS-485."
+}

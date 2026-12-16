@@ -16,12 +16,18 @@ volunteers.
 
 ![Fathom demo](docs/demo.png)
 
-- **App** (`/`): rooms, patch view (drag port to port), patch table, floor
-  plans with device markers, rack elevations, schedules, inventory, imports,
+- **App** (`/`): rooms, patch view (drag port to port; racks fold into rack
+  cards with U slots and fan back out, group frames, system tabs, expand /
+  collapse all I/O), patch table, floor
+  plans with device markers, rack elevations, schedules (CSV, or PDF when the
+  server has Chrome), inventory, imports,
   history, assistant. Works on desktop, iPad and phones; installable (PWA).
 - **Viewer** (`/p/<project>`): the rendered map per room, device pages (the
   QR target), read-only patch tables. Hover or tap a card for details, click
   to light every path it is part of.
+- **Device labels**: QR labels at true size for the Brady M511 (seven
+  cartridge sizes) or on Avery 5160 / 8160 Letter sheets (30 per page, with a
+  start position to reuse a partly used sheet), from Schedules › Labels.
 - **Builds**: dated packages (maps, schedules as CSV, label sheet, rack and
   floor-plan SVGs, device pages, QR codes, report, zip) for handing out.
 - **CLI**: everything from the terminal (`fathom build`, `fathom trace
@@ -39,7 +45,7 @@ reference install is an Ubuntu guest on VMware ESXi 8). A venv, a systemd
 unit and a non-root user are all it needs:
 
 ```bash
-sudo apt install -y python3-venv poppler-utils         # poppler for PDF floor plans
+sudo apt install -y python3-venv poppler-utils         # poppler for PDF floor plans and documentation import
 sudo git clone https://github.com/vader8480/fathom /opt/fathom && cd /opt/fathom
 sudo python3 -m venv --copies .venv                     # --copies: a real interpreter, so setcap can target it if you ever need to
 sudo .venv/bin/pip install -e '.[serve,discovery]'      # gunicorn + zeroconf (mDNS / Dante discovery)
@@ -191,20 +197,25 @@ writes schema 2 and keeps `project.v1.json`. `fathom migrate <project>`
 shows what changes.
 
 - **34 device kinds** in 7 disciplines (audio, video, lighting, network,
-  control, power, other) and **41 media** (Dante, analog, AES3, MADI, SDI,
+  control, power, other) and **43 media** (Dante, analog, AES3, MADI, OptoCore, Ultranet, SDI,
   HDMI, HDBaseT, NDI, ST 2110, DMX, sACN, Art-Net, RS-232, GPIO, power …),
   each with a colour and line style: `fathom vocab`.
 - Status `installed`, `planned`, `spare`, `retired`; builds and schedules
   can be cut to *as built* or *planned*.
-- **Equipment library**: 57 starter templates (consoles, stage boxes,
+- **Equipment library**: 76 built-in templates (consoles, stage boxes,
   wireless, amps, switchers, routers, cameras, projectors, lighting desks and
-  fixtures, switches, control processors …) with real port lists. Add your
+  fixtures, switches, control processors …) with real port lists, including
+  church staples checked against the manufacturer's published specs
+  (Behringer X32 Rack / Compact, S16, WING Rack; Allen & Heath SQ-6 / SQ-7;
+  Shure QLXD4 / SLXD4; ChamSys QuickQ 10 / 20 / 30; QSC K8.2 / K10.2 / K12.2;
+  PTZOptics Move 4K). Add your
   own globally (`<data>/library/*.json`), per project, or from a directory
   (`FATHOM_LIBRARY`). `fathom library list -q rio`.
 - **Device type presets**: *Add gear* opens on a searchable, grouped list of
-  27 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
+  30 generic device types — UPS, PDU, copper and fibre patch panels, 24- and
   48-port switches, router/firewall, access point, server, NAS, KVM, media
-  converter, Dante/AES67 interface, stagebox, audio console, amplifier, DSP,
+  converter, Dante/AES67 interface, stage boxes (Dante, AES50, digital snake,
+  analog snake / multicore), audio console, amplifier, DSP,
   wireless mic receiver, IEM transmitter, video switcher, projector, display,
   camera, encoder/decoder, lighting console, dimmer/relay pack, DMX node —
   each with default ports and rack units. Picking one pre-fills a form (name,
@@ -212,6 +223,23 @@ shows what changes.
   The same presets are `Generic` templates in the library (`generic-ups`,
   `generic-switch-24`, …) and work as a `kind` in device CSV imports
   (`ups`, `pdu`, `network switch`, `access point` …). `GET /api/v2/presets`.
+- **Swap device**: give an existing device another template (*Swap…* in the
+  inspector, *Swap device…* on the device page and in the patch canvas menu)
+  and it keeps its id, name, room, rack spot, inventory, short code, notes and
+  network settings. A preview maps every port to the new model by id, name,
+  group and number, or signal type, checks each connection (direction,
+  medium, channels, connector) and lists connected ports without a match; you
+  pick a port, keep the old port or drop it with its cables before anything
+  changes. One undoable step; scenes follow. `POST …/devices/<id>/swap/preview`.
+- **LED walls**: the *LED wall* tab of *Add gear* takes a panel (model,
+  pixels, and optionally size, power and weight from its data sheet — Fathom
+  ships no panel catalogue and leaves blank specs unknown) and columns ×
+  rows, previews the grid with resolution, aspect ratio, size, pixel pitch,
+  power, weight and the fit in a processor canvas, and creates one `display`
+  device whose `count` is the number of panels, so the BOM lists every panel.
+  Panels already used in the project can be picked again. The device page's
+  *LED wall* tab edits the wall and exports a pixel map (SVG, or PNG up to
+  16384 px a side and 16.7 megapixels, the iPhone and iPad canvas limit) at one file pixel per output pixel.
 - **Racks**: front and rear elevations in 10, 19, 21 or 23 inch widths with
   a form factor, a starting unit, a row, an empty weight and load and power
   limits. Accessories (blank and vent panels, shelves with up to four cells,
@@ -232,6 +260,82 @@ shows what changes.
   are adapted from [Rackula](https://github.com/RackulaLives/Rackula) (MIT),
   whose device data comes from the NetBox devicetype-library (CC0) and whose
   images mostly come from vastoholic/draw-io; see `THIRD_PARTY_NOTICES.md`.
+- **Patch table**: Blocks or Rows, sorted by map order, name, category or
+  most patched, with *Collapse all* (`c`), your own input and output columns
+  (*+ Column*; the values travel in the CSV) and a click on a cable's dot to
+  change its type. The patch canvas can draw right-angle wires (also in its
+  SVG export, `?wires=angles`).
+- **Inventory**: quantities (`device.count`, the same number the BOM uses),
+  tiles for units, gear value, installed and spare here, location chips with
+  counts and due dates for temporary locations, and a flag on units whose
+  asset tag or serial also appears in another project (*Double-booked* when
+  two projects have it installed; `GET /api/v2/inventory`).
+- **Duplicate project** (Settings › Project, or *Duplicate…* on a Home
+  project card): copies the model, files and exports into a new project in
+  the same folder, with fresh label codes and draft inventory. Share links,
+  history and per-project access settings are never copied; a members-only
+  project gives a members-only copy with no members, so only admins can
+  duplicate one.
+- **Project gallery**: Home › Projects groups projects into folders (shared
+  by everyone on the server). Each card's ⋯ menu has *Move to…*, *Make
+  signed-in only…*, *Members only…* (admins) and *Who has access…*. Folders never change access and deleting
+  one never deletes a project. *Who has access* spells out the real access:
+  admins always have full access, every signed-in account can view every
+  project unless it is members only (per-project roles under Settings ›
+  Users otherwise only raise or lower editing), and share links or the server-wide public viewer
+  (`FATHOM_PUBLIC_VIEW`) let people in without signing in. *Make signed-in
+  only* (API: `make-private`) revokes the project's share links (Undo brings
+  them back). It does not hide the project from signed-in accounts and does
+  not change who can edit. It is not available with sign-in off or with
+  the public viewer on.
+- **Members only** (admins, card ⋯ *Members only…*; API
+  `/api/v2/projects/<n>/members-only`): off by default. When on, only admins
+  and the accounts with a role set for that project (Settings › Users ›
+  Access) can find or open it; everyone else, signed in or not, gets "not
+  found" in the app, the API, listings, search, exports, label codes,
+  inventory and the public viewer. It needs sign-in on and no active share
+  link (revoke them first), and no link can be created or brought back while
+  it is on. Turning it on asks for the project name. Browsers drop their
+  cached pages and stored data for projects that leave the list and on Log
+  out, and members-only projects are never kept for offline use; copies
+  already downloaded or exported cannot be recalled.
+  *Undo* / *Redo* (or Ctrl/⌘+Z) step back through folder changes, moves,
+  Move to trash and Restore made in this tab; a step someone else's change
+  overtook is refused, never forced. Admins also get *Move to trash…* on
+  each card and a *Trash* group with *Restore* (30-day retention; delete
+  permanently from Settings › Trash).
+- **Equipment shelf**: one organisation-wide list of the gear you own, kept
+  outside every project (Devices › Shelf, `<data>/inventory/shelf.json`).
+  An item is one serialized unit or a pool of identical units, with
+  condition, location (its own location tree), vendor, cost and purchase
+  date, plus your own custom fields (PO, bin …) edited in the item form. *Place in this project* (or the *Equipment shelf* tab of Add gear)
+  adds a device linked by `inventory.item` with a unit `count`; the shelf
+  counts units in live projects as assigned: *reserved* while the device
+  is planned or spare, *installed* once it is installed. It never counts units in draft projects
+  (`settings.inventory_mode: "draft"`) or retired devices, and warns before
+  over-allocating or double-booking a serialized unit. A mistaken placement
+  is undone from the toast (*Undo* removes the new device) or later with
+  *Unassign* in the item dialog, which unlinks the device from the shelf
+  and keeps it and its cables. Units in projects you
+  cannot see count but stay anonymous. Stable links: `/shelf/<item-id>`.
+  Reading needs viewer, editing the shelf a global editor, placing editor
+  on the project, deleting for good an admin. Existing projects are not
+  changed.
+- **Import documentation** (Imports › Import documentation, editors):
+  reads input lists, patch and cable schedules and equipment lists from
+  XLSX, CSV, text and PDF on the server, or, when the Helper is configured
+  and you tick its consent, sends the exact pages or sheets you chose to
+  it once. Everything found is a suggestion you review: devices and
+  connections are ticked one by one before *Apply* adds them in a single
+  undoable revision. A connection the document does not fully state (an
+  input list with no destination column, so Fathom assumes the console)
+  is marked *assumed* and starts unticked, as do ones marked *check*.
+  Reading PDF text needs `pdftotext` and page thumbnails or Helper page
+  images need `pdftoppm`, both from poppler-utils on the server (the
+  Docker image has it); without them a PDF is listed but not read.
+  Vectorworks `.vwx` is not readable: in Vectorworks use *File › Export ›
+  Export Worksheet…* (XLSX or CSV) for equipment and instrument
+  worksheets, *Export PDF…* for sheet layers, and import those files.
 
 ## Inputs
 
@@ -247,7 +351,7 @@ shows what changes.
 | **Device / cable CSV** | any spreadsheet (headers like `name, kind, model, room, serial, ip` or `from_device, from_port, to_device, to_port, tag, type, length`) | one-shot: previewed as changes, then applied; the cable schedule CSV re-imports the same way. The Imports view offers **Devices / Cables templates** to download, fill in and re-upload; every row is validated (kind, status, medium, IP, MAC, VLAN, DMX range, dates, rooms, duplicates) and bad rows are listed by row and column and skipped. `kind` takes a vocabulary kind or a device type preset (`ups`, `pdu`, `network switch`, `copper patch panel`, `router`, `access point`, `server`, `nas`, `kvm`, `stagebox`, `dsp` …), which also brings the preset's ports |
 | **Rackula layouts** | a saved Rackula layout (`.Rackula.zip`, YAML or JSON) or a count.racku.la share link, sent to `POST /api/v2/projects/<name>/racks/import` (preview, then `apply`) | racks with width, form factor, numbering, start unit, row; devices with position, face, depth, colour, weight and power; blanks, shelves and cable managers as accessories, shelf contents in their cells; an unracked device with the same name is reused |
 | **NetBox device types** | a devicetype-library YAML file (`POST /api/v2/library/import/netbox`) | a global custom template: RU, depth, airflow, weight, power draw, part number, ports grouped from interfaces, console, power and front/rear ports; any template exports back as `GET /api/v2/library/<id>/netbox.yaml` |
-| **Floor plans** | PNG, JPG, SVG, PDF, Draw.io (`.drawio`, compressed or not), DXF (ASCII) | DXF layers and units, Draw.io shapes and edges; DWG needs DXF/PDF/SVG export or `FATHOM_ODA` |
+| **Floor plans** | PNG, JPG, SVG, PDF, Draw.io (`.drawio`, compressed or not), DXF (ASCII); or paste an image or SVG on the plan view (Ctrl+V / ⌘V, *Paste plan*) | DXF layers and units, Draw.io shapes and edges; DWG needs DXF/PDF/SVG export or `FATHOM_ODA`. *Annotate* adds text, sticky notes, images, boxes, circles, triangles, half circles, polygons and free drawing; *Layers* sets a grid (1 ft … 5 m) on a calibrated plan; both are kept with the plan and in its SVG/PNG/PDF export |
 
 Imports never overwrite what you typed: their results form an **overlay**
 (routes, labels, addresses, DMX rows, auto devices) shown in italics, which
@@ -348,8 +452,10 @@ discipline letter and a number, `A-001`, `V-003`). Tokens: `{D}`, `{disc}`,
 ```text
 $FATHOM_DATA/
   users.json  secret.key                     logins (fathom user …) and the session key
+  gallery.json                               project gallery folders (Home › Projects)
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
+  inventory/shelf.json                       the equipment shelf (items and their locations), shared by every project
   projects/<name>/project.json               the model (schema 2, with "revision")
   projects/<name>/project.v1.json            the original 0.2 file, kept once after migration
   projects/<name>/exports/<kind>/...         copies of imported exports
@@ -357,6 +463,9 @@ $FATHOM_DATA/
   projects/<name>/discovery-secrets.json     UniFi / SNMP / QRC credentials (mode 0600; excluded from the project file)
   projects/<name>/files/<att-id>/<file>      photos, documents, floor-plan sources and renders
   projects/<name>/history/                   index.jsonl, ops/<rev>.json, snap/<rev>.json
+  projects/<name>/shares.json                read-only share links; shares-revoked.json keeps the ones Make signed-in only revoked
+  projects/<name>/folder.json                the gallery folder the project is in
+  projects/<name>/access.json                present when the project is members only
   builds/<name>/<YYYY-MM-DD_HHMMSS>_<slug>/  build packages (below)
 ```
 
@@ -425,23 +534,26 @@ python -m fathom serve --open
 
 Module map: `vocab.py` (kinds, media, disciplines), `schema.py` (model v2,
 migration, ops, validation), `project.py` / `history.py` / `users.py`
-(storage, revisions, logins), `plugins.py` + `parsers/` (importers),
+(storage, revisions, logins), `gallery.py` (gallery folders, access summary,
+Make signed-in only), `plugins.py` + `parsers/` (importers),
 `merge.py` (0.2 merge + import overlay), `dedupe.py` (duplicate-device
-suggestions and merge plans), `library/` (templates; `library/rackula/catalog.json`
+suggestions and merge plans), `swap.py` (device swap / re-template plans), `library/` (templates; `library/rackula/catalog.json`
 is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
-settings), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
-`bom.py`, `qr.py`, `racks.py` (occupancy, collisions, accessories and
+settings), `shelf.py` (equipment shelf: items, locations, live
+allocations across projects), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+`bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
 page), `parsers/rackula.py` (Rackula layouts and share links),
 `parsers/netbox_devicetype.py` (NetBox device-type YAML both ways),
 `parsers/mini_yaml.py` (stdlib YAML subset), `dmx.py`, `patch.py`, `trace.py`, `search.py`,
 `markdown.py` (SOP wiki renderer + sanitizer),
-`assistant.py` / `llm.py`, `layout.py` / `render_html.py` / `render_svg.py`
+`assistant.py` / `llm.py`, `photo_import.py` (inventory from receipt and equipment photos through the configured model; opt-in), `doc_import.py` (documentation import: XLSX / CSV / text / PDF readers, table recognition, optional Helper reading with a single-use scoped consent; `llm/images.py` holds the shared destination, consent and image helpers), `layout.py` / `render_html.py` / `render_svg.py`
 (maps, viewer pages, public SOP pages with the "Report a problem" sheet, QR sheets, report sections),
-`export.py` (builds, offline SOP bundle), `server.py` (WSGI app),
+`export.py` (builds, offline SOP bundle), `patch_svg.py` + `patch_frames.py`
+(patch canvas SVG with rack cards and frames), `server.py` (WSGI app),
 `static/` (app). Samples: `samples/rrc-littleton` (0.2 project),
 `samples/campus-demo` (three rooms, audio/video/lighting, every importer),
 `samples/floorplans` (one file per supported format). `tools/rackula_catalog.py
@@ -465,11 +577,16 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/drawer.js`, `js/drawer-core.js`, `css/drawer.css` | inspector drawer: docked / sheet / full, Esc order, `sel`/`sec`/`drawer` |
 | `js/search.js`, `js/search-core.js`, `css/search.css` | search palette, categories, recents, targets |
 | `js/home.js`, `js/home-core.js`, `css/home.css` | Home view (launchpad) |
+| `js/home-gallery.js`, `js/home-gallery-core.js` | Home project gallery: folders, Move to, Make signed-in only, Who has access, Undo / Redo, trash |
 | `js/feedback.js`, `js/feedback-core.js`, `css/feedback.css` | skeleton, empty, error, confirm, stale and review states; bell notices |
 | `js/wizard.js`, `js/wizard-core.js`, `css/wizard.css` | step dialogs and bulk add from pasted rows |
+| `js/photo-import.js`, `js/photo-import-core.js`, `css/photo-import.css` | inventory import from photos: destination and consent, review and edit, apply (prefix `pi-`) |
+| `js/doc-import.js`, `js/doc-import-core.js`, `css/doc-import.css` | Imports › Import documentation: files, PDF pages and sheets, exact scope and consent for the Helper, select devices and connections, apply (prefix `di-`) |
+| `js/image-consent.js`, `js/image-consent-core.js` | shared destination banner, consent body, nonce and photo re-encoding for features that send files to the configured model |
 | `js/page-device.js`, `js/page-room.js`, `css/page-device.css`, `css/page-room.css` | device and room pages |
 | `js/page-rack.js`, `css/page-rack.css` | rack page: totals cards, elevation with faces / display / annotation, accessories table, export, QR, duplicate (prefix `rp-`) |
 | `js/patchview*.js`, `js/patchtable*.js`, `css/patchview.css`, `css/patchtable.css` | patch view and patch table |
+| `js/patch-frames-core.js` | patch canvas racks (rack cards with U slots, expand / drop ops), group frames, system tabs (pure; mirrored by `patch_frames.py`) |
 | `js/floorplan*.js`, `css/plan.css` | floor plans |
 | `js/rack-core.js` | rack geometry, accessories, shelves, totals and ops (pure) |
 | `js/rack-elevation.js`, `css/rack.css` | rack elevation: faces, images, annotations, accessories and shelf cells, drag and external drop, keys, block menu (prefix `rk-`) |
@@ -477,10 +594,12 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/rack-display.js`, `js/rack-display-core.js` | rack block colours, device images, annotations, airflow glyphs; template info from the library |
 | `js/rack-palette.js`, `js/rack-palette-core.js`, `css/rack-palette.css` | rack library palette (search, categories, favourites, recents; prefix `rpal-`) |
 | `js/rack-export.js`, `js/rack-export-core.js`, `css/rack-export.css` | rack export dialog: SVG, PNG 2×, print (prefix `rx-`) |
+| `js/ledwall.js`, `js/ledwall-core.js`, `css/ledwall.css` | LED wall form, grid / resolution preview, pixel map export (prefix `lw-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
+| `js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css` | equipment shelf view, item and location dialogs, place-from-shelf dialog (prefix `shf-`) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Discovery, SOPs |
-| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, presets, suggestions, assistant |
+| `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |
 | `dev/*.html`, `dev/*-harness.js`, `dev/fixture-gen.js`, `dev/fixture-v2.json` | harnesses (index at `/static/dev/index.html`): patchview, patchtable, floorplan, rack, schedules, datatable, explorer, entity, drawer, search, feedback, wizard, rack-palette, rack-export |
 
 Tests: `tests/test_*.py` (backend, `unittest`), `tests/js/*.test.mjs`
@@ -492,9 +611,9 @@ the DOM contracts, `dom.test.mjs`, `syntax.test.mjs` for ES2018,
 Chrome), `tests/test_search_kinds.py` (network hits, `status`), and the UI
 suites `tests/test_ui_*.py` on the shared helper `tests/_ui.py`: `shell`,
 `router` (the helper itself), `explorer`, `entity`, `datatable`, `drawer`,
-`search`, `home`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
-`sch`, `inv`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
-`rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`) and the
+`search`, `home`, `home_gallery`, `feedback`, `wizard`, the views (`pv`, `pt`, `fp`, `rk`,
+`sch`, `inv`, `shelf`, `pdev`, `proom`, `ins`, `adm`, `disc`, `sop`, `rack_palette`,
+`rack_export`, `rk_elev`, `rk_landing`, `rk_page`, `rk_regress`, `ledwall`) and the
 loading / empty / error states (`states_shell`, `states_entity`,
 `states_lists`, `states_canvas`, `states_admin`). UI suites skip without
 Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.
@@ -504,7 +623,11 @@ Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.
 - DWG is a closed format: export DXF, PDF or SVG, or configure the ODA File
   Converter. Binary DXF is not read; save ASCII DXF.
 - PDF floor plans need a rasterizer on the server (`apt install
-  poppler-utils`; the Docker image has it).
+  poppler-utils`; the Docker image has it); documentation import reads PDF
+  text with its `pdftotext`.
+- Vectorworks `.vwx` has no public specification and is not read: export
+  worksheets as XLSX or CSV (*Export Worksheet…*) and sheet layers as PDF,
+  then use Import documentation.
 - Waves session files (`.sprk`) are undocumented; the CSV fallback is the
   reliable path. The console CSV carries names, colours and patching, not
   gain, sends or inserts.
@@ -513,5 +636,8 @@ Chrome (`FATHOM_CHROME`); `FATHOM_UI_SHOTS=<dir>` saves screenshots.
   SCP, Videohub, Q-SYS QRC) are opt-in, read-only and limited to the hosts
   you list. There is no monitoring, no scheduled scan, no subnet sweep and
   no sACN / Art-Net polling; lighting data is still an import-from-dump path.
+- Members only is enforced by Fathom only: copies already downloaded,
+  exported or backed up stay readable, admins always see every project, and
+  with sign-in off it cannot be turned on.
 - Port counts of templates marked "not verified" come from general
   knowledge; check them against the datasheet.

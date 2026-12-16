@@ -437,6 +437,31 @@ def validate_template(t: Dict[str, Any]) -> List[str]:
 # -------------------------------------------------------- instantiation
 
 
+def with_port_counts(t: Dict[str, Any], counts: Any) -> Dict[str, Any]:
+    """Copy of ``t`` with ``{group: n}`` applied to its counted port groups (0 drops the group).
+
+    Unknown groups, named groups and non-integer counts are ignored; mirrors ``presets-core.presetPorts``.
+    """
+    if not isinstance(counts, dict) or not counts:
+        return t
+    out = copy.deepcopy(t)
+    ports: List[Dict[str, Any]] = []
+    for g in out.get("ports") or []:
+        n = counts.get(g.get("group")) if isinstance(g, dict) and not g.get("names") else None
+        if isinstance(n, bool) or not isinstance(n, int):
+            ports.append(g)
+            continue
+        if n < 1:
+            continue
+        g["count"] = min(n, 512)
+        if g["count"] == 1:
+            del g["count"]
+        g.pop("start", None)
+        ports.append(g)
+    out["ports"] = ports
+    return out
+
+
 def instantiate(t: Dict[str, Any], *, device_id: str, name: Optional[str] = None, room: str = "", count: Optional[int] = None) -> Dict[str, Any]:
     from ..vocab import kind_discipline
 

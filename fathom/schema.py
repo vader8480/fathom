@@ -15,6 +15,7 @@ import re
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .ledwall import led_wall_problems
 from .model import (
     DEFAULT_COLUMNS,
     DEFAULT_FOOTNOTE,
@@ -63,6 +64,14 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 }
 #: ``device.inventory.condition`` (fallback copy of ``vocab.CONDITIONS``, FR-INV-06)
 CONDITIONS: Tuple[str, ...] = ("new", "good", "fair", "poor", "broken")
+#: ``device.clock.role`` / ``device.network_tier`` (fallback copies of the vocab tables)
+CLOCK_ROLES: Tuple[str, ...] = ("leader", "follower", "internal", "external", "auto")
+NETWORK_TIERS: Tuple[str, ...] = ("core", "distribution", "access", "foh", "stage", "broadcast")
+REDUNDANCY_MODES: Tuple[str, ...] = ("primary", "primary_secondary", "switched")
+POE_CLASSES: Tuple[str, ...] = ("none", "af", "at", "bt")
+INVENTORY_MODES: Tuple[str, ...] = ("live", "draft")
+#: a custom network role (``device.network_tier`` outside ``NETWORK_TIERS``) is free text up to this length
+MAX_NETWORK_ROLE = 40
 #: ``device.short_code``: 8 chars, no 0 / 1 / I / O so codes survive handwriting and OCR (FR-INV-09)
 SHORT_CODE_ALPHABET: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 SHORT_CODE_RE = re.compile(r"^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
@@ -112,6 +121,7 @@ _FALLBACK_MEDIA = {
     "dmx": (_L, (_L,)), "rdm": (_L, (_L, _C)), "sacn": (_L, (_L, _N)), "artnet": (_L, (_L, _N)),
     "rs232": (_C, (_C,)), "rs422": (_C, (_C,)), "ir": (_C, (_C,)), "gpio": (_C, (_C,)), "osc": (_C, (_C, _N)),
     "midi": (_C, (_C,)), "timecode": (_C, (_C,)), "sync": ("other", (_C,)), "power": (_P, (_P,)), "power_dc": (_P, (_P,)),
+    "optocore": (_A, (_A, _V, _C)), "ultranet": (_A, (_A,)),
 }
 _FALLBACK_DISCIPLINES = {"audio": "A", "video": "V", "lighting": "L", "network": "N", "control": "C", "power": "P", "other": "X"}
 
@@ -1558,6 +1568,8 @@ def validate_doc(doc: Doc) -> List[Problem]:
             P.append(_prob("error", "bad_type", "settings", "settings/suggest_url", "suggest_url must be a string"))
         elif url and not re.match(r"^https?://[^\s/?#]+", url, re.I):
             P.append(_prob("error", "bad_enum", "settings", "settings/suggest_url", "suggest_url must be an http(s) URL"))
+    if settings.get("inventory_mode") not in (None, *INVENTORY_MODES):
+        P.append(_prob("error", "bad_enum", "settings", "settings/inventory_mode", f"inventory_mode must be one of {', '.join(INVENTORY_MODES)}"))
     if settings.get("scene") is not None and not isinstance(settings.get("scene"), str):
         P.append(_prob("error", "bad_type", "settings", "settings/scene", "scene must be a scene id string"))
 
@@ -1600,6 +1612,7 @@ def validate_doc(doc: Doc) -> List[Problem]:
         if target and target not in ids[coll]:
             P.append(_prob("error", "dangling_ref", ref, path, f"{ref}: {what} '{target}' does not exist"))
 
+    P.extend(_location_tree_problems(colls["locations"], ids["locations"]))
     for r in colls["rooms"]:
         ref = f"rooms/{r['id']}"
         dangling(ref, ref + "/venue", "venue", r.get("venue"), "venues")
@@ -1641,12 +1654,43 @@ def validate_doc(doc: Doc) -> List[Problem]:
             P.append(_prob("warning", "unknown_discipline", ref, ref + "/discipline", f"unknown discipline '{d['discipline']}'"))
         if d.get("status") not in (None, *STATUSES):
             P.append(_prob("error", "bad_enum", ref, ref + "/status", f"status must be one of {', '.join(STATUSES)}"))
+        tier = d.get("network_tier")
+        if tier is not None and (not isinstance(tier, str) or not tier.strip() or len(tier) > MAX_NETWORK_ROLE):
+            P.append(_prob("error", "bad_value", ref, ref + "/network_tier",
+                           f"network_tier must be one of {', '.join(NETWORK_TIERS)} or a custom role of 1-{MAX_NETWORK_ROLE} characters"))
+        inv_item = (d.get("inventory") or {}).get("item") if isinstance(d.get("inventory"), dict) else None
+        if inv_item is not None and (not isinstance(inv_item, str) or not inv_item.strip()):
+            P.append(_prob("error", "bad_type", ref, ref + "/inventory/item", "inventory.item must be a non-empty string"))
+        for f, allowed in (("redundancy", REDUNDANCY_MODES), ("poe", POE_CLASSES)):
+            if d.get(f) not in (None, *allowed):
+                P.append(_prob("error", "bad_enum", ref, f"{ref}/{f}", f"{f} must be one of {', '.join(allowed)}"))
+        vid = d.get("video")
+        if vid is not None and not isinstance(vid, dict):
+            P.append(_prob("error", "bad_type", ref, ref + "/video", "video must be an object"))
+        elif isinstance(vid, dict) and vid.get("frame_rate") is not None:
+            fr = vid["frame_rate"]
+            if isinstance(fr, bool) or not isinstance(fr, (int, float)) or not 0 < fr <= 1000:
+                P.append(_prob("error", "bad_value", ref, ref + "/video/frame_rate", "frame_rate must be a number of frames per second (0-1000)"))
+        clk = d.get("clock")
+        if clk is not None:
+            if not isinstance(clk, dict):
+                P.append(_prob("error", "bad_type", ref, ref + "/clock", "clock must be an object"))
+            else:
+                if clk.get("role") not in (None, *CLOCK_ROLES):
+                    P.append(_prob("error", "bad_enum", ref, ref + "/clock/role", f"clock role must be one of {', '.join(CLOCK_ROLES)}"))
+                sr = clk.get("sample_rate")
+                if sr is not None and (isinstance(sr, bool) or not isinstance(sr, int) or not 8000 <= sr <= 768000):
+                    P.append(_prob("error", "bad_value", ref, ref + "/clock/sample_rate", "sample_rate must be a whole number of Hz (8000-768000)"))
+                lat = clk.get("latency_ms")
+                if lat is not None and (isinstance(lat, bool) or not isinstance(lat, (int, float)) or not 0 < lat <= 1000):
+                    P.append(_prob("error", "bad_value", ref, ref + "/clock/latency_ms", "latency_ms must be a number of milliseconds (0-1000)"))
         rk = d.get("rack")
         if isinstance(rk, dict):
             for f, allowed in (("face", ("front", "rear")), ("side", ("full", "left", "right")), ("depth", ("full", "half"))):
                 if rk.get(f) not in (None, *allowed):
                     P.append(_prob("error", "bad_enum", ref, f"{ref}/rack/{f}", f"rack {f} must be one of {', '.join(allowed)}"))
         P.extend(_device_rack_field_problems(d, ref))
+        P.extend(led_wall_problems(d, ref))
         rt = d.get("routing")
         if isinstance(rt, dict) and rt.get("mode") not in (None, *ROUTING_MODES):
             P.append(_prob("error", "bad_enum", ref, ref + "/routing/mode", f"routing mode must be one of {', '.join(ROUTING_MODES)}"))
@@ -1763,6 +1807,8 @@ def validate_doc(doc: Doc) -> List[Problem]:
                 if isinstance(v, (int, float)) and not isinstance(v, bool) and not 0 <= v <= 1:
                     P.append(_prob("warning", "marker_out_of_bounds", ref, f"{ref}/markers/{j}/{k}", "marker outside the plan"))
         P.extend(_path_problems(f, ref))
+        P.extend(_annotation_problems(f, ref, ids["attachments"]))
+        P.extend(_grid_problems(f, ref))
     P.extend(_route_problems(colls))
     for a in colls["attachments"]:
         ref = f"attachments/{a['id']}"
@@ -1876,6 +1922,20 @@ PATH_KINDS: Tuple[str, ...] = ("tray", "catwalk", "trench", "conduit", "floor", 
 ROUTE_MODES: Tuple[str, ...] = ("auto", "manual")
 
 
+#: §4.3.11 floor-plan annotations; sizes and strokes are fractions of the plan's shorter side
+#: (pinned for JS and Python by tests/fixtures/annotation_contract.json)
+ANNOTATION_TYPES: Tuple[str, ...] = ("text", "note", "image", "box", "circle", "triangle", "halfcircle", "polygon", "draw")
+ANNOTATION_ROTATIONS: Tuple[int, ...] = (0, 90, 180, 270)
+#: §4.3.11 ``floorplan.grid`` cell size bounds (in its own unit, m or ft)
+GRID_MIN = 0.01
+GRID_MAX = 1000.0
+ANNOTATION_TEXT_SIZES: Dict[str, float] = {"s": 0.012, "m": 0.02, "l": 0.032, "xl": 0.05}
+ANNOTATION_STROKES: Dict[str, float] = {"thin": 0.002, "medium": 0.004, "thick": 0.008}
+ANNOTATION_NOTE_COLOR = "#f7d154"
+ANNOTATION_MARK_COLOR = "#e5484d"
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
 def _is_point(v: Any) -> bool:
     return (isinstance(v, (list, tuple)) and len(v) == 2
             and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in v))
@@ -1915,6 +1975,91 @@ def _path_problems(fp: Dict[str, Any], ref: str) -> List[Problem]:
             v = p.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
                 P.append(_prob("error", "bad_type", ref, f"{path}/{k}", f"{k} must be a number"))
+    return P
+
+
+def _annotation_problems(fp: Dict[str, Any], ref: str, attachments: Set[str]) -> List[Problem]:
+    """``floorplan.annotations[]`` (§4.3.11). Errors: not a list / not an object (``bad_type``),
+    missing, bad or duplicate id, unknown ``type``/``size``/``stroke`` (``bad_enum``), a non-number
+    coordinate (``bad_type``), a drawing without ≥ 2 points or a polygon without ≥ 3
+    (``annotation_bad_points``), a ``rotation`` other than 0/90/180/270 (``bad_enum``), a colour that
+    is not ``#rrggbb`` (``bad_type``), an image without ``attachment`` (``missing_field``).
+    Warnings: a position outside [0, 1] (``annotation_out_of_bounds``), an image whose attachment
+    does not exist (``dangling_ref``)."""
+    P: List[Problem] = []
+    anns = fp.get("annotations")
+    if anns is None:
+        return P
+    if not isinstance(anns, list):
+        return [_prob("error", "bad_type", ref, ref + "/annotations", "annotations must be a list")]
+    seen: Set[str] = set()
+    for j, a in enumerate(anns):
+        path = f"{ref}/annotations/{j}"
+        if not isinstance(a, dict):
+            P.append(_prob("error", "bad_type", ref, path, "annotation must be an object"))
+            continue
+        aid = a.get("id")
+        if not isinstance(aid, str) or not aid:
+            P.append(_prob("error", "missing_field", ref, path + "/id", "annotation needs an id"))
+        elif not ID_RE.match(aid):
+            P.append(_prob("error", "bad_id", ref, path + "/id", f"bad annotation id {aid!r}"))
+        elif aid in seen:
+            P.append(_prob("error", "duplicate_id", ref, path + "/id", f"duplicate annotation id {aid!r}"))
+        else:
+            seen.add(aid)
+        typ = a.get("type")
+        if typ not in ANNOTATION_TYPES:
+            P.append(_prob("error", "bad_enum", ref, path + "/type", f"annotation type must be one of {', '.join(ANNOTATION_TYPES)}"))
+            continue
+        if typ in ("draw", "polygon"):
+            pts = a.get("points")
+            need = 3 if typ == "polygon" else 2
+            if not isinstance(pts, list) or len(pts) < need or not all(_is_point(q) for q in pts):
+                what = "a polygon needs at least three" if typ == "polygon" else "a drawing needs at least two"
+                P.append(_prob("error", "annotation_bad_points", ref, path + "/points", f"{what} [x, y] number pairs"))
+            elif any(not (0 <= q[0] <= 1 and 0 <= q[1] <= 1) for q in pts):
+                P.append(_prob("warning", "annotation_out_of_bounds", ref, path + "/points", "drawing outside the plan"))
+        else:
+            for k in ("x", "y", "w", "h"):
+                v = a.get(k)
+                if v is None:
+                    continue
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    P.append(_prob("error", "bad_type", ref, f"{path}/{k}", f"{k} must be a number"))
+                elif k in ("x", "y") and not 0 <= v <= 1:
+                    P.append(_prob("warning", "annotation_out_of_bounds", ref, f"{path}/{k}", "annotation outside the plan"))
+        P += _typed_problems(a, ref, path, strs=("text", "attachment"))
+        P += _enum_problem(a, "size", tuple(ANNOTATION_TEXT_SIZES), ref, path, "annotation size")
+        P += _enum_problem(a, "stroke", tuple(ANNOTATION_STROKES), ref, path, "annotation stroke")
+        P += _enum_problem(a, "rotation", ANNOTATION_ROTATIONS, ref, path, "annotation rotation")
+        color = a.get("color")
+        if color is not None and not (isinstance(color, str) and _HEX_COLOR_RE.match(color)):
+            P.append(_prob("error", "bad_type", ref, path + "/color", "color must be #rrggbb"))
+        if a.get("fill") is not None and not isinstance(a.get("fill"), bool):
+            P.append(_prob("error", "bad_type", ref, path + "/fill", "fill must be true or false"))
+        if typ == "image":
+            att = a.get("attachment")
+            if not att:
+                P.append(_prob("error", "missing_field", ref, path + "/attachment", "an image annotation needs an attachment"))
+            elif isinstance(att, str) and att not in attachments:
+                P.append(_prob("warning", "dangling_ref", ref, path + "/attachment", f"{ref}: attachment '{att}' does not exist"))
+    return P
+
+
+def _grid_problems(fp: Dict[str, Any], ref: str) -> List[Problem]:
+    """``floorplan.grid`` (§4.3.11): ``null`` or ``{size, unit}`` with ``size`` in
+    [GRID_MIN, GRID_MAX] and ``unit`` m|ft; anything else is ``bad_type`` / ``bad_enum``."""
+    g = fp.get("grid")
+    if g is None:
+        return []
+    if not isinstance(g, dict):
+        return [_prob("error", "bad_type", ref, ref + "/grid", "grid must be an object or null")]
+    P = _enum_problem(g, "unit", ("m", "ft"), ref, ref + "/grid", "grid unit")
+    if g.get("unit") is None:
+        P.append(_prob("error", "missing_field", ref, ref + "/grid/unit", "grid needs a unit (m or ft)"))
+    size = g.get("size")
+    if not _is_num(size) or not GRID_MIN <= size <= GRID_MAX:
+        P.append(_prob("error", "bad_type", ref, ref + "/grid/size", f"grid size must be a number from {GRID_MIN:g} to {GRID_MAX:g}"))
     return P
 
 
@@ -2060,6 +2205,28 @@ def _problem_report_problems(colls: Dict[str, List[Dict[str, Any]]], ids: Dict[s
             P.append(_prob("warning", "dangling_link", ref, ref + "/page", f"{ref}: page '{r['page']}' does not exist"))
         if r.get("attachment") and r["attachment"] not in ids["attachments"]:
             P.append(_prob("warning", "dangling_link", ref, ref + "/attachment", f"{ref}: attachment '{r['attachment']}' does not exist"))
+    return P
+
+
+def _location_tree_problems(locs: List[Dict[str, Any]], loc_ids: Set[str]) -> List[Problem]:
+    """``locations[].parent`` nests locations: an unknown parent is a warning, a self/cyclic chain an error."""
+    P: List[Problem] = []
+    parent = {l["id"]: l.get("parent") for l in locs if l.get("parent") is not None}
+    for lid, par in parent.items():
+        ref = f"locations/{lid}"
+        if not isinstance(par, str) or not par:
+            P.append(_prob("error", "bad_type", ref, ref + "/parent", "parent must be a location id"))
+        elif par not in loc_ids:
+            P.append(_prob("warning", "dangling_link", ref, ref + "/parent", f"{ref}: parent location '{par}' does not exist"))
+    for lid in parent:
+        seen = {lid}
+        cur = parent.get(lid)
+        while isinstance(cur, str) and cur in parent:
+            if cur in seen:
+                P.append(_prob("error", "bad_value", f"locations/{lid}", f"locations/{lid}/parent", "location parents form a loop"))
+                break
+            seen.add(cur)
+            cur = parent.get(cur)
     return P
 
 
@@ -2370,11 +2537,12 @@ def _arr(item: Dict[str, Any]) -> Dict[str, Any]:
 _PORT = _obj({
     "id": _ID, "name": _STR, "dir": {"type": "string", "enum": list(PORT_DIRS)}, "medium": _STR, "connector": _STR,
     "group": _STR, "index": _INT, "channels": _INT, "label": _STR, "note": _STR,
+    "fields": {"type": "object", "additionalProperties": _STR},
     "origin": {"type": "string", "enum": ["template", "declared", "link", "user"]},
 }, ("id", "name", "dir", "medium"))
 _INTERFACE = _obj({
     "id": _ID, "role": {"type": "string", "enum": ["primary", "secondary", "control", "management", "media"]},
-    "ip": _STR, "prefix": _INT, "gateway": _STR, "vlan": _INT, "mac": _STR, "hostname": _STR, "dhcp": _BOOL,
+    "ip": _STR, "prefix": _INT, "gateway": _STR, "vlan": _INT, "mac": _STR, "hostname": _STR, "dns": _STR, "dhcp": _BOOL,
     "protocol": _STR, "network": _STR, "switch": _STR, "switch_port": _STR, "port": _STR, "note": _STR,
 }, ("id",))
 _CHANNEL = _obj({
@@ -2394,6 +2562,14 @@ _PATH = _obj({
     "id": _ID, "name": _STR, "kind": {"type": "string", "enum": list(PATH_KINDS)}, "points": {"type": "array", "items": _POINT, "minItems": 2},
     "color": _STR, "elevation_m": _NUM, "note": _STR,
 }, ("id", "points"))
+#: §4.3.11 annotation on a floor plan (FR-PLAN-18)
+_ANNOTATION = _obj({
+    "id": _ID, "type": {"type": "string", "enum": list(ANNOTATION_TYPES)}, "x": _NUM, "y": _NUM, "w": _NUM, "h": _NUM,
+    "points": {"type": "array", "items": _POINT, "minItems": 2}, "text": _STR,
+    "size": {"type": "string", "enum": list(ANNOTATION_TEXT_SIZES)}, "color": {"type": "string", "pattern": _HEX_COLOR_RE.pattern},
+    "stroke": {"type": "string", "enum": list(ANNOTATION_STROKES)}, "fill": _BOOL, "attachment": _STR,
+    "rotation": {"type": "integer", "enum": list(ANNOTATION_ROTATIONS)},
+}, ("id", "type"))
 #: §4.3.10 advisory route of a cable / bundle on one plan (FR-PLAN-15)
 _ROUTE = _obj({
     "plan": _ID, "points": _arr(_POINT), "via": _arr(_ID), "slack_m": _NUM, "drop_m": _NUM,
@@ -2415,8 +2591,10 @@ JSON_SCHEMA: Dict[str, Any] = {
             "default_room": _STR, "units": {"type": "string", "enum": ["metric", "imperial"]}, "cable_tag_pattern": _STR,
             "currency": _STR, "public_url": _STR, "autosave": _BOOL, "problem_email": _STR, "short_codes": _BOOL,
             "locked": _BOOL, "locked_by": _STR, "locked_at": _STR, "suggest_url": _STR, "scene": _STR,
+            "inventory_mode": {"type": "string", "enum": list(INVENTORY_MODES)},
             "labels": _obj({"cols": _INT, "rows": _INT, "width_in": _NUM, "height_in": _NUM, "page": {"type": "string", "enum": ["letter", "a4"]}}),
             "assistant": _obj({"llm": _BOOL}),
+            "patch_columns": _obj({"in": _arr(_obj({"id": _STR, "label": _STR}, ("id",))), "out": _arr(_obj({"id": _STR, "label": _STR}, ("id",)))}),
         }),
         "media": {"type": "object", "additionalProperties": {"type": "object"}},
         "venues": _arr(_obj({"id": _ID, "name": _STR, "address": _STR, "notes": _STR, "order": _INT}, ("id", "name"))),
@@ -2426,7 +2604,8 @@ JSON_SCHEMA: Dict[str, Any] = {
             "flow": _obj({
                 "title": _STR, "intro": _STR, "footnote": _STR, "system": _STR,
                 "columns": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "spine", "right"]}}, ("id",))),
-                "groups": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "right"]}, "note": _STR, "order": _INT}, ("id",))),
+                "groups": _arr(_obj({"id": _STR, "label": _STR, "side": {"type": "string", "enum": ["left", "right"]}, "note": _STR, "order": _INT,
+                                     "frame": _BOOL}, ("id",))),
                 "spine": _obj({"label": _STR, "show": _BOOL}),
                 "options": {"type": "object"},
                 "extra_cards": _arr(_obj({"id": _ID, "device": _ID, "seq": _INT}, ("id", "device"))),
@@ -2435,13 +2614,14 @@ JSON_SCHEMA: Dict[str, Any] = {
         "systems": _arr(_obj({"id": _ID, "room": _ID, "discipline": _STR, "name": _STR, "notes": _STR}, ("id", "room", "discipline", "name"))),
         "locations": _arr(_obj({"id": _ID, "name": _STR, "venue": _STR, "room": _STR,
                                 "kind": {"type": "string", "enum": ["booth", "stage", "rack_room", "storage", "catwalk", "closet", "other"]},
-                                "notes": _STR}, ("id", "name"))),
+                                "notes": _STR, "temporary": _BOOL, "due": _STR, "parent": _STR}, ("id", "name"))),
         "racks": _arr(_obj({"id": _ID, "name": _STR, "room": _STR, "location": _STR, "units": {"type": "integer", "minimum": 1, "maximum": 60},
                             "numbering": {"type": "string", "enum": ["bottom_up", "top_down"]}, "faces": _STRS, "depth_mm": _NUM,
                             "order": _INT, "notes": _STR, "width_in": {"type": "integer", "enum": list(RACK_WIDTHS)},
                             "form_factor": {"type": "string", "enum": list(RACK_FORM_FACTORS)},
                             "start_u": {"type": "integer", "minimum": 0}, "weight_kg": _KG, "max_load_kg": _KG,
-                            "power_limit_w": _KG, "row": _STR, "items": _arr(_RACK_ITEM)}, ("id", "name", "units"))),
+                            "power_limit_w": _KG, "row": _STR, "items": _arr(_RACK_ITEM),
+                            "patch": _obj({"x": _NUM, "y": _NUM, "collapsed": _BOOL})}, ("id", "name", "units"))),
         "networks": _arr(_obj({"id": _ID, "name": _STR, "vlan": {"type": "integer", "minimum": 1, "maximum": 4094}, "subnet": _STR,
                                "gateway": _STR, "protocol": _STR, "dhcp_range": _STR, "notes": _STR}, ("id", "name"))),
         "devices": _arr(_obj({
@@ -2449,6 +2629,15 @@ JSON_SCHEMA: Dict[str, Any] = {
             "template": _STR, "manufacturer": _STR, "model": _STR, "code": _STR, "sub": _STR, "lines": _STRS, "brand": _STR,
             "count": _INT, "suffix": _STR, "icon": _STR, "note": _STR, "aliases": _STRS, "dante": _BOOL, "dante_name": _STR,
             "status": _STATUS, "tags": _STRS, "weight_kg": _KG, "power_w": _KG,
+            "clock": _obj({"role": {"type": "string", "enum": list(CLOCK_ROLES)}, "source": _STR,
+                           "sample_rate": {"type": "integer", "minimum": 8000, "maximum": 768000},
+                           "latency_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}}),
+            "network_tier": {"type": "string", "minLength": 1, "maxLength": MAX_NETWORK_ROLE,
+                             "description": "one of NETWORK_TIERS or a custom role"},
+            "redundancy": {"type": "string", "enum": list(REDUNDANCY_MODES)},
+            "poe": {"type": "string", "enum": list(POE_CLASSES)},
+            "video": _obj({"resolution": _STR, "frame_rate": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+                           "reference": _STR, "color_space": _STR}),
             "routing": _obj({"mode": {"type": "string", "enum": list(ROUTING_MODES)}, "map": _arr(_arr(_STR))}),
             "ports": _arr(_PORT),
             "flow": _obj({"group": _STR, "column": _STR, "order": _INT, "seq": _INT, "show": _BOOL}),
@@ -2458,16 +2647,22 @@ JSON_SCHEMA: Dict[str, Any] = {
                           "shelf": _STR, "slot": {"type": "integer", "minimum": 0}, "color": _STR,
                           "image_front": _STR, "image_rear": _STR}),
             "inventory": _obj({"serial": _STR, "asset_tag": _STR, "firmware": _STR, "purchase_date": _STR, "warranty_until": _STR,
-                               "vendor": _STR, "cost": _NUM, "currency": _STR, "po": _STR, "notes": _STR,
+                               "vendor": _STR, "cost": _NUM, "currency": _STR, "po": _STR, "notes": _STR, "item": _STR,
                                "condition": {"type": "string", "enum": list(CONDITIONS)},
                                "fields": {"type": "object", "additionalProperties": _STR, "maxProperties": MAX_CUSTOM_FIELDS}}),
             "container": _ID,
             "short_code": {"type": "string", "pattern": SHORT_CODE_RE.pattern},
             "interfaces": _arr(_INTERFACE),
             "dmx": _obj({"universe": _INT, "address": _INT, "footprint": _INT, "mode": _STR, "channel": _STR,
-                         "protocol": {"type": "string", "enum": ["dmx", "sacn", "artnet"]}, "port": _STR}),
+                         "protocol": {"type": "string", "enum": ["dmx", "sacn", "artnet"]}, "port": _STR, "controller": _STR}),
             "channels": _arr(_CHANNEL),
             "channel_links": _arr(_CHANNEL_LINK),
+            "led_wall": _obj({
+                "columns": _INT, "rows": _INT,
+                "panel": _obj({"model": _STR, "manufacturer": _STR, "px_w": _INT, "px_h": _INT, "width_mm": _NUM, "height_mm": _NUM,
+                               "power_max_w": _NUM, "power_typ_w": _NUM, "weight_kg": _NUM}, ("px_w", "px_h")),
+                "canvas": _obj({"width": _INT, "height": _INT, "x": _INT, "y": _INT}),
+            }, ("columns", "rows", "panel")),
         }, ("id", "name", "kind", "ports"))),
         "cables": _arr(_obj({
             "id": _ID, "from": _ENDPOINT, "to": _ENDPOINT, "medium": _STR, "tag": _STR, "type": _STR, "length_m": _NUM,
@@ -2492,6 +2687,9 @@ JSON_SCHEMA: Dict[str, Any] = {
             "units": {"type": "object"},
             "markers": _arr(_obj({"device": _STR, "x": _NUM, "y": _NUM, "rotation": _NUM, "label": _STR}, ("device", "x", "y"))),
             "paths": _arr(_PATH),
+            "annotations": _arr(_ANNOTATION),
+            "grid": {"type": ["object", "null"], "properties": {"size": {"type": "number", "minimum": GRID_MIN, "maximum": GRID_MAX},
+                                                              "unit": {"type": "string", "enum": ["m", "ft"]}}},
             "order": _INT, "notes": _STR,
         }, ("id", "name", "room", "source", "image"))),
         "attachments": _arr(_obj({

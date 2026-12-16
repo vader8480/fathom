@@ -1,0 +1,136 @@
+{
+  "id": "behringer-x32-rack",
+  "manufacturer": "Behringer",
+  "model": "X32 Rack",
+  "name": "X32 Rack",
+  "kind": "console",
+  "brand": "behringer",
+  "ru": 3,
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 16
+    },
+    {
+      "group": "Talkback In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F"
+    },
+    {
+      "group": "Aux In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "TRS 1/4\"",
+      "count": 6
+    },
+    {
+      "group": "RCA In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "RCA",
+      "names": [
+        "L",
+        "R"
+      ]
+    },
+    {
+      "group": "XLR Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 8
+    },
+    {
+      "group": "Aux Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\"",
+      "count": 6
+    },
+    {
+      "group": "RCA Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "RCA",
+      "names": [
+        "L",
+        "R"
+      ]
+    },
+    {
+      "group": "Monitor Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\"",
+      "names": [
+        "L",
+        "R"
+      ]
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    },
+    {
+      "group": "AES50",
+      "dir": "io",
+      "medium": "aes50",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 48
+    },
+    {
+      "group": "Card Slot",
+      "dir": "io",
+      "medium": "other",
+      "channels": 32
+    },
+    {
+      "group": "ULTRANET",
+      "dir": "out",
+      "medium": "ultranet",
+      "connector": "RJ45",
+      "channels": 16
+    },
+    {
+      "group": "MIDI",
+      "dir": "io",
+      "medium": "midi",
+      "connector": "DIN5",
+      "names": [
+        "In",
+        "Out"
+      ]
+    },
+    {
+      "group": "Ethernet",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45"
+    },
+    {
+      "group": "USB",
+      "dir": "io",
+      "medium": "usb",
+      "connector": "USB-A"
+    }
+  ],
+  "tags": [
+    "console",
+    "aes50"
+  ],
+  "source_url": "https://www.behringer.com/en/products/0604-AAA",
+  "notes": "Phones (stereo) and USB-A are on the front panel; Ethernet is for remote control. ULTRANET is Behringer's 16-channel personal-monitor link on RJ45 (no power supplied), medium 'ultranet'."
+}

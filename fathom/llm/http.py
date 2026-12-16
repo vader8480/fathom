@@ -51,13 +51,15 @@ def _secrets(headers: Dict[str, str]) -> List[str]:
     return out
 
 
-def _request(method: str, url: str, body: Optional[Dict[str, Any]], headers: Dict[str, str], timeout: Optional[float]) -> urllib.request.Request:
+def _request(method: str, url: str, body: Optional[Dict[str, Any]], headers: Dict[str, str], timeout: Optional[float],
+             max_request: Optional[int] = None) -> urllib.request.Request:
     check_url(url)
     data = None
+    cap = int(max_request or MAX_REQUEST)
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        if len(data) > MAX_REQUEST:
-            raise LLMError("LLM request body larger than %d MB" % (MAX_REQUEST // (1024 * 1024)), code="too_large")
+        if len(data) > cap:
+            raise LLMError("LLM request body larger than %d MB" % (cap // (1024 * 1024)), code="too_large")
     h = {"User-Agent": USER_AGENT}
     h.update(headers or {})
     return urllib.request.Request(url, data=data, headers=h, method=method)
@@ -110,15 +112,17 @@ def _read(resp: Any, secrets: List[str]) -> Tuple[int, Dict[str, Any]]:
     return status, data
 
 
-def post_json(url: str, body: Dict[str, Any], headers: Dict[str, str], timeout: Optional[float] = None) -> Tuple[int, Dict[str, Any]]:
+def post_json(url: str, body: Dict[str, Any], headers: Dict[str, str], timeout: Optional[float] = None,
+              max_request: Optional[int] = None) -> Tuple[int, Dict[str, Any]]:
     """``(status, parsed_body)``; non-JSON bodies come back as ``{"_text": first 500 chars}``.
 
     Transport failures (bad URL, DNS, refused, timeout, oversize) raise ``LLMError``;
     HTTP error statuses are returned so the provider can turn them into a
-    redacted ``LLMError`` with the upstream message.
+    redacted ``LLMError`` with the upstream message. ``max_request`` raises the
+    body cap (image requests, ``base.MAX_IMAGE_REQUEST``).
     """
     secrets = _secrets(headers)
-    req = _request("POST", url, body, headers, timeout)
+    req = _request("POST", url, body, headers, timeout, max_request)
     return _read(_open(req, timeout, secrets), secrets)
 
 

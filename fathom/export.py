@@ -264,6 +264,7 @@ def _nav(doc: Doc, sel: List[str], current: str, prefix: str) -> Dict[str, Any]:
             {"label": "Patch table", "url": f"{prefix}rooms/{current}/patch.html"},
             {"label": "Cable labels", "url": f"{prefix}cable-labels.html"},
             {"label": "Device labels", "url": f"{prefix}device-labels.html"},
+            {"label": "Device labels (Avery 5160)", "url": f"{prefix}device-labels-avery-5160.html"},
             {"label": "Report", "url": f"{prefix}report.html"},
         ],
     }
@@ -382,7 +383,9 @@ def _write_package(doc: Doc, project_dir: Path, run_dir: Path, *, state: str, ro
     extra_css: List[str] = []
     if patch_table is not None and patch_table_csv is not None:
         try:
-            _write(run_dir / "patch-table.csv", patch_table_csv(_call(patch_table, fdoc, overlay)))
+            custom_columns = _optional("patch", "custom_columns")
+            cols = custom_columns(doc) if custom_columns is not None else None
+            _write(run_dir / "patch-table.csv", patch_table_csv(_call(patch_table, fdoc, overlay), cols) if cols else patch_table_csv(_call(patch_table, fdoc, overlay)))
         except Exception as exc:
             notes.append(f"patch-table.csv: {type(exc).__name__}: {exc}; fallback used")
             _write(run_dir / "patch-table.csv", cab_mod.to_csv(_fallback_patch_schedule(fdoc)))
@@ -407,9 +410,11 @@ def _write_package(doc: Doc, project_dir: Path, run_dir: Path, *, state: str, ro
     try:
         from . import labels as lab_mod
 
-        _write(run_dir / "device-labels.html", lab_mod.label_sheet_html(sdoc, lab_mod.select_devices(sdoc), lab_mod.DEFAULT_PRESET, base_url=base, project=name))
+        lab_devs = lab_mod.select_devices(sdoc)
+        _write(run_dir / "device-labels.html", lab_mod.label_sheet_html(sdoc, lab_devs, lab_mod.DEFAULT_PRESET, base_url=base, project=name))
+        _write(run_dir / "device-labels-avery-5160.html", lab_mod.label_sheet_html(sdoc, lab_devs, "avery-5160", base_url=base, project=name))
     except Exception as exc:
-        notes.append(f"device-labels.html: {type(exc).__name__}: {exc}")
+        notes.append(f"device-labels: {type(exc).__name__}: {exc}")
     ips = net_mod.ip_schedule(fdoc, overlay)
     _write(run_dir / "ip-schedule.csv", cab_mod.to_csv(ips))
     sections["IP schedule"] = _html_table(ips)

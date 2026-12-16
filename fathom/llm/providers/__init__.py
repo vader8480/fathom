@@ -29,7 +29,8 @@ def make(config: Dict[str, Any]) -> Provider:
 
 def catalog() -> List[Dict[str, Any]]:
     return [{"id": cls.id, "label": cls.label, "default_base_url": cls.default_base_url, "needs_key": bool(cls.needs_key),
-             "lists_models": bool(cls.lists_models), "presets": dict(cls.presets), "apis": list(cls.apis)} for cls in PROVIDERS.values()]
+             "lists_models": bool(cls.lists_models), "presets": dict(cls.presets), "apis": list(cls.apis),
+             "supports_images": bool(cls.supports_images)} for cls in PROVIDERS.values()]
 
 
 __all__ = ["PRESETS", "PROVIDERS", "AnthropicProvider", "OpenAICompatProvider", "OpenAIProvider", "XAIProvider", "catalog", "make"]

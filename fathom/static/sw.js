@@ -5,7 +5,7 @@
  * own runtime cache, which outlives VERSION bumps. */
 'use strict';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.4';
 const SHELL_CACHE = 'fathom-shell-' + VERSION;
 const PAGES_CACHE = 'fathom-pages-' + VERSION;
 const IMAGES_CACHE = 'fathom-images-1';
@@ -14,7 +14,7 @@ const NETWORK_TIMEOUT_MS = 3000;
 const PRECACHE = [
   './', 'static/app.html', 'static/login.html', 'static/css/app.css', 'static/css/patchview.css', 'static/css/plan.css',
   'static/js/app.js', 'static/js/api.js', 'static/js/model-core.js', 'static/js/inspector.js', 'static/js/assistant-ui.js',
-  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js',
+  'static/js/patchtable.js', 'static/js/patchtable-core.js', 'static/js/patchview.js', 'static/js/patchview-core.js', 'static/js/patch-frames-core.js',
   'static/js/floorplan.js', 'static/js/floorplan-core.js', 'static/js/rack.js', 'static/js/rack-core.js',
   'static/js/schedules.js', 'static/js/inventory.js', 'static/js/views-admin.js', 'static/js/presets-core.js', 'static/js/suggest-ui.js',
   'static/js/views-sop.js', 'static/css/sop.css', 'static/js/console-core.js', 'static/js/trace-ui.js', 'static/css/trace.css',
@@ -23,7 +23,7 @@ const PRECACHE = [
   'static/js/router-core.js', 'static/js/dom.js', 'static/js/explorer.js', 'static/js/explorer-core.js',
   'static/js/entity-header.js', 'static/js/entity-core.js', 'static/js/datatable.js', 'static/js/datatable-core.js',
   'static/js/drawer.js', 'static/js/drawer-core.js', 'static/js/search.js', 'static/js/search-core.js',
-  'static/js/home.js', 'static/js/home-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
+  'static/js/home.js', 'static/js/home-core.js', 'static/js/cache-core.js', 'static/js/home-gallery.js', 'static/js/home-gallery-core.js', 'static/js/feedback.js', 'static/js/feedback-core.js',
   'static/js/wizard.js', 'static/js/wizard-core.js', 'static/js/page-device.js', 'static/js/page-room.js',
   'static/js/page-rack.js', 'static/js/views-discovery.js', 'static/js/merge-ui.js',
   'static/js/tour.js', 'static/css/tour.css', 'static/js/improve-ui.js', 'static/js/scenes.js', 'static/css/scenes.css',
@@ -36,7 +36,13 @@ const PRECACHE = [
   'static/js/rack-elevation.js', 'static/js/rack-display.js', 'static/js/rack-display-core.js',
   'static/js/rack-palette.js', 'static/js/rack-palette-core.js', 'static/js/rack-export.js', 'static/js/rack-export-core.js',
   'static/css/rack-toolbar.css', 'static/css/rack-palette.css', 'static/css/rack-export.css', 'static/css/page-rack.css',
-  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css'
+  'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css',
+  'static/js/swap-ui.js', 'static/js/swap-core.js', 'static/css/swap.css',
+  'static/js/photo-import.js', 'static/js/photo-import-core.js', 'static/css/photo-import.css',
+  'static/js/shelf.js', 'static/js/shelf-core.js', 'static/js/shelf-place.js', 'static/css/shelf.css',
+  'static/js/doc-import.js', 'static/js/doc-import-core.js', 'static/css/doc-import.css',
+  'static/js/image-consent.js', 'static/js/image-consent-core.js',
+  'static/js/ledwall.js', 'static/js/ledwall-core.js', 'static/css/ledwall.css'
 ];
 
 const SCOPE = new URL(self.registration ? self.registration.scope : self.location.href);
@@ -87,11 +93,27 @@ function markOffline(resp) {
   });
 }
 
+// Members-only responses (X-Fathom-Restricted) are never stored, and a 401 / 403 / 404 drops what was
+// stored for that URL, so lost access does not linger in the offline copy (FR-ACC-05).
+function restricted(resp) {
+  return !!(resp && resp.headers && resp.headers.get('X-Fathom-Restricted') === '1');
+}
+
+function forget(request, resp) {
+  if (resp && (resp.status === 401 || resp.status === 403 || resp.status === 404)) {
+    caches.open(PAGES_CACHE).then(function (c) { return c.delete(request, { ignoreVary: true }); }).catch(function () {});
+  }
+}
+
 function networkFirst(request, cacheName, timeoutMs, offlineHeader) {
   const net = fetch(request).then(function (resp) {
-    if (resp && resp.ok && resp.type !== 'opaqueredirect') {
+    if (resp && resp.ok && resp.type !== 'opaqueredirect' && !restricted(resp)) {
       const copy = resp.clone();
       caches.open(cacheName).then(function (c) { return c.put(request, copy); }).catch(function () {});
+    } else if (restricted(resp)) {
+      caches.open(cacheName).then(function (c) { return c.delete(request, { ignoreVary: true }); }).catch(function () {});
+    } else {
+      forget(request, resp);
     }
     return resp;
   });
@@ -162,6 +184,7 @@ self.addEventListener('message', function (event) {
       const target = abs(String(u));
       return fetch(target, { credentials: 'same-origin' }).then(function (resp) {
         if (!resp.ok) throw new Error(String(resp.status));
+        if (restricted(resp)) throw new Error('members only');
         ok += 1;
         return cache.put(target, resp);
       }).catch(function () { failed.push(u); });

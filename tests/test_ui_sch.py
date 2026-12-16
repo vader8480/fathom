@@ -455,7 +455,7 @@ class SchedulesUi(UiCase):
                 pg.wait_for("!!document.querySelector('.sch-labelbar #sch-state') && !!document.querySelector('.sch-devlabels')")
                 self.assertTrue(shown(pg, ".sch-devlabels"), "the section renders in the Labels tab")
                 self.assertEqual(pg.js("document.querySelector('.sch-devlabels h3').textContent"), "Device labels")
-                pg.wait_for("document.querySelectorAll('#sch-dl-preset option').length === 7")
+                pg.wait_for("document.querySelectorAll('#sch-dl-preset option').length === 8")
                 opts = pg.js("Array.prototype.map.call(document.querySelectorAll('#sch-dl-preset option'), function (o) { return [o.value, o.textContent]; })")
                 self.assertEqual([o[0] for o in opts], [p["id"] for p in presets["presets"]], "one option per preset, server order")
                 self.assertEqual(opts[0][1], "1\u2033 \u00d7 0.5\u2033 die-cut \u2014 25.4\u00d712.7 mm", "<label> — <w>×<h> mm")
@@ -527,7 +527,7 @@ class SchedulesUi(UiCase):
     def test_device_labels_selection_survives_rerender(self):
         with self.open(CAMPUS + "schedules/labels", "d") as pg:
             view_ready(pg)
-            pg.wait_for("document.querySelectorAll('#sch-dl-preset option').length === 7")
+            pg.wait_for("document.querySelectorAll('#sch-dl-preset option').length === 8")
             pg.js("var s = document.getElementById('sch-dl-preset'); s.value = 'm511-1x1'; s.dispatchEvent(new Event('change', {bubbles: true})); 1")
             pg.js("var s = document.getElementById('sch-dl-scope'); s.value = 'selected'; s.dispatchEvent(new Event('change', {bubbles: true})); 1")
             pg.wait_for("document.querySelectorAll('#sch-dl-list li[data-pick]').length > 0")
@@ -545,8 +545,49 @@ class SchedulesUi(UiCase):
             rows_ready(pg, "ip")
             self.assertFalse(pg.js("!!document.querySelector('.sch-devlabels')"))
             pg.click("#sch-tab-labels")
-            pg.wait_for("!!document.querySelector('.sch-devlabels') && document.querySelectorAll('#sch-dl-preset option').length === 7")
+            pg.wait_for("!!document.querySelector('.sch-devlabels') && document.querySelectorAll('#sch-dl-preset option').length === 8")
             self.assertEqual(pg.js("document.getElementById('sch-dl-preset').value"), "m511-1x1")
+
+    def test_device_labels_avery_sheet(self):
+        for size in ("d", "m"):
+            with self.subTest(size=size), self.open(CAMPUS + "schedules/labels", size) as pg:
+                self.assertEqual(pg.smoke["errors"], [])
+                view_ready(pg)
+                pg.wait_for("document.querySelectorAll('#sch-dl-preset option').length === 8")
+                groups = pg.js("""Array.prototype.map.call(document.querySelectorAll('#sch-dl-preset optgroup'), function (g) {
+                  return [g.label, g.querySelectorAll('option').length]; })""")
+                self.assertEqual(groups, [["Brady M511 cartridges", 7], ["Sheet labels (laser / inkjet)", 1]], "FR-QR-07: grouped by printer")
+                self.assertFalse(shown(pg, ".sch-dl-start"), "no start position for cartridges")
+                self.assertIn("Brady", pg.js("document.querySelector('.sch-dl-note').textContent"))
+                pg.js("var s = document.getElementById('sch-dl-preset'); s.value = 'avery-5160'; s.dispatchEvent(new Event('change', {bubbles: true})); 1")
+                pg.wait_for("!document.querySelector('.sch-dl-start').hidden")
+                self.assertEqual(pg.js("document.getElementById('sch-dl-start').max"), "30")
+                self.assertIn("Avery 5160 / Avery 8160", pg.js("document.querySelector('.sch-dl-note').textContent"))
+                for el_id in ("sch-dl-preview", "sch-dl-zip", "sch-dl-csv"):
+                    self.assertIn("preset=avery-5160", self._dl_href(pg, el_id))
+                    self.assertNotIn("skip=", self._dl_href(pg, el_id), "start 1: nothing skipped")
+                pg.js("""(function () { var i = document.getElementById('sch-dl-start'); i.value = '5';
+                  i.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+                pg.wait_for("document.getElementById('sch-dl-preview').getAttribute('href').indexOf('skip=4') > 0")
+                self.assertIn("skip=4", self._dl_href(pg, "sch-dl-zip"))
+                self.assertNotIn("skip=", self._dl_href(pg, "sch-dl-csv"), "the CSV has no layout")
+                self.assertIn("4 left empty", pg.js("document.getElementById('sch-dl-start-hint').textContent"))
+                page = pg.js("fetch(document.getElementById('sch-dl-preview').getAttribute('href')).then(function (r) { return r.status + ' ' + r.headers.get('Content-Type'); })")
+                html = pg.js("fetch(document.getElementById('sch-dl-preview').getAttribute('href')).then(function (r) { return r.text(); })")
+                self.assertIn('data-skip="4"', html, "the preview link resolves with the skip")
+                self.assertIn('data-slot="5"', html)
+                self.assertTrue(page.startswith("200 text/html"), page)
+                if size == "m":
+                    self.assertLessEqual(pg.page_hscroll(), 0)
+                    hh = pg.js("Math.round(document.getElementById('sch-dl-start').getBoundingClientRect().height)")
+                    self.assertGreaterEqual(hh, 44)
+                else:
+                    self.assertGreaterEqual(pg.js("Math.round(document.getElementById('sch-dl-start').getBoundingClientRect().height)"), 40)
+                pg.shot("schedules-labels-avery-%s" % size)
+                # back to a cartridge: the start input hides and the links drop skip
+                pg.js("var s = document.getElementById('sch-dl-preset'); s.value = 'm511-1x1'; s.dispatchEvent(new Event('change', {bubbles: true})); 1")
+                pg.wait_for("document.querySelector('.sch-dl-start').hidden")
+                self.assertNotIn("skip=", self._dl_href(pg, "sch-dl-preview"))
 
     # ------------------------------------------------------------ harness
 

@@ -424,6 +424,53 @@ span.inv-planned { color: var(--accent, #8ea2ff); border-style: dashed; }
 .inv-uploadrow, .inv-formrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .inv-formrow { margin-top: 14px; justify-content: flex-end; }
 
+/* ------------------------------------------------------- annotations */
+/* Drawn in plan pixels inside .fp-world, so they zoom with the plan (and match plan_svg). */
+.fp-annos, .fp-an-imgs, .fp-an-texts, .fp-ansel { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; }
+.fp-an-shapes { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fp-grid { position: absolute; left: 0; top: 0; pointer-events: none; }
+.fp-gridline { fill: none; stroke: #3e8ef7; stroke-opacity: .45; }
+.fp-pathdraft-pt.fp-anclose { fill: #fff; stroke: var(--accent, #8ea2ff); stroke-width: 3px; }
+.fp-gridrow { display: flex; align-items: center; gap: 8px; }
+.fp-gridrow select { min-height: 32px; }
+.fp-anno { outline: none; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+.fp-an-img, .fp-an-text, .fp-an-note { position: absolute; pointer-events: auto; box-sizing: border-box; }
+.fp-an-img { display: block; max-width: none; object-fit: fill; }
+.fp-an-missing { display: flex; align-items: center; justify-content: center; border: 2px dashed var(--muted, #8e97ab); color: var(--muted, #8e97ab); background: rgba(11,16,32,.4); font-size: 12px; }
+.fp-an-text, .fp-an-note { white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.2; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.fp-an-text { font-weight: 600; text-shadow: 0 0 2px var(--fp-halo, #fff), 0 0 2px var(--fp-halo, #fff), 0 0 3px var(--fp-halo, #fff); }
+.fp-an-note { padding: .45em .55em; overflow: hidden; border-radius: 2px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.fp-an-shape .fp-an-ink { fill: none; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.fp-an-shape.fp-an-filled .fp-an-ink { fill-opacity: .2; }
+.fp-an-hit { fill: none; stroke: transparent; stroke-width: 16px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: move; }
+.fp-an-filled .fp-an-hit { fill: transparent; pointer-events: all; }
+.fp-anno:focus-visible.fp-an-img, .fp-anno:focus-visible.fp-an-text, .fp-anno:focus-visible.fp-an-note { box-shadow: 0 0 0 calc(2px * var(--fp-inv)) var(--accent, #8ea2ff); }
+.fp-anno:focus-visible .fp-an-ink { filter: drop-shadow(0 0 3px var(--accent, #8ea2ff)); }
+.fp-anbox { position: absolute; box-sizing: border-box; border: calc(1.5px * var(--fp-inv)) dashed var(--accent, #8ea2ff); pointer-events: none; }
+.fp-anhandle {
+  position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; display: flex; align-items: center; justify-content: center; pointer-events: auto;
+  transform: scale(var(--fp-inv)); transform-origin: 50% 50%; cursor: nwse-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.fp-anhandle .fp-handle-in { border-radius: 3px; }
+.fp-andraft { fill: none; stroke-linejoin: round; stroke-linecap: round; opacity: .75; }
+/* annotation tools: a floating bar at the top of the plan (bottom on phones) */
+.fp-viewport > .fp-anbar {
+  position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 4; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+  max-width: calc(100% - 16px); padding: 4px; border-radius: 10px; background: rgba(11,16,32,.9); border: 1px solid var(--border, rgba(255,255,255,.12));
+  box-shadow: 0 6px 20px rgba(0,0,0,.45); cursor: default;
+}
+.fp-viewport > .fp-anbar[hidden] { display: none; }
+@media (min-width: 700px) {
+  .fp-viewport.fp-annopanel-open > .fp-anbar { left: 8px; transform: none; justify-content: flex-start; max-width: calc(100% - 322px); }
+}
+.fp-antool[aria-pressed=true] { background: rgba(142,162,255,.22); border-color: var(--accent, #8ea2ff); }
+.fp-annopanel textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; }
+.fp-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.fp-swatch[aria-checked=true] { border-color: var(--accent, #8ea2ff); box-shadow: 0 0 0 2px var(--accent, #8ea2ff), inset 0 0 0 1px rgba(0,0,0,.35); }
+.fp-swatch:focus-visible { outline: 2px solid var(--text, #e6eaf4); outline-offset: 2px; }
+.fp-pastepop { left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 24px); }
+
 /* ---------------------------------------------------------- touch / iOS */
 /* §6.11 rule 8: every interactive control is at least 44 x 44 px under a coarse pointer.
    Desktop / mouse sizes above are unchanged. */
@@ -479,6 +526,8 @@ span.inv-planned { color: var(--accent, #8ea2ff); border-style: dashed; }
   .fp-viewport > .fp-runpanel::before { content: ""; display: block; width: 36px; height: 4px; margin: -4px auto 2px; border-radius: 2px; background: var(--border, rgba(255,255,255,.2)); }
   .fp-viewport > .fp-runsbar { bottom: 8px; left: 8px; right: 8px; max-width: none; border-radius: 12px; }
   .fp-pathform { left: 8px; right: 8px; bottom: 8px; min-width: 0; }
+  .fp-viewport > .fp-anbar { top: auto; bottom: 8px; left: 8px; right: 8px; transform: none; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
+  .fp-viewport > .fp-anbar > * { flex: none; }
   .fp-pathfields { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {

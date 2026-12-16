@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -210,6 +211,8 @@ def patch_table(doc: Doc, overlay: Optional[Dict[str, Any]] = None, room: str = 
             "medium": port.get("medium") if port else None,
             "source": None,
         }
+        if port and isinstance(port.get("fields"), dict) and port["fields"]:
+            r["fields"] = {str(k): str(v) for k, v in port["fields"].items()}
         if link is not None:
             cable, (pdev_id, pport_id), _side, medium, source = link
             pdev = devs.get(pdev_id)
@@ -290,21 +293,56 @@ def _csv_rows(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     "cable_id": r.get("cable") or "",
                     "medium": r.get("medium") or "",
                     "source": r.get("source") or "",
+                    "_dir": s.get("dir") or "",
+                    "_fields": r.get("fields") or {},
                 })
     return out
 
 
-def patch_table_csv(blocks: List[Dict[str, Any]]) -> str:
-    """CSV of PatchBlocks: §5.8.2 ``patch`` labels, RFC 4180 quoting, ``\\r\\n`` line endings."""
+_COL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def custom_columns(doc: Doc) -> Dict[str, List[Dict[str, str]]]:
+    """``settings.patch_columns`` normalised (``patchtable-core.customColumns``): ``{"in": [{id, label}], "out": [...]}``."""
+    raw = ((doc or {}).get("settings") or {}).get("patch_columns")
+    out: Dict[str, List[Dict[str, str]]] = {"in": [], "out": []}
+    for side in ("in", "out"):
+        seen = set()
+        items = raw.get(side) if isinstance(raw, dict) and isinstance(raw.get(side), list) else []
+        for c in items:
+            cid = c.get("id") if isinstance(c, dict) else None
+            if not isinstance(cid, str) or not _COL_ID_RE.match(cid) or cid in seen:
+                continue
+            seen.add(cid)
+            out[side].append({"id": cid, "label": str(c.get("label") or cid)})
+    return out
+
+
+def _custom_csv_columns(cols: Optional[Dict[str, List[Dict[str, str]]]]) -> List[Dict[str, str]]:
+    cols = cols or {}
+    return ([{"side": "in", "id": c["id"], "label": c["label"] + " (in)"} for c in cols.get("in") or []]
+            + [{"side": "out", "id": c["id"], "label": c["label"] + " (out)"} for c in cols.get("out") or []])
+
+
+def _custom_cell(col: Dict[str, str], row: Dict[str, Any]) -> str:
+    sides = {"in": ("in",), "out": ("out",)}.get(row.get("_dir") or "", ("in", "out"))
+    return str((row.get("_fields") or {}).get(col["id"]) or "") if col["side"] in sides else ""
+
+
+def patch_table_csv(blocks: List[Dict[str, Any]], columns: Optional[Dict[str, List[Dict[str, str]]]] = None) -> str:
+    """CSV of PatchBlocks: §5.8.2 ``patch`` labels, RFC 4180 quoting, ``\\r\\n`` line endings; ``columns``
+    (``custom_columns(doc)``) appends one "<label> (in|out)" column per custom column."""
+    extra = _custom_csv_columns(columns)
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow([c["label"] for c in PATCH_COLUMNS])
+    w.writerow([c["label"] for c in PATCH_COLUMNS] + [c["label"] for c in extra])
     for r in _csv_rows(blocks):
-        w.writerow([r[c["key"]] for c in PATCH_COLUMNS])
+        w.writerow([r[c["key"]] for c in PATCH_COLUMNS] + [_custom_cell(c, r) for c in extra])
     return buf.getvalue()
 
 
 def patch_schedule(doc: Doc, overlay: Optional[Dict[str, Any]] = None, room: str = "*", discipline: str = "") -> Dict[str, Any]:
     """Schedule form: ``{"kind", "columns", "rows", "problems"}`` (rows carry names and ``*_id`` keys)."""
     blocks = patch_table(doc, overlay, room=room, discipline=discipline)
-    return {"kind": "patch", "columns": [dict(c) for c in PATCH_COLUMNS], "rows": _csv_rows(blocks), "problems": []}
+    rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in _csv_rows(blocks)]
+    return {"kind": "patch", "columns": [dict(c) for c in PATCH_COLUMNS], "rows": rows, "problems": []}

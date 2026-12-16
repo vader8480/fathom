@@ -1,0 +1,82 @@
+{
+  "id": "behringer-s16",
+  "manufacturer": "Behringer",
+  "model": "S16",
+  "name": "S16",
+  "kind": "stage_io",
+  "brand": "behringer",
+  "ru": 2,
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 16
+    },
+    {
+      "group": "XLR Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 8
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    },
+    {
+      "group": "AES50",
+      "dir": "io",
+      "medium": "aes50",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 48
+    },
+    {
+      "group": "ULTRANET",
+      "dir": "out",
+      "medium": "ultranet",
+      "connector": "RJ45",
+      "channels": 16
+    },
+    {
+      "group": "ADAT Out",
+      "dir": "out",
+      "medium": "adat",
+      "connector": "TOSLINK",
+      "count": 2,
+      "channels": 8
+    },
+    {
+      "group": "MIDI",
+      "dir": "io",
+      "medium": "midi",
+      "connector": "DIN5",
+      "names": [
+        "In",
+        "Out"
+      ]
+    },
+    {
+      "group": "USB",
+      "dir": "io",
+      "medium": "usb",
+      "connector": "USB-B"
+    }
+  ],
+  "tags": [
+    "stagebox",
+    "aes50"
+  ],
+  "source_url": "https://www.behringer.com/en/products/0606-ABC",
+  "notes": "Phones output is mono. USB-B is for firmware updates. ULTRANET is Behringer's 16-channel personal-monitor link on RJ45 (no power supplied), medium 'ultranet'."
+}

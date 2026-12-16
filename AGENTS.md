@@ -21,6 +21,11 @@ Python WSGI server (`fathom/server.py`) plus a no-build ES-module frontend in
  `DELETE /api/v2/projects/<n>` moves a project to `<data>/trash/` (30-day
  retention; `fathom trash list|restore|purge`); `?purge=1` deletes for good.
  Devices get an 8-char `short_code` on save (`/c/<code>` resolves it).
+ A project with `access.json` is **members only** (SPEC §3.29b FR-ACC):
+ non-admins without a per-project override get role `none` (404, absent
+ from listings). Check visibility with `req.can_see(name)` /
+ `req.role_for(name)`, never the global role; a new cross-project listing
+ must filter with `can_see`.
 - **Container and Helm chart.** The `Dockerfile` image runs as uid/gid 10001
   and the chart mounts its root filesystem read-only, so the server may only
   write under `FATHOM_DATA` and the temp dir. The chart is
@@ -54,8 +59,11 @@ components) and §6.14 (storage keys).
 
 - **Shared components** live in `fathom/static/js/`, each a DOM module plus a
   pure `*-core.js` that imports in Node: `router-core.js`, `explorer.js`,
-  `entity-header.js` (+ `entity-core.js`), `datatable.js`, `drawer.js`,
-  `search.js`, `home.js`, `feedback.js`, `wizard.js`; CSS in
+ `entity-header.js` (+ `entity-core.js`), `datatable.js`, `drawer.js`,
+ `search.js`, `home.js` (its Projects gallery is `home-gallery.js`: folders,
+ Move to, Make private, Who has access, Undo / Redo, trash; card menu items
+ go through `cardMenu(…, extra)`; an undoable action is a data entry for
+ `home-gallery-core` `steps` / `checkOps`), `feedback.js`, `wizard.js`; CSS in
   `fathom/static/css/<name>.css` with its prefix (`ex-`, `eh-`, `dt-`, `dr-`,
   `sr-`, `hm-`, `fb-`, `wz-`); a harness in `fathom/static/dev/<name>.html`.
   Build views from them; do not re-implement a list, drawer or state.
@@ -75,6 +83,33 @@ components) and §6.14 (storage keys).
   (elevation), `test_ui_rk_landing` (landing), `test_ui_rk_page` (rack page),
   `test_ui_rk_regress` (cross-app regressions), `test_ui_rack_palette`,
   `test_ui_rack_export`.
+- **Photo import** (SPEC FR-INV-14..16, §5.10.2, §6.7.4): `fathom/photo_import.py`
+ plus `photo-import.js` / `photo-import-core.js` (`pi-`). Opt-in per server
+ (`llm.json` `photo_import`), consent bound to the destination, images never
+ stored; quantities use `device.count` (serialised units separate). Unit
+ rules are pinned for both languages by `tests/fixtures/photo_import_contract.json`;
+ tests mock `fathom.llm.http.post_json` (`test_photo_import`,
+ `test_ui_photo_import`), never a live provider.
+- **Equipment shelf** (SPEC FR-SHELF, §4.14, §5.19, §6.17): `fathom/shelf.py`
+ stores the org-wide inventory in `<data>/inventory/shelf.json` (take
+ `shelf.lock()` before any project lock) and computes allocations live from
+ devices with `inventory.item` (`count`, absent = 1; draft projects and
+ retired devices never count). Never return a name, title, device or room
+ of a project the caller cannot see; fold it into `hidden`. Visibility comes
+ only from the `role_for` callable the server passes (`req.role_for`) at
+ the viewer threshold; the module does not call `effective_role`. Frontend:
+ `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);
+ UI suite `test_ui_shelf`, API suite `test_shelf`.
+- **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
+ `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
+ entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via
+ `pdftotext`) needs no model; the Helper is opt-in (`llm.json` `doc_import`).
+ Each Helper send needs its own consent naming the destination and the exact
+ scope (`scope_of` / `scopeOf`, fixture `tests/fixtures/doc_import_scope.json`)
+ with a single-use nonce: one request, no retry, counted against the cap.
+ Shared helpers: `fathom/llm/images.py` and `image-consent.js` /
+ `image-consent-core.js`. `.vwx` is refused with the export path. Tests:
+ `test_doc_import`, `test_ui_doc_import`, `tests/js/doc-import-core.test.mjs`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,
@@ -86,7 +121,8 @@ components) and §6.14 (storage keys).
   44 px targets under `(pointer: coarse)`.
 - **Every list uses `datatable.js`** (`createTable`, `openTableDialog`).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
-  inspector editor grids, picker dialogs (including the rack palette list),
+  inspector editor grids, the documentation-import selection grids, picker
+ dialogs (including the rack palette list and the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer
   pages.
@@ -172,7 +208,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
  changes need only a reload. The editor UI is at `/` (there is no `/ui`).
 - **Backend tests:**
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -q`
-  (1504 tests, about 24 min, most of it the `test_ui_*.py` Chrome suites; all
+  (1762 tests, about 31 min, most of it the `test_ui_*.py` Chrome suites; all
   pass with 9 skips when the `discovery` extra is installed, as in CI: the
   six `fits` cases of `test_rack_contract` (fit checks are JS only), the
   catalog regeneration check in `test_rack_catalog` (needs a
@@ -194,7 +230,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -p test_backup.py -v`
   (not `python -m unittest tests.test_backup`: the `discovery` extra installs
   `x690`, whose stray top-level `tests` package shadows ours).
-- **Frontend tests:** `node --test tests/js/*.test.mjs` (802 tests; pass the
+- **Frontend tests:** `node --test tests/js/*.test.mjs` (947 tests; pass the
   files, the bare directory form fails on recent Node).
 - **End-to-end check:** `.venv/bin/fathom selftest`.
 - **Desktop client:** not installed by the environment; `cd desktop && npm ci`
