@@ -246,6 +246,7 @@ class ShelfAssetApi(unittest.TestCase):
         access = requires("access")
         with self.env() as data:
             access.set_members_only("secret", True, by="ada")
+            self.users.set_projects("vic", {"secret": "viewer"})
             _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "SM58", "kind": "mic", "quantity": 6}, user="ada")
             st, _, r = self.req("POST", "/api/v2/projects/secret/shelf/place", {"item": it["id"], "count": 1}, user="ada")
             self.assertEqual(st, 201, r)
@@ -256,15 +257,22 @@ class ShelfAssetApi(unittest.TestCase):
                 return [e.get("project") for e in h["events"] if e["action"] == "placed"], json.dumps(h)
 
             self.assertEqual(names("ada")[0], ["secret"])
+            self.assertEqual(names("vic")[0], ["secret"], "a member sees it")
             self.assertNotIn("secret", names("eve")[1], "a non-member never sees it")
+            access.set_members_only("secret", False, by="ada")
+            access.set_members_only("secret", True, by="ada")
+            self.assertEqual(names("vic")[0], ["secret"], "turning members only off and on keeps the project's id")
             self.assertEqual(self.req("DELETE", "/api/v2/projects/secret?confirm=secret", user="ada")[0], 200)
             self.assertNotIn("secret", names("eve")[1], "trashing the project removes access.json; the name stays hidden")
             self.assertNotIn("secret", names("vic")[1])
             self.assertEqual(names("ada")[0], ["secret"], "admins still see it")
             install_project(data, "secret", sunday_doc())
-            self.assertNotIn("secret", names("eve")[1], "a new project with the reused name does not reveal the old one")
+            self.assertNotIn("secret", names("eve")[1], "a public project with the reused name does not reveal the old one")
+            access.set_members_only("secret", True, by="ada")
+            self.users.set_projects("eve", {"secret": "editor"})
+            self.assertNotIn("secret", names("eve")[1], "nor does a members-only one, even to its members")
             self.req("POST", "/api/v2/projects/proj/shelf/place", {"item": it["id"], "count": 1})
-            self.assertEqual(names("eve")[0][0], "proj", "unrestricted projects stay visible")
+            self.assertEqual(names("vic")[0][0], "proj", "unrestricted projects stay visible")
 
     def test_purge_keeps_history_and_lost_items_refuse_placement(self):
         with self.env():
