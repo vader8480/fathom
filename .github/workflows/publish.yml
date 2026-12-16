@@ -243,8 +243,12 @@ jobs:
             index:org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
             index:org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             index:org.opencontainers.image.licenses=MIT
+          # The Actions cache is read-only for workflow_run jobs ("Cache mode:
+          # read"; a write fails the build with "token has no writable scopes"),
+          # so only push / tag / dispatch runs write it, and a cache error never
+          # fails a publish.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
 
       - name: Show the pushed manifest
         env:
