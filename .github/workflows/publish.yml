@@ -204,25 +204,57 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
-      # Anonymous Docker Hub pulls from the runners fail at times ("429 Too Many
-      # Requests", "authentication required"; runs 49899876569, 49901699211,
-      # 49903044638), so the job takes its Docker Hub images from Google's
-      # public pull-through mirror. The PYTHON_IMAGE build arg must name the
-      # Dockerfile's default image (tests/test_publish_workflow.py checks it).
-      - uses: docker/setup-qemu-action@v4
+      # Anonymous registry pulls from the shared runners get throttled or
+      # refused ("429 Too Many Requests", "authentication required"), from Docker
+      # Hub and from mirror.gcr.io alike (runs 49899876569, 49901699211,
+      # 49903044638, 49905300111). With the optional DOCKERHUB_USERNAME /
+      # DOCKERHUB_TOKEN secrets the Docker Hub pulls are authenticated. Each pull
+      # step has a second attempt from another source after a pause: binfmt and
+      # BuildKit try mirror.gcr.io, then Docker Hub; the Python base tries Docker
+      # Hub (logged in) or public.ecr.aws, then public.ecr.aws or mirror.gcr.io.
+      # Every PYTHON_IMAGE names the Dockerfile's default image
+      # (tests/test_publish_workflow.py).
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: qemu
+        continue-on-error: true
+        uses: docker/setup-qemu-action@v4
         with:
           image: mirror.gcr.io/tonistiigi/binfmt:latest
           platforms: arm64,arm
 
-      - uses: docker/setup-buildx-action@v4
+      - if: steps.qemu.outcome == 'failure'
+        run: sleep 30
+
+      - if: steps.qemu.outcome == 'failure'
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64,arm
+
+      - id: buildx
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - if: steps.buildx.outcome == 'failure'
+        run: sleep 30
+
+      - if: steps.buildx.outcome == 'failure'
+        uses: docker/setup-buildx-action@v4
 
       - uses: docker/login-action@v4
         with:
@@ -231,14 +263,18 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@v7
-        with:
+        env:
+          PYTHON_IMAGE: ${{ env.HAS_DOCKERHUB == 'true' && 'docker.io/library/python:3.12-slim' || 'public.ecr.aws/docker/library/python:3.12-slim' }}
+        with: &build
           context: .
           platforms: ${{ env.PLATFORMS }}
           push: true
           provenance: false
           build-args: |
-            PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim
+            PYTHON_IMAGE=${{ env.PYTHON_IMAGE }}
           tags: ${{ needs.plan.outputs.tags }}
           labels: |
             org.opencontainers.image.title=Fathom
@@ -259,6 +295,16 @@ jobs:
           # fails a publish.
           cache-from: type=gha
           cache-to: ${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}
+
+      - if: steps.build.outcome == 'failure'
+        run: sleep 30
+
+      - name: Build and push (retry)
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        env:
+          PYTHON_IMAGE: ${{ env.HAS_DOCKERHUB == 'true' && 'public.ecr.aws/docker/library/python:3.12-slim' || 'mirror.gcr.io/library/python:3.12-slim' }}
+        with: *build
 
       - name: Show the pushed manifest
         env:

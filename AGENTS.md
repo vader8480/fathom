@@ -181,10 +181,12 @@ else `.[serve]`.
   and publishes `main` when the image for its head commit is missing; it
   adds no check to pull requests. `workflow_run` jobs get a read-only
   Actions cache, so those builds only read the BuildKit `gha` cache; push,
-  tag and dispatch runs write it with `ignore-error=true`. The image job
-  pulls its Docker Hub images (binfmt, BuildKit, the Python base) from
-  `mirror.gcr.io`, because anonymous Docker Hub pulls from the runners get
-  refused at times (`tests/test_publish_workflow.py` pins both). The `core` test shard
+  tag and dispatch runs write it with `ignore-error=true`. Anonymous pulls
+  from the runners get throttled (Docker Hub and `mirror.gcr.io` alike), so
+  each image-job pull (binfmt, BuildKit, the Python base) retries once from
+  another source; the base comes from `public.ecr.aws` unless the optional
+  `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets exist, which log in to
+  Docker Hub first (`tests/test_publish_workflow.py` pins both). The `core` test shard
   covers the chart through `tests/test_helm_chart.py` with the runner's
   preinstalled `helm`.
 - **Desktop** (`.github/workflows/desktop.yml`) builds the macOS app on a
