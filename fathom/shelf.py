@@ -578,16 +578,47 @@ def _read_events(item_id: str) -> List[Dict[str, Any]]:
     return out
 
 
+PROJECT_ID_FILE = "project-id"
+
+
+def project_id(name: str, create: bool = False) -> str:
+    """A random id kept in the project folder: it moves with the folder through trash and restore and is in
+    backups, while a new project under a reused name (or a duplicate) has none or another. ``create`` writes
+    one when missing; call it under the shelf lock."""
+    if not name or "/" in name or name.startswith("."):
+        return ""
+    pdir = projects_root() / name
+    path = pdir / PROJECT_ID_FILE
+    try:
+        pid = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        pid = ""
+    if pid or not create or not pdir.is_dir():
+        return pid
+    pid = secrets.token_hex(8)
+    tmp = pdir / (PROJECT_ID_FILE + ".tmp")
+    tmp.write_text(pid + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return pid
+
+
+def restricted_tag(name: str) -> Optional[str]:
+    """For the ``restricted`` field of a placement event: the project's id while it is members only."""
+    return (project_id(name, create=True) or None) if members_only(name) else None
+
+
 def _event_visible(ev: Dict[str, Any], role_for: Optional[RoleFor]) -> bool:
     """Whether the caller may see the project of a placement event. An event logged while its project was
-    members only (``restricted``) shows the project to admins, and to callers who can view it only while
-    it is still members only: a trashed or purged project leaves no ``access.json`` and a reused name may
-    be another project, so neither may turn a once-private name public."""
+    members only carries that project's id (``restricted``) and shows the project to admins, and to callers
+    who can view it only while that same project folder is still members only: a trashed or purged project
+    leaves no ``access.json`` and a reused name is another project, so neither may reveal a private name."""
     name = str(ev.get("project") or "")
-    if ev.get("restricted"):
+    tag = ev.get("restricted")
+    if tag:
         if role_for is not None and role_at_least(str(role_for("") or ""), "admin"):
             return True
-        return members_only(name) and can_view(role_for, name)
+        return (isinstance(tag, str) and members_only(name) and project_id(name) == tag
+                and can_view(role_for, name))
     return can_view(role_for, name)
 
 
