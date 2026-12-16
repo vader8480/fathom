@@ -3,7 +3,9 @@
 The workflow itself only runs on GitHub, so these are text checks on the file. They pin
 the BuildKit cache setup in particular: `workflow_run` jobs get a read-only Actions cache,
 and a `cache-to: type=gha` export there fails the whole build ("cache write denied: token
-has no writable scopes") after the image is built, so nothing is pushed.
+has no writable scopes") after the image is built, so nothing is pushed. They also pin
+the image job's Docker Hub images to mirror.gcr.io, since anonymous Docker Hub pulls from
+the runners get refused at times.
 """
 
 from __future__ import annotations
@@ -72,6 +74,15 @@ class PublishWorkflow(unittest.TestCase):
             ["${{ github.event_name != 'workflow_run' && 'type=gha,mode=max,ignore-error=true' || '' }}"],
             "workflow_run jobs must not export to the gha cache, and a cache error must not fail a publish",
         )
+
+    def test_docker_hub_images_come_from_the_mirror(self):
+        image = self.jobs["image"]
+        self.assertIn("image: mirror.gcr.io/tonistiigi/binfmt:latest", image)
+        self.assertIn("driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1", image)
+        dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
+        default = re.search(r"^ARG PYTHON_IMAGE=(\S+)$", dockerfile, re.M).group(1)
+        self.assertNotIn("/", default, "the Dockerfile default is expected to be a Docker Hub library image")
+        self.assertIn("PYTHON_IMAGE=mirror.gcr.io/library/%s\n" % default, image)
 
     def test_release_and_main_plan(self):
         plan = self.jobs["plan"]
