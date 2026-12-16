@@ -9,7 +9,7 @@
 .shf-root .dt-root { --dt-max-h: max(320px, calc(100vh - 300px)); }
 @supports (height: 100dvh) { .shf-root .dt-root { --dt-max-h: max(320px, calc(100dvh - 300px)); } }
 
-.shf-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.shf-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .shf-tile { border: 1px solid var(--border); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; min-width: 0; }
 .shf-tile-n { font-size: 18px; font-weight: 700; }
 .shf-tile-l { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -39,6 +39,8 @@
 .shf-chip-reserved { color: var(--accent); border-color: var(--accent); border-style: dashed; }
 .shf-chip-over, .shf-chip-double { color: var(--warn); border-color: var(--warn); font-weight: 600; }
 .shf-chip-archived { border-style: dashed; }
+.shf-chip-out { color: var(--accent); border-color: var(--accent); }
+.shf-overdue { color: var(--warn); font-weight: 600; }
 .shf-chip-draft { border-style: dashed; color: var(--muted); }
 .shf-empty p { margin: 0 0 8px; }
 .shf-muted { color: var(--muted); }
@@ -57,6 +59,13 @@
 .shf-dl dt { color: var(--muted); }
 .shf-dl dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .shf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.shf-assignment { margin: 0; font-size: 13px; }
+.shf-history { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; max-height: 40vh; overflow: auto; }
+.shf-ev-head { overflow-wrap: anywhere; }
+.shf-ev-text { font-weight: 600; }
+.shf-ev-detail { color: var(--muted); overflow-wrap: anywhere; }
+.shf-specs:empty { display: none; }
+.shf-history-box > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
 
 /* forms (add / edit, place, locations) */
 .shf-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
@@ -88,11 +97,12 @@
   .shf-field input, .shf-field select, .shf-loc input, .shf-loc select, .shf-loc-addrow input, .shf-cf input { min-height: 44px; }
   .shf-cf { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 44px; }
   .shf-name, .shf-dep-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .shf-history-box > summary { min-height: 44px; }
   .shf-loc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
 }
 
 @media (max-width: 1099px) {
-  .shf-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shf-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 699px) {

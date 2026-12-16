@@ -1309,11 +1309,13 @@ _SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
 
 @route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
 def r_shelf(req: Request) -> Response:
+    from . import asset_types
     from .shelf import LOCATION_KINDS, listing
     from .vocab import CONDITIONS
 
     out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
     out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
+    out.update(asset_types.as_dict())
     return Response.json(out)
 
 
@@ -1344,8 +1346,38 @@ def r_shelf_update(req: Request) -> Response:
 def r_shelf_purge(req: Request) -> Response:
     from .shelf import purge_item
 
-    purge_item(req.params["item"])
+    purge_item(req.params["item"], author=req.username)
     return Response.empty(204)
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkout", role="editor", summary="Check a single unit out to a person",
+       tags=["shelf"], body="ShelfCheckout")
+def r_shelf_checkout(req: Request) -> Response:
+    from .shelf import checkout, item_view
+
+    checkout(req.params["item"], req.json(), author=req.username)
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkin", role="editor", summary="Check a unit back in",
+       tags=["shelf"], body="ShelfCheckin")
+def r_shelf_checkin(req: Request) -> Response:
+    from .shelf import checkin, item_view
+
+    checkin(req.params["item"], req.json(), author=req.username)
+    return Response.json(item_view(req.params["item"], req.role_for))
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/history", role="viewer", summary="A shelf item's history, newest first",
+       tags=["shelf"])
+def r_shelf_history(req: Request) -> Response:
+    from .shelf import item_history
+
+    try:
+        limit = int(req.query.get("limit") or 200)
+    except ValueError:
+        raise ApiError(400, "limit must be a whole number", "bad_value")
+    return Response.json({"item": req.params["item"], "events": item_history(req.params["item"], req.role_for, limit=max(1, min(limit, 500)))})
 
 
 @route("PUT", "/api/v2/shelf/locations", role="editor", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
@@ -1388,6 +1420,8 @@ def r_shelf_place(req: Request) -> Response:
         dev = shelf.device_for(item, doc, count=count, room=room, name=str(body.get("name") or ""), status=status)
         ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
         res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
+        shelf.log_event(item_id, "placed", req.username, project=req.params["name"], device=dev["id"], count=count,
+                        status=status, forced=True if body.get("force") is True else None)
         saved, _ = _load(pdir)
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
     view = shelf.item_view(item_id, req.role_for)
@@ -1464,6 +1498,8 @@ def r_shelf_unassign(req: Request) -> Response:
             summary = f"Unassigned {dev.get('name') or dev_id} from the shelf"
         ops = _lock_guard_ops(req, doc, ops)
         res = _server_ops(req, pdir, ops, summary, "shelf")
+        shelf.log_event(item_id, "removed" if mode == "remove" else "unassigned", req.username, project=req.params["name"], device=dev_id,
+                        count=shelf.device_count(dev))
         saved, _ = _load(pdir)
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
     allocation = None

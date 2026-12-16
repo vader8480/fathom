@@ -321,6 +321,16 @@ shows what changes.
   Reading needs viewer, editing the shelf a global editor, placing editor
   on the project, deleting for good an admin. Existing projects are not
   changed.
+  The shelf is also the asset source of truth for AV, IT and computers:
+  each item has a category (audio / video, lighting, computer, network,
+  phone / tablet, peripheral, power / infrastructure, tool, other) with its
+  own type details (OS, memory, IMEI, port count, capacity …), hostname,
+  MAC addresses and IP (unique among live items), a lifecycle (on order, in
+  stock, in use, in repair, lost, retired, disposed), an owning department,
+  PO and warranty date. Editors check a unit out to a person with a due
+  date and back in; a checked-out unit is not free for projects. Every
+  change, check-out and placement is kept in the item's History
+  (`<data>/inventory/events.jsonl`).
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured
@@ -456,6 +466,7 @@ $FATHOM_DATA/
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
   inventory/shelf.json                       the equipment shelf (items and their locations), shared by every project
+  inventory/events.jsonl                     append-only history of shelf items (edits, check-outs, placements)
   projects/<name>/project.json               the model (schema 2, with "revision")
   projects/<name>/project.v1.json            the original 0.2 file, kept once after migration
   projects/<name>/exports/<kind>/...         copies of imported exports

@@ -95,7 +95,13 @@ components) and §6.14 (storage keys).
  `shelf.lock()` before any project lock) and computes allocations live from
  devices with `inventory.item` (`count`, absent = 1; draft projects and
  retired devices never count). Never return a name, title, device or room
- of a project the caller cannot see; fold it into `hidden`. Visibility comes
+ of a project the caller cannot see; fold it into `hidden`. It is also the
+ asset source of truth (FR-SHELF-09..13): categories, typed `specs` and
+ lifecycles live in `fathom/asset_types.py` (served to the form by
+ `GET /api/v2/shelf`), check-out / check-in in `shelf.checkout` / `checkin`,
+ and every shelf write appends to `<data>/inventory/events.jsonl`
+ (`shelf.log_event`, under the shelf lock; history redacts hidden projects).
+ Visibility comes
  only from the `role_for` callable the server passes (`req.role_for`) at
  the viewer threshold; the module does not call `effective_role`. Frontend:
  `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);

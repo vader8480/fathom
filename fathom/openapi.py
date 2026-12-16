@@ -195,7 +195,20 @@ def _components() -> Dict[str, Any]:
             "serial": {"type": "string"}, "asset_tag": {"type": "string"}, "condition": {"type": "string"},
             "location": {"type": "string", "description": "shelf location id"}, "vendor": {"type": "string"}, "cost": {"type": "number", "minimum": 0},
             "currency": {"type": "string"}, "purchase_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "fields": obj,
-            "notes": {"type": "string"}, "archived": {"type": "boolean"}}},
+            "notes": {"type": "string"}, "archived": {"type": "boolean"},
+            "category": {"type": "string", "description": "asset category id (GET /api/v2/shelf `categories`); inferred from kind when absent"},
+            "specs": {"type": "object", "description": "typed fields of the item's category; keys of other categories are dropped"},
+            "hostname": {"type": "string"}, "macs": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+            "ip": {"type": "string"}, "lifecycle": {"type": "string", "enum": ["on_order", "in_stock", "in_use", "in_repair", "lost", "retired", "disposed"]},
+            "owner": {"type": "string", "description": "owning department or team"}, "po": {"type": "string"},
+            "warranty_until": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}}},
+        "ShelfCheckout": {"type": "object", "required": ["to"], "properties": {
+            "to": {"type": "string", "maxLength": 120, "description": "person (or team) holding the unit"},
+            "user": {"type": "string", "description": "their Fathom username, when they have one"}, "location": {"type": "string"},
+            "due": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "note": {"type": "string", "maxLength": 500},
+            "force": {"type": "boolean", "default": False, "description": "check out a unit that is placed in a live project (double-books it)"}}},
+        "ShelfCheckin": {"type": "object", "properties": {
+            "location": {"type": "string"}, "condition": {"type": "string"}, "note": {"type": "string", "maxLength": 500}}},
         "ShelfLocations": {"type": "object", "required": ["locations"], "properties": {"locations": {"type": "array", "items": {
             "type": "object", "required": ["id", "name"], "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},
