@@ -4,8 +4,9 @@ The workflow itself only runs on GitHub, so these are text checks on the file. T
 the BuildKit cache setup in particular: `workflow_run` jobs get a read-only Actions cache,
 and a `cache-to: type=gha` export there fails the whole build ("cache write denied: token
 has no writable scopes") after the image is built, so nothing is pushed. They also pin
-the image job's Docker Hub images to mirror.gcr.io, since anonymous Docker Hub pulls from
-the runners get refused at times.
+how the image job pulls its Docker Hub images: anonymous pulls from the runners get
+throttled, so each pull has a second source and Docker Hub is used logged in when the
+optional DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets exist.
 """
 
 from __future__ import annotations
@@ -75,14 +76,58 @@ class PublishWorkflow(unittest.TestCase):
             "workflow_run jobs must not export to the gha cache, and a cache error must not fail a publish",
         )
 
-    def test_docker_hub_images_come_from_the_mirror(self):
+    def test_registry_pulls_use_a_mirror_and_retry_from_another_source(self):
         image = self.jobs["image"]
-        self.assertIn("image: mirror.gcr.io/tonistiigi/binfmt:latest", image)
-        self.assertIn("driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1", image)
+        self.assertRegex(
+            image,
+            r"- id: qemu\n\s+continue-on-error: true\n\s+uses: docker/setup-qemu-action@v4\n"
+            r"\s+with:\n\s+image: mirror\.gcr\.io/tonistiigi/binfmt:latest\n",
+        )
+        self.assertRegex(
+            image,
+            r"- if: steps\.qemu\.outcome == 'failure'\n\s+uses: docker/setup-qemu-action@v4\n"
+            r"\s+with:\n\s+platforms: arm64,arm\n",
+        )
+        self.assertRegex(
+            image,
+            r"- id: buildx\n\s+continue-on-error: true\n\s+uses: docker/setup-buildx-action@v4\n"
+            r"\s+with:\n\s+driver-opts: image=mirror\.gcr\.io/moby/buildkit:buildx-stable-1\n",
+        )
+        self.assertRegex(image, r"- if: steps\.buildx\.outcome == 'failure'\n\s+uses: docker/setup-buildx-action@v4\n")
+        for step in ("qemu", "buildx", "build"):
+            self.assertRegex(image, r"- if: steps\.%s\.outcome == 'failure'\n\s+run: sleep \d+\n" % step)
+
         dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
         default = re.search(r"^ARG PYTHON_IMAGE=(\S+)$", dockerfile, re.M).group(1)
         self.assertNotIn("/", default, "the Dockerfile default is expected to be a Docker Hub library image")
-        self.assertIn("PYTHON_IMAGE=mirror.gcr.io/library/%s\n" % default, image)
+        hub = "'docker.io/library/%s'" % default
+        ecr = "'public.ecr.aws/docker/library/%s'" % default
+        gcr = "'mirror.gcr.io/library/%s'" % default
+        first = "${{ env.HAS_DOCKERHUB == 'true' && %s || %s }}" % (hub, ecr)
+        retry = "${{ env.HAS_DOCKERHUB == 'true' && %s || %s }}" % (ecr, gcr)
+        self.assertRegex(
+            image,
+            r"id: build\n\s+continue-on-error: true\n\s+uses: docker/build-push-action@v7\n\s+env:\n"
+            r"\s+PYTHON_IMAGE: %s\n\s+with: &build\n" % re.escape(first),
+        )
+        self.assertRegex(
+            image,
+            r"if: steps\.build\.outcome == 'failure'\n\s+uses: docker/build-push-action@v7\n\s+env:\n"
+            r"\s+PYTHON_IMAGE: %s\n\s+with: \*build\n" % re.escape(retry),
+        )
+        self.assertIn("PYTHON_IMAGE=${{ env.PYTHON_IMAGE }}\n", image)
+        self.assertEqual(image.count("uses: docker/build-push-action@v7"), 2)
+
+    def test_optional_docker_hub_login_comes_first_and_keeps_the_token_in_one_step(self):
+        image = self.jobs["image"]
+        self.assertIn(
+            "    env:\n      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}\n",
+            image,
+        )
+        login = image.index("- name: Log in to Docker Hub\n        if: env.HAS_DOCKERHUB == 'true'\n")
+        self.assertLess(login, image.index("- id: qemu"))
+        self.assertEqual(image.count("secrets.DOCKERHUB_TOKEN"), 2)
+        self.assertIn("password: ${{ secrets.DOCKERHUB_TOKEN }}", image)
 
     def test_release_and_main_plan(self):
         plan = self.jobs["plan"]
