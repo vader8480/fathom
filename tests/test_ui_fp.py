@@ -10,6 +10,7 @@ sizes, read-only hiding of write actions, and the ``dev/floorplan.html`` walkthr
 from __future__ import annotations
 
 import json
+import time
 
 try:
     from _ui import UiCase
@@ -279,13 +280,26 @@ class CableRunsUi(UiCase):
             self.assertRegex(pg.js("document.querySelector('#fp-runpanel .fp-runest').textContent"), r"\d+\.\d m")
             self.assertTrue(pg.js("document.querySelector('.fp-run.fp-selected[data-run=\"c-0086\"]') !== null"), "the run is highlighted")
             rule = [r for r in pg.rules if r["method"] == "POST"][0]
+            # A late /runs answer redraws the panel; a redraw between mousedown and mouseup loses the click.
+            # Wait until no runs request has come in for longer than the 1.5 s refetch debounce.
+            gets = [r for r in pg.rules if r["method"] == "GET"][0]
+            seen, quiet = gets["hits"], time.time()
+            while time.time() - quiet < 2.0:
+                pg.js("1")
+                if gets["hits"] != seen:
+                    seen, quiet = gets["hits"], time.time()
+                time.sleep(0.1)
+            before = pg.js("(function(b){return b ? {disabled: b.disabled, text: b.textContent} : null})(document.querySelector('#fp-use-estimate'))")
             pg.click("#fp-use-estimate")
             toasts = "Array.prototype.map.call(document.querySelectorAll('#app-toasts .app-toast'), function (t) { return t.className + ': ' + t.textContent; })"
             try:
                 pg.wait_for("%s.some(function (t) { return t.indexOf('Length set to 16.5 m') >= 0; })" % toasts, 30)
             except AssertionError as exc:
-                self.fail("%s\ntoasts=%r hits=%r busy=%r errors=%r" % (exc, pg.js(toasts), rule["hits"],
-                          pg.js("document.querySelector('#fp-runpanel').classList.contains('fp-busy')"), pg.js("window.__fathomErrors")))
+                self.fail("%s\ntoasts=%r hits=%r busy=%r errors=%r before=%r after=%r ro=%r" % (
+                    exc, pg.js(toasts), rule["hits"], pg.js("document.querySelector('#fp-runpanel').classList.contains('fp-busy')"),
+                    pg.js("window.__fathomErrors"), before,
+                    pg.js("(function(b){return b ? {disabled: b.disabled} : null})(document.querySelector('#fp-use-estimate'))"),
+                    pg.js("document.documentElement.className + ' | ' + ((document.querySelector('#app-lock, .lock-banner, #app-banner')||{}).textContent || '')")))
             # The estimate POST is intercepted, so the server never stored 16.5 m: under load a background
             # resync can reload the real doc and close the panel (seen once in a full run); if it is open it shows 16.5 m.
             pg.wait_for("(function(){var e=document.querySelector('#fp-runpanel .fp-runentered');"
