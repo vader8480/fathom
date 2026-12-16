@@ -1,25 +1,28 @@
-// Equipment shelf view (SPEC §6.17, FR-SHELF): the organisation-wide inventory shared by every
-// project, in the shared DataTable with live "installed / reserved / free" counts, conflict chips, archived
-// items, an item dialog (where it is placed, Copy link, Place in this project, Edit, Archive,
-// Delete for good) and a location tree editor. Shelf edits need the server-wide editor role;
+// Equipment shelf view (SPEC §6.17, FR-SHELF): the organisation-wide inventory and asset source of
+// truth shared by every project, in the shared DataTable with live "installed / reserved / free" counts,
+// conflict chips, categories, lifecycle and check-outs, archived items, an item dialog (where it is placed,
+// who has it, history, Copy link, Place in this project, Check out / in, Edit, Archive, Delete for good)
+// and a location tree editor. Shelf edits need the server-wide editor role;
 // placing needs editor on the current project. Route: #/<project>/<room>/shelf[/<item>].
 import {h, on} from './dom.js';
 import {createTable} from './datatable.js';
 import {emptyState, inlineError, skeleton} from './feedback.js';
 import {
-  availabilityText, deploymentLines, deviceHash, FIELD_LIMITS, fieldsFromRows, isSerialized, itemPayload, rowsFromFields, locationOptions, roleAtLeast, shelfRows, shelfTotals, slugId, STATE_HELP, STATUS_LABELS,
+  availabilityText, deploymentLines, deviceHash, FIELD_LIMITS, fieldsFromRows, historyLines, isSerialized, itemPayload, rowsFromFields, labelOf, lifecycleOf, LIFECYCLES,
+  locationOptions, macsFromText, roleAtLeast, shelfRows, shelfTotals, slugId, specLines, specPayload, STATE_HELP, STATUS_LABELS,
 } from './shelf-core.js';
 import {inventoryMode, openPlaceDialog, unassign} from './shelf-place.js';
 
 const ITEM_NOUN = {one: 'item', many: 'items'};
-const FILTER_IDS = {kind: 'shf-f-kind', location: 'shf-f-location', condition: 'shf-f-condition', status: 'shf-f-status'};
+const FILTER_IDS = {category: 'shf-fl-category', kind: 'shf-f-kind', location: 'shf-f-location', condition: 'shf-f-condition', lifecycle: 'shf-fl-lifecycle', status: 'shf-f-status'};
 const MOBILE_COLUMNS = ['name', 'available', 'status'];
 const CONDITIONS = ['new', 'good', 'fair', 'poor', 'broken'];
-const DEFAULT_HIDDEN = ['vendor', 'cost', 'id', 'asset_tag'];
+const DEFAULT_HIDDEN = ['vendor', 'cost', 'id', 'asset_tag', 'hostname', 'macs', 'ip', 'owner', 'warranty', 'po'];
 const LOCATION_KINDS = ['site', 'building', 'room', 'storage', 'rack', 'case', 'vehicle', 'other'];
 
 function errMsg(e) { return (e && (e.message || String(e))) || 'Something went wrong'; }
 function list(v) { return Array.isArray(v) ? v : []; }
+function today() { return new Date().toISOString().slice(0, 10); }
 
 export function mount(el, ctx) {
   const S = {data: null, error: null, archived: false, destroyed: false, openId: ''};
@@ -38,6 +41,10 @@ export function mount(el, ctx) {
   function itemById(id) { return items().filter(function (i) { return i.id === id; })[0] || null; }
   function conditions() { return list(S.data && S.data.conditions).length ? S.data.conditions : CONDITIONS; }
   function locKinds() { return list(S.data && S.data.location_kinds).length ? S.data.location_kinds : LOCATION_KINDS; }
+  function categories() { return list(S.data && S.data.categories); }
+  function lifecycles() { return list(S.data && S.data.lifecycles).length ? S.data.lifecycles : LIFECYCLES; }
+  function catFields(id) { const c = categories().filter(function (x) { return x.id === id; })[0]; return c ? list(c.fields) : []; }
+  function rows() { return shelfRows(items(), S.data, today()); }
 
   el.innerHTML = '';
   const summary = h('div', {id: 'shf-summary', class: 'shf-summary', 'aria-live': 'polite'});
@@ -86,8 +93,10 @@ export function mount(el, ctx) {
     const t = S.data && S.data.totals ? S.data.totals : shelfTotals(items());
     summary.innerHTML = '';
     [['items', 'Items', t.items], ['units', 'Units tracked', t.units], ['installed', 'Installed', t.installed],
-      ['reserved', 'Reserved', t.reserved], ['available', 'Free to use', t.available], ['conflicts', 'Conflicts', t.conflicts]].forEach(function (x) {
-      summary.appendChild(h('div', {class: 'shf-tile' + (x[0] === 'conflicts' && x[2] ? ' shf-tile-warn' : ''), 'data-k': x[0]}, [
+      ['reserved', 'Reserved', t.reserved], ['checked_out', t.overdue ? 'Checked out (' + t.overdue + ' overdue)' : 'Checked out', t.checked_out],
+      ['available', 'Free to use', t.available], ['conflicts', 'Conflicts', t.conflicts]].forEach(function (x) {
+      const warn = (x[0] === 'conflicts' && x[2]) || (x[0] === 'checked_out' && t.overdue);
+      summary.appendChild(h('div', {class: 'shf-tile' + (warn ? ' shf-tile-warn' : ''), 'data-k': x[0]}, [
         h('div', {class: 'shf-tile-n', text: String(x[2] || 0)}), h('div', {class: 'shf-tile-l', text: x[1]}),
       ]));
     });
@@ -97,12 +106,23 @@ export function mount(el, ctx) {
     {key: 'name', header: 'Name', sticky: true, cell: function (r) {
       return h('button', {type: 'button', class: 'shf-name', 'data-item': r.id, text: r.name, onclick: function (e) { e.stopPropagation(); openItem(r.id); }});
     }},
+    {key: 'category', header: 'Category', filterable: true},
     {key: 'kind', header: 'Kind', filterable: true},
     {key: 'make', header: 'Make / model'},
     {key: 'location', header: 'Location', filterable: true},
+    {key: 'assigned_to', header: 'Checked out to', cell: function (r) {
+      return r.assigned_to ? h('span', {class: r.overdue ? 'shf-overdue' : '', text: r.assigned_to + (r.overdue ? ' \u00b7 overdue' : '')}) : '';
+    }},
+    {key: 'lifecycle', header: 'Lifecycle', filterable: true},
     {key: 'condition', header: 'Condition', filterable: true},
     {key: 'serial', header: 'Serial'},
     {key: 'asset_tag', header: 'Asset tag'},
+    {key: 'hostname', header: 'Hostname'},
+    {key: 'macs', header: 'MAC'},
+    {key: 'ip', header: 'IP'},
+    {key: 'owner', header: 'Owner'},
+    {key: 'warranty', header: 'Warranty until'},
+    {key: 'po', header: 'PO'},
     {key: 'quantity', header: 'Qty', align: 'right', value: function (r) { return r.quantity; }},
     {key: 'allocated', header: 'Assigned', align: 'right', value: function (r) { return r.allocated; }},
     {key: 'installed', header: 'Installed', align: 'right', value: function (r) { return r.installed; }},
@@ -150,7 +170,7 @@ export function mount(el, ctx) {
       scope: 'org',
       caption: 'Equipment shelf',
       columns: columns,
-      rows: shelfRows(items()),
+      rows: rows(),
       rowAttrs: function (r) { return {'data-item': r.id, 'data-status': r.status}; },
       selectable: edit,
       cards: true,
@@ -184,7 +204,7 @@ export function mount(el, ctx) {
     if (loadingNode) { loadingNode.remove(); loadingNode = null; }
     renderSummary();
     if (!table || builtKey !== (canEdit() ? 'edit' : 'ro')) build();
-    else table.setRows(shelfRows(items()));
+    else table.setRows(rows());
     const want = (route() && route().view === 'shelf' && route().id) || '';
     if (want && want !== S.openId) openItem(want, {fromRoute: true});
   }
@@ -221,17 +241,27 @@ export function mount(el, ctx) {
     const mode = inventoryMode(ctx.store && ctx.store.doc);
     const rows = [];
     const add = function (k, v) { if (v !== undefined && v !== null && v !== '') rows.push(h('dt', null, k), h('dd', null, String(v))); };
+    const cat = item.category || 'other';
+    add('Category', labelOf(categories(), cat));
     add('Kind', item.kind);
+    add('Lifecycle', labelOf(lifecycles(), lifecycleOf(item)));
     add('Make / model', [item.manufacturer, item.model].filter(Boolean).join(' '));
     add('Catalog template', item.template);
     add('Quantity', isSerialized(item) ? '1 (serialized)' : item.quantity);
     add('Serial', item.serial);
     add('Asset tag', item.asset_tag);
+    add('Hostname', item.hostname);
+    add('MAC', list(item.macs).join(', '));
+    add('IP', item.ip);
     add('Condition', item.condition);
     add('Location', item.location_path);
+    add('Owner', item.owner);
+    specLines(catFields(cat), item.specs).forEach(function (l) { add(l.label, l.text); });
     add('Vendor', item.vendor);
     add('Cost', item.cost !== undefined ? item.cost + (item.currency ? ' ' + item.currency : '') : '');
     add('Purchased', item.purchase_date);
+    add('PO', item.po);
+    add('Warranty until', item.warranty_until);
     add('Notes', item.notes);
     Object.keys(item.fields || {}).forEach(function (k) { add(k, item.fields[k]); });
     add('Id', item.id);
@@ -266,6 +296,12 @@ export function mount(el, ctx) {
         openPlaceDialog(ctx, item, {room: ctx.store && ctx.store.room, onUndo: load}).then(function (dev) { if (dev) load(); });
       }, 'shf-primary'));
     }
+    const asg = item.assignment && typeof item.assignment === 'object' ? item.assignment : null;
+    if (canEdit() && !item.archived && asg) {
+      actions.push(act('shf-checkin', 'Check in\u2026', function () { if (dlg) dlg.close(null); openCheckin(item); }, 'shf-primary'));
+    } else if (canEdit() && !item.archived && Number(item.quantity || 1) === 1) {
+      actions.push(act('shf-checkout', 'Check out\u2026', function () { if (dlg) dlg.close(null); openCheckout(item); }));
+    }
     if (canEdit()) {
       actions.push(act('shf-edit', 'Edit\u2026', function () { if (dlg) dlg.close(null); openForm(item); }));
       actions.push(act(item.archived ? 'shf-unarchive' : 'shf-archive-one', item.archived ? 'Restore' : 'Archive', function () {
@@ -283,16 +319,30 @@ export function mount(el, ctx) {
         });
       }, 'shf-danger'));
     }
+    const overdue = asg && asg.due && asg.due < today();
+    const assignment = asg ? h('p', {id: 'shf-assignment', class: 'shf-assignment' + (overdue ? ' shf-overdue' : '')}, [
+      'Checked out to ', h('strong', null, asg.to || ''), asg.user ? ' (' + asg.user + ')' : '',
+      asg.since ? ' since ' + String(asg.since).slice(0, 10) : '', asg.due ? ', due ' + asg.due + (overdue ? ' \u00b7 overdue' : '') : '',
+      asg.note ? ' \u2014 ' + asg.note : '',
+    ]) : null;
+    const hist = h('ul', {id: 'shf-history', class: 'shf-history'}, [h('li', {class: 'shf-muted'}, 'Loading history\u2026')]);
+    const histBox = h('details', {id: 'shf-history-box', class: 'shf-history-box'}, [h('summary', {class: 'shf-h'}, 'History'), hist]);
+    let histLoaded = false;
+    histBox.addEventListener('toggle', function () {
+      if (histBox.open && !histLoaded) { histLoaded = true; loadHistory(item.id, hist); }
+    });
     const body = h('div', {class: 'shf-detail', 'data-item': item.id}, [
       h('div', {class: 'shf-detail-top'}, [
         h('span', {class: 'shf-avail', text: availabilityText(item)}),
         st ? h('span', {class: 'shf-chip shf-chip-' + st, text: STATUS_LABELS[st]}) : null,
         mode === 'draft' ? h('span', {class: 'shf-chip shf-chip-draft', text: 'This project is a draft'}) : null,
       ]),
+      assignment,
       h('h3', {class: 'shf-h'}, 'Placed in'),
       deps,
       h('dl', {class: 'shf-dl'}, rows),
       h('div', {class: 'shf-actions'}, actions),
+      histBox,
     ]);
     ctx.openDialog({
       title: item.name || item.id,
@@ -303,11 +353,114 @@ export function mount(el, ctx) {
     });
   }
 
+  function loadHistory(id, host) {
+    if (!ctx.api || !ctx.api.shelfHistory) { host.innerHTML = ''; return; }
+    ctx.api.shelfHistory(id).then(function (r) {
+      if (S.destroyed) return;
+      const lines = historyLines(r && r.events);
+      host.innerHTML = '';
+      if (!lines.length) host.appendChild(h('li', {class: 'shf-muted'}, 'No history yet.'));
+      lines.forEach(function (l) {
+        host.appendChild(h('li', {class: 'shf-ev', 'data-action': l.action}, [
+          h('div', {class: 'shf-ev-head'}, [h('span', {class: 'shf-ev-text', text: l.text}),
+            h('span', {class: 'shf-muted', text: ' \u00b7 ' + l.at.replace('T', ' ').replace('Z', ' UTC') + (l.by ? ' \u00b7 ' + l.by : '')})]),
+          l.detail ? h('div', {class: 'shf-ev-detail', text: l.detail}) : null,
+        ]));
+      });
+    }, function (e) { host.innerHTML = ''; host.appendChild(h('li', {class: 'shf-muted'}, errMsg(e))); });
+  }
+
+  // ------------------------------------------------------------ check out / check in
+
+  function openCheckout(item, draft) {
+    const f = Object.assign({to: '', user: '', due: '', location: '', note: ''}, draft || {});
+    const input = function (key, attrs) {
+      const el = h('input', Object.assign({id: 'shf-co-' + key, value: f[key], autocomplete: 'off'}, attrs || {}));
+      el.addEventListener('input', function () { f[key] = el.value; });
+      return el;
+    };
+    const locSel = h('select', {id: 'shf-co-location'}, [h('option', {value: ''}, 'Keep current location')].concat(locationOptions(S.data && S.data.locations).map(function (o) {
+      return h('option', {value: o.id, selected: f.location === o.id}, o.path);
+    })));
+    locSel.addEventListener('change', function () { f.location = locSel.value; });
+    const field = function (id, label, el) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el]); };
+    const body = h('div', {class: 'shf-form'}, [
+      h('p', {class: 'shf-hint'}, 'A checked-out unit is not free for projects until it is checked in.'),
+      h('div', {class: 'shf-fields'}, [
+        field('shf-co-to', 'Checked out to', input('to', {maxlength: 120, placeholder: 'Person or team', required: true})),
+        field('shf-co-user', 'Fathom username (optional)', input('user', {maxlength: 64})),
+        field('shf-co-due', 'Due back', input('due', {type: 'date'})),
+        field('shf-co-location', 'Location', locSel),
+      ]),
+      field('shf-co-note', 'Note', input('note', {maxlength: 500})),
+    ]);
+    ctx.openDialog({
+      title: 'Check out ' + (item.name || item.id), body: body,
+      onOpen: function () { setTimeout(function () { const n = body.querySelector('#shf-co-to'); if (n) n.focus(); }, 20); },
+      buttons: [{label: 'Cancel', value: null}, {label: 'Check out', primary: true, value: 'save'}],
+    }).then(function (v) {
+      if (v !== 'save') return;
+      if (!f.to.trim()) { ctx.toast('Say who has the unit.', 'err'); openCheckout(item, f); return; }
+      const send = function (force) {
+        const payload = {to: f.to.trim()};
+        ['user', 'due', 'location', 'note'].forEach(function (k) { if (String(f[k] || '').trim()) payload[k] = String(f[k]).trim(); });
+        if (force) payload.force = true;
+        return ctx.api.checkoutShelfItem(item.id, payload).then(function () {
+          ctx.toast('Checked out to ' + payload.to, 'ok');
+          load();
+        }, function (e) {
+          if (e && e.code === 'double_booked' && !force) {
+            return ctx.confirm('This unit is placed in a live project. Check it out anyway? The shelf then shows it as double-booked.', {ok: 'Check out anyway'}).then(function (yes) {
+              if (yes) return send(true);
+              return null;
+            });
+          }
+          ctx.toast(errMsg(e), 'err');
+          openCheckout(item, f);
+          return null;
+        });
+      };
+      send(false);
+    });
+  }
+
+  function openCheckin(item) {
+    const f = {location: '', condition: '', note: ''};
+    const locSel = h('select', {id: 'shf-ci-location'}, [h('option', {value: ''}, 'Keep current location')].concat(locationOptions(S.data && S.data.locations).map(function (o) {
+      return h('option', {value: o.id}, o.path);
+    })));
+    locSel.addEventListener('change', function () { f.location = locSel.value; });
+    const cond = h('select', {id: 'shf-ci-condition'}, [h('option', {value: ''}, 'Unchanged')].concat(conditions().map(function (c) { return h('option', {value: c}, c); })));
+    cond.addEventListener('change', function () { f.condition = cond.value; });
+    const note = h('input', {id: 'shf-ci-note', maxlength: 500, autocomplete: 'off'});
+    note.addEventListener('input', function () { f.note = note.value; });
+    const field = function (id, label, el) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el]); };
+    const to = item.assignment && item.assignment.to ? item.assignment.to : '';
+    ctx.openDialog({
+      title: 'Check in ' + (item.name || item.id),
+      body: h('div', {class: 'shf-form'}, [
+        h('p', {class: 'shf-hint'}, 'Back from ' + to + '.'),
+        h('div', {class: 'shf-fields'}, [field('shf-ci-location', 'Location', locSel), field('shf-ci-condition', 'Condition', cond)]),
+        field('shf-ci-note', 'Note', note),
+      ]),
+      buttons: [{label: 'Cancel', value: null}, {label: 'Check in', primary: true, value: 'save'}],
+    }).then(function (v) {
+      if (v !== 'save') return;
+      const payload = {};
+      ['location', 'condition', 'note'].forEach(function (k) { if (String(f[k] || '').trim()) payload[k] = String(f[k]).trim(); });
+      ctx.api.checkinShelfItem(item.id, payload).then(function () { ctx.toast('Checked in ' + (item.name || item.id), 'ok'); load(); },
+        function (e) { ctx.toast(errMsg(e), 'err'); });
+    });
+  }
+
   // ------------------------------------------------------------ add / edit
 
   function openForm(item, draft) {
-    const f = Object.assign({quantity: 1, kind: 'other'}, item || {}, draft || {});
+    const f = Object.assign({quantity: 1, kind: 'other', category: ''}, item || {}, draft || {});
     if (!f.fieldRows) f.fieldRows = rowsFromFields(f.fields);
+    if (f.macsText === undefined) f.macsText = list(f.macs).join(', ');
+    if (!f.specVals) f.specVals = Object.assign({}, f.specs || {});
+    if (!f.lifecycle) f.lifecycle = 'in_stock';
     const vocab = ctx.vocab || {};
     const kinds = Object.keys(vocab.kinds || {}).sort();
     if (kinds.indexOf(f.kind) < 0) kinds.unshift(f.kind);
@@ -325,11 +478,56 @@ export function mount(el, ctx) {
     const qty = input('quantity', {type: 'number', min: 1, step: 1, inputmode: 'numeric'});
     const qtyHint = h('div', {class: 'shf-hint', id: 'shf-qty-hint'});
     function sync() {
-      const ser = isSerialized(f);
+      const ser = isSerialized(Object.assign({}, f, {macs: macsFromText(f.macsText)}));
       qty.disabled = ser;
       if (ser) qty.value = '1';
-      qtyHint.textContent = ser ? 'One serialized unit. Add a pool without serial or asset tag for several identical units.' : 'Identical units in this pool.';
+      qtyHint.textContent = ser ? 'One identifiable unit. Add a pool without serial, asset tag, hostname or MAC for several identical units.' : 'Identical units in this pool.';
     }
+    const kindSel = select('kind', kinds.map(function (k) { return [k, kindLabel(k)]; }));
+    const catDefault = function (id) { const c = categories().filter(function (x) { return x.id === id; })[0]; return c ? c.default_kind : ''; };
+    const catOpts = (item ? [] : [['', 'From kind']]).concat(categories().map(function (c) { return [c.id, c.label]; }));
+    const catSel = select('category', catOpts);
+    const specHost = h('div', {class: 'shf-fields shf-specs', id: 'shf-specs'});
+    function renderSpecs() {
+      specHost.innerHTML = '';
+      catFields(f.category).forEach(function (sf) {
+        const id = 'shf-spec-' + sf.key;
+        const cur = f.specVals[sf.key];
+        let el;
+        if (sf.type === 'select') {
+          el = h('select', {id: id}, [h('option', {value: ''}, '\u2014')].concat(list(sf.options).map(function (o) {
+            return h('option', {value: o, selected: cur === o}, o.replace(/_/g, ' '));
+          })));
+          el.addEventListener('change', function () { f.specVals[sf.key] = el.value; });
+        } else if (sf.type === 'bool') {
+          el = h('select', {id: id}, [['', '\u2014'], ['true', 'Yes'], ['false', 'No']].map(function (o) {
+            return h('option', {value: o[0], selected: String(cur === undefined || cur === null ? '' : cur) === o[0]}, o[1]);
+          }));
+          el.addEventListener('change', function () { f.specVals[sf.key] = el.value === '' ? null : el.value === 'true'; });
+        } else {
+          const t = sf.type === 'date' ? {type: 'date'} : (sf.type === 'int' || sf.type === 'number')
+            ? {type: 'number', min: 0, step: sf.type === 'int' ? 1 : 'any', inputmode: sf.type === 'int' ? 'numeric' : 'decimal'} : {maxlength: 200};
+          el = h('input', Object.assign({id: id, value: cur === undefined || cur === null ? '' : String(cur), autocomplete: 'off'}, t));
+          el.addEventListener('input', function () { f.specVals[sf.key] = el.value; });
+        }
+        specHost.appendChild(h('div', {class: 'shf-field', 'data-spec': sf.key}, [h('label', {for: id}, sf.label + (sf.unit ? ' (' + sf.unit + ')' : '')), el]));
+      });
+      specWrap.hidden = !specHost.childNodes.length;
+    }
+    const specWrap = h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Type details'), specHost]);
+    catSel.addEventListener('change', function () {
+      const prev = catDefault(f.category);
+      f.category = catSel.value;
+      const next = catDefault(f.category);
+      if (next && (f.kind === 'other' || f.kind === prev)) {
+        f.kind = next;
+        if (!Array.prototype.some.call(kindSel.options, function (o) { return o.value === next; })) kindSel.appendChild(h('option', {value: next}, kindLabel(next)));
+        kindSel.value = next;
+      }
+      renderSpecs();
+    });
+    const macs = h('input', {id: 'shf-f-macs', value: f.macsText, autocomplete: 'off', placeholder: 'aa:bb:cc:dd:ee:ff, \u2026'});
+    macs.addEventListener('input', function () { f.macsText = macs.value; sync(); });
     const tpl = h('span', {class: 'shf-tpl', id: 'shf-f-template', text: f.template || 'None'});
     const pickBtn = h('button', {type: 'button', class: 'shf-btn', id: 'shf-f-pick', text: 'From catalog\u2026'});
     const field = function (id, label, el, hint) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el, hint || null]); };
@@ -360,20 +558,29 @@ export function mount(el, ctx) {
     const body = h('div', {class: 'shf-form'}, [
       h('div', {class: 'shf-fields'}, [
         field('shf-f-name', 'Name', input('name', {maxlength: 120})),
-        field('shf-f-kind', 'Kind', select('kind', kinds.map(function (k) { return [k, kindLabel(k)]; }))),
+        field('shf-f-category', 'Category', catSel),
+        field('shf-f-kind', 'Kind (when placed in a project)', kindSel),
+        field('shf-f-lifecycle', 'Lifecycle', select('lifecycle', lifecycles().map(function (l) { return [l.id, l.label]; }))),
         field('shf-f-manufacturer', 'Manufacturer', input('manufacturer', {maxlength: 120})),
         field('shf-f-model', 'Model', input('model', {maxlength: 120})),
         h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Catalog template'), h('div', {class: 'shf-row'}, [tpl, pickBtn])]),
         field('shf-f-quantity', 'Quantity', qty, qtyHint),
         field('shf-f-serial', 'Serial', input('serial', {maxlength: 120})),
         field('shf-f-asset_tag', 'Asset tag', input('asset_tag', {maxlength: 120})),
+        field('shf-f-hostname', 'Hostname', input('hostname', {maxlength: 253, autocapitalize: 'off', spellcheck: 'false'})),
+        field('shf-f-macs', 'MAC addresses', macs),
+        field('shf-f-ip', 'IP address', input('ip', {maxlength: 45, inputmode: 'decimal'})),
         field('shf-f-condition', 'Condition', select('condition', [['', '\u2014']].concat(conditions().map(function (c) { return [c, c]; })))),
         field('shf-f-location', 'Location', select('location', locOpts)),
+        field('shf-f-owner', 'Owner (department or team)', input('owner', {maxlength: 120})),
         field('shf-f-vendor', 'Vendor', input('vendor', {maxlength: 120})),
         field('shf-f-cost', 'Cost (per unit)', input('cost', {type: 'number', min: 0, step: 'any', inputmode: 'decimal'})),
         field('shf-f-currency', 'Currency', input('currency', {maxlength: 8, placeholder: 'USD'})),
         field('shf-f-purchase_date', 'Purchased', input('purchase_date', {type: 'date'})),
+        field('shf-f-po', 'PO number', input('po', {maxlength: 120})),
+        field('shf-f-warranty_until', 'Warranty until', input('warranty_until', {type: 'date'})),
       ]),
+      specWrap,
       field('shf-f-notes', 'Notes', (function () {
         const t = h('textarea', {id: 'shf-f-notes', rows: 3}, f.notes || '');
         t.addEventListener('input', function () { f.notes = t.value; });
@@ -382,6 +589,7 @@ export function mount(el, ctx) {
       h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Custom fields'), cfList, h('div', {class: 'shf-row'}, [cfAdd])]),
     ]);
     sync();
+    renderSpecs();
     let dlg = null;
     pickBtn.addEventListener('click', function () {
       if (dlg) dlg.close('pick');
@@ -390,7 +598,7 @@ export function mount(el, ctx) {
       title: item ? 'Edit ' + (item.name || item.id) : 'Add to the shelf',
       wide: true,
       body: body,
-      onOpen: function (d) { dlg = d; setTimeout(function () { const n = body.querySelector('#shf-f-name'); if (n) n.focus(); }, 20); },
+      onOpen: function (d) { dlg = d; setTimeout(function () { const n = body.querySelector('#shf-f-name'); if (n) n.focus({preventScroll: true}); }, 20); },
       buttons: [{label: 'Cancel', value: null}, {label: item ? 'Save' : 'Add item', primary: true, value: 'save'}],
     }).then(function (v) {
       if (v === 'pick') {
@@ -408,10 +616,13 @@ export function mount(el, ctx) {
         return;
       }
       if (v !== 'save') return;
-      const keys = ['name', 'kind', 'manufacturer', 'model', 'template', 'quantity', 'serial', 'asset_tag', 'condition', 'location', 'vendor', 'cost', 'currency', 'purchase_date', 'notes'];
+      const keys = ['name', 'category', 'kind', 'manufacturer', 'model', 'template', 'quantity', 'serial', 'asset_tag', 'hostname', 'ip', 'lifecycle', 'condition',
+        'location', 'owner', 'vendor', 'cost', 'currency', 'purchase_date', 'po', 'warranty_until', 'notes'];
       const form = {};
       keys.forEach(function (k) { form[k] = f[k] === undefined || f[k] === null ? '' : f[k]; });
       form.fields = fieldsFromRows(f.fieldRows);
+      form.macs = f.macsText;
+      if (catFields(f.category).length) form.specs = specPayload(catFields(f.category), f.specVals);
       const payload = itemPayload(form);
       const p = item ? ctx.api.updateShelfItem(item.id, payload) : ctx.api.createShelfItem(payload);
       p.then(function (saved) {
