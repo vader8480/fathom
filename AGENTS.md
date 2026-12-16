@@ -137,11 +137,23 @@ components) and §6.14 (storage keys).
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to
 `main` (Ubuntu, Python 3.12, Node LTS, Google Chrome stable as
-`FATHOM_CHROME`): `python -m unittest discover -s tests`,
-`node --test tests/js/*.test.mjs` and `fathom selftest`, about 20 minutes
-end to end (the `Tests` job has a 45-minute timeout). Logs are uploaded as
-an artifact when a step fails. The `Tests` job installs `.[serve,discovery]` when the `discovery` extra exists in
-`pyproject.toml`, else `.[serve]`.
+`FATHOM_CHROME`). The unittest suite runs in five parallel `Test shard`
+jobs, split by `.github/scripts/ci_shards.py`: `core` (every
+`tests/test*.py` that is not `test_ui_*`, then
+`node --test tests/js/*.test.mjs` and `fathom selftest`) and `ui-1`..`ui-4`
+(the `test_ui_*` suites, balanced by the per-module seconds in
+`UI_SECONDS`; a suite missing there counts as 30 s). End to end, a run
+takes about as long as its slowest shard, not the sum of all five. Each
+shard records the modules it ran; the aggregate **`Tests`** job (the single
+gating check that Approve PR, Auto-merge and branch protection depend on)
+fails unless every shard passed and every test module ran in exactly one
+shard. `tests/test_ci_shards.py` keeps the `matrix.shard` list equal to
+`shard_names()`. If you add a shard, change `UI_SHARDS` and the matrix
+together, and refresh `UI_SECONDS` when the shards drift apart. When one
+shard fails, use "Re-run failed jobs". Logs are uploaded per shard as
+`test-logs-<shard>-…` when a step fails. Each shard installs
+`.[serve,discovery]` when the `discovery` extra exists in `pyproject.toml`,
+else `.[serve]`.
 
 - **Approve PR** posts an approving review from `github-actions[bot]` on
   same-repo PRs once tests pass (skipped if one is already there). Needs
@@ -170,9 +182,9 @@ an artifact when a step fails. The `Tests` job installs `.[serve,discovery]` whe
   adds no check to pull requests. `workflow_run` jobs get a read-only
   Actions cache, so those builds only read the BuildKit `gha` cache; push,
   tag and dispatch runs write it with `ignore-error=true`
-  (`tests/test_publish_workflow.py` pins this). The `Tests` job covers the
-  chart through `tests/test_helm_chart.py` with the runner's preinstalled
-  `helm`.
+  (`tests/test_publish_workflow.py` pins this). The `core` test shard
+  covers the chart through `tests/test_helm_chart.py` with the runner's
+  preinstalled `helm`.
 - **Desktop** (`.github/workflows/desktop.yml`) builds the macOS app on a
   macOS runner for `vX.Y.Z` tags and manual runs (`workflow_dispatch`) only;
   it adds no check to pull requests. It builds the universal `.dmg` and
@@ -212,7 +224,7 @@ with `pip install -e '.[dev,serve]'`, installs `poppler-utils`, and seeds a
  changes need only a reload. The editor UI is at `/` (there is no `/ui`).
 - **Backend tests:**
   `FATHOM_CHROME=/usr/bin/google-chrome-stable .venv/bin/python -m unittest discover -s tests -q`
-  (1762 tests, about 31 min, most of it the `test_ui_*.py` Chrome suites; all
+  (1769 tests, about 31 min, most of it the `test_ui_*.py` Chrome suites; all
   pass with 9 skips when the `discovery` extra is installed, as in CI: the
   six `fits` cases of `test_rack_contract` (fit checks are JS only), the
   catalog regeneration check in `test_rack_catalog` (needs a

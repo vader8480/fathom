@@ -32,12 +32,19 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    name: Tests
+  # The suite runs in parallel shards: `core` (every module that is not
+  # test_ui_*, plus node tests and `fathom selftest`) and ui-1..ui-4 (the
+  # headless-Chrome test_ui_* suites, balanced by .github/scripts/ci_shards.py).
+  # The shard list must match `shard_names()` there; tests/test_ci_shards.py
+  # checks it. `Tests` below is the single gating check.
+  shard:
+    name: Test shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    # The unittest step alone takes ~20 min and grows with every UI suite;
-    # 20 min cancelled a green run during its post-steps.
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, ui-1, ui-2, ui-3, ui-4]
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +55,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - uses: actions/setup-node@v4
+        if: matrix.shard == 'core'
         with:
           node-version: lts/*
 
@@ -76,34 +84,77 @@ jobs:
           "$chrome" --version
           echo "FATHOM_CHROME=${chrome}" >> "$GITHUB_ENV"
 
-      - name: Python tests (unittest, incl. headless-Chrome smoke)
+      - name: Python tests (unittest shard)
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
-          mkdir -p ci-logs
-          python -m unittest discover -s tests -v 2>&1 | tee ci-logs/unittest.log
+          mkdir -p ci-logs ci-shards
+          python .github/scripts/ci_shards.py run "${SHARD}" --record "ci-shards/ran-${SHARD}.txt" 2>&1 \
+            | tee "ci-logs/unittest-${SHARD}.log"
 
       - name: Frontend tests (node --test)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'core' }}
         run: |
           set -o pipefail
           mkdir -p ci-logs
           node --test tests/js/*.test.mjs 2>&1 | tee ci-logs/node-test.log
 
       - name: fathom selftest
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'core' }}
         run: |
           set -o pipefail
           mkdir -p ci-logs
           fathom selftest 2>&1 | tee ci-logs/selftest.log
 
+      - name: Upload shard record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ci-shards/
+          if-no-files-found: ignore
+          retention-days: 1
+
       - name: Upload test logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: test-logs-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-logs/
           if-no-files-found: ignore
           retention-days: 14
+
+  tests:
+    name: Tests
+    needs: shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          if [ "${SHARDS}" != "success" ]; then
+            echo "::error title=Tests::a test shard did not pass (result: ${SHARDS}); see the Test shard jobs."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
+
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          # "Re-run failed jobs" keeps the passing shards' records from earlier attempts.
+          pattern: ci-shard-*
+          path: ci-shards
+          merge-multiple: true
+
+      - name: Every test module ran in exactly one shard
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/ci_shards.py verify ci-shards
 
   auto-approve:
     name: Approve PR
