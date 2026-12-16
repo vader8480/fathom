@@ -242,6 +242,30 @@ class ShelfAssetApi(unittest.TestCase):
             self.assertTrue(all(e.get("hidden") for e in h["events"][:2]))
             self.assertEqual(h["events"][0]["count"], 2)
 
+    def test_restricted_project_stays_hidden_after_trash_and_name_reuse(self):
+        access = requires("access")
+        with self.env() as data:
+            access.set_members_only("secret", True, by="ada")
+            _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "SM58", "kind": "mic", "quantity": 6}, user="ada")
+            st, _, r = self.req("POST", "/api/v2/projects/secret/shelf/place", {"item": it["id"], "count": 1}, user="ada")
+            self.assertEqual(st, 201, r)
+            path = "/api/v2/shelf/items/" + it["id"] + "/history"
+
+            def names(user):
+                _, _, h = self.req("GET", path, user=user)
+                return [e.get("project") for e in h["events"] if e["action"] == "placed"], json.dumps(h)
+
+            self.assertEqual(names("ada")[0], ["secret"])
+            self.assertNotIn("secret", names("eve")[1], "a non-member never sees it")
+            self.assertEqual(self.req("DELETE", "/api/v2/projects/secret?confirm=secret", user="ada")[0], 200)
+            self.assertNotIn("secret", names("eve")[1], "trashing the project removes access.json; the name stays hidden")
+            self.assertNotIn("secret", names("vic")[1])
+            self.assertEqual(names("ada")[0], ["secret"], "admins still see it")
+            install_project(data, "secret", sunday_doc())
+            self.assertNotIn("secret", names("eve")[1], "a new project with the reused name does not reveal the old one")
+            self.req("POST", "/api/v2/projects/proj/shelf/place", {"item": it["id"], "count": 1})
+            self.assertEqual(names("eve")[0][0], "proj", "unrestricted projects stay visible")
+
     def test_purge_keeps_history_and_lost_items_refuse_placement(self):
         with self.env():
             _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "Old projector", "kind": "projector", "lifecycle": "disposed"})

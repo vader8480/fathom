@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import asset_types, library
+from .access import members_only
 from .network import normalize_mac
 from .project import _atomic_write_json, data_root, find_project_file, list_projects, load_dict, project_lock, projects_root
 from .schema import normalize_custom_fields
@@ -577,12 +578,25 @@ def _read_events(item_id: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _event_visible(ev: Dict[str, Any], role_for: Optional[RoleFor]) -> bool:
+    """Whether the caller may see the project of a placement event. An event logged while its project was
+    members only (``restricted``) shows the project to admins, and to callers who can view it only while
+    it is still members only: a trashed or purged project leaves no ``access.json`` and a reused name may
+    be another project, so neither may turn a once-private name public."""
+    name = str(ev.get("project") or "")
+    if ev.get("restricted"):
+        if role_for is not None and role_at_least(str(role_for("") or ""), "admin"):
+            return True
+        return members_only(name) and can_view(role_for, name)
+    return can_view(role_for, name)
+
+
 def item_history(item_id: str, role_for: Optional[RoleFor], limit: int = MAX_HISTORY) -> List[Dict[str, Any]]:
     """Newest first. Events about a project the caller cannot see keep their action and count only."""
     out: List[Dict[str, Any]] = []
     for ev in reversed(_read_events(item_id)):
-        if ev.get("project") and not can_view(role_for, str(ev["project"])):
-            ev = {k: v for k, v in ev.items() if k not in ("project", "title", "device", "name", "room")}
+        if ev.get("project") and not _event_visible(ev, role_for):
+            ev = {k: v for k, v in ev.items() if k not in ("project", "title", "device", "name", "room", "restricted")}
             ev["hidden"] = True
         out.append(ev)
         if len(out) >= max(1, limit):

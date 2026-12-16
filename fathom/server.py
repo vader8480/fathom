@@ -1394,6 +1394,7 @@ def r_shelf_place(req: Request) -> Response:
     access; refuses 409 ``over_allocated`` / ``double_booked`` when the units are not free unless ``force``.
     A draft project (``settings.inventory_mode: "draft"``) never counts, so it is never refused."""
     from . import shelf
+    from .access import members_only
     from .users import role_at_least
 
     if not role_at_least(req.role_for(""), "viewer"):
@@ -1421,7 +1422,8 @@ def r_shelf_place(req: Request) -> Response:
         ops = _lock_guard_ops(req, doc, [{"op": "put", "coll": "devices", "id": dev["id"], "value": dev}])
         res = _server_ops(req, pdir, ops, f"Placed {dev['name']} from the shelf", "shelf")
         shelf.log_event(item_id, "placed", req.username, project=req.params["name"], device=dev["id"], count=count,
-                        status=status, forced=True if body.get("force") is True else None)
+                        status=status, forced=True if body.get("force") is True else None,
+                        restricted=True if members_only(req.params["name"]) else None)
         saved, _ = _load(pdir)
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev["id"]), dev)
     view = shelf.item_view(item_id, req.role_for)
@@ -1469,6 +1471,7 @@ def r_shelf_unassign(req: Request) -> Response:
     its cables and placement stay. ``mode: "remove"`` deletes the device, only while nothing in the project
     refers to it (409 ``device_in_use`` with ``details`` counts otherwise), for undoing a mistaken placement."""
     from . import shelf
+    from .access import members_only
     from .users import role_at_least
 
     if not role_at_least(req.role_for(""), "viewer"):
@@ -1499,7 +1502,7 @@ def r_shelf_unassign(req: Request) -> Response:
         ops = _lock_guard_ops(req, doc, ops)
         res = _server_ops(req, pdir, ops, summary, "shelf")
         shelf.log_event(item_id, "removed" if mode == "remove" else "unassigned", req.username, project=req.params["name"], device=dev_id,
-                        count=shelf.device_count(dev))
+                        count=shelf.device_count(dev), restricted=True if members_only(req.params["name"]) else None)
         saved, _ = _load(pdir)
     value = next((d for d in saved.get("devices") or [] if isinstance(d, dict) and d.get("id") == dev_id), None)
     allocation = None
