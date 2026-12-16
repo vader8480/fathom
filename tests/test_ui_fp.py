@@ -284,7 +284,8 @@ class CableRunsUi(UiCase):
             # Wait until no runs request has come in for longer than the 1.5 s refetch debounce.
             gets = [r for r in pg.rules if r["method"] == "GET"][0]
             seen, quiet = gets["hits"], time.time()
-            while time.time() - quiet < 2.0:
+            deadline = quiet + 15
+            while time.time() - quiet < 2.0 and time.time() < deadline:
                 pg.js("1")
                 if gets["hits"] != seen:
                     seen, quiet = gets["hits"], time.time()
