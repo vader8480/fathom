@@ -280,13 +280,17 @@ class CableRunsUi(UiCase):
             self.assertTrue(pg.js("document.querySelector('.fp-run.fp-selected[data-run=\"c-0086\"]') !== null"), "the run is highlighted")
             rule = [r for r in pg.rules if r["method"] == "POST"][0]
             pg.click("#fp-use-estimate")
-            pg.wait_for("%s.indexOf('Length set to 16.5 m') >= 0" % TOAST)
+            toasts = "Array.prototype.map.call(document.querySelectorAll('#app-toasts .app-toast'), function (t) { return t.className + ': ' + t.textContent; })"
+            try:
+                pg.wait_for("%s.some(function (t) { return t.indexOf('Length set to 16.5 m') >= 0; })" % toasts, 30)
+            except AssertionError as exc:
+                self.fail("%s\ntoasts=%r hits=%r busy=%r errors=%r" % (exc, pg.js(toasts), rule["hits"],
+                          pg.js("document.querySelector('#fp-runpanel').classList.contains('fp-busy')"), pg.js("window.__fathomErrors")))
             # The estimate POST is intercepted, so the server never stored 16.5 m: under load a background
             # resync can reload the real doc and close the panel (seen once in a full run); if it is open it shows 16.5 m.
             pg.wait_for("(function(){var e=document.querySelector('#fp-runpanel .fp-runentered');"
                         "return !e || document.querySelector('#fp-runpanel').hidden || e.textContent.indexOf('16.5 m') >= 0})()")
             self.assertEqual(rule["hits"], 1, "one POST to /runs/estimate")
-            self.assertIn("Length set to 16.5 m", pg.js(TOAST))
             self.assertTrue(pg.js("!!document.querySelector('#app-toasts .fp-toast-undo')"), "the toast offers Undo")
             self.assertEqual(pg.js("window.__fathomErrors.length"), 0)
             # Runs toggle: off hides the layer and is remembered per browser

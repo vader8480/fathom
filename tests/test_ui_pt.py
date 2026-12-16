@@ -73,6 +73,8 @@ class PatchTableUi(UiCase):
         n = pg.js("document.querySelectorAll('.pt-block button.pt-x').length")
         self.assertGreater(n, 50, "campus has many Remove patch buttons")
         self.assertEqual(pg.offscreen(".pt-block button", "x"), 0, "no .pt-block button clipped sideways")
+        self.assertEqual(pg.js("Array.prototype.filter.call(document.querySelectorAll('.pt-block-head'), function (h) { return h.scrollWidth > h.clientWidth + 1; }).length"),
+                         0, "block headers wrap instead of spilling off the edges")
         self.assertLessEqual(pg.page_hscroll(), 0)
         w = pg.js("document.querySelector('.pt-block button.pt-x').getBoundingClientRect().width")
         self.assertGreaterEqual(w, 44, "Remove patch keeps its 44px touch target")
