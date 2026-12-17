@@ -63,6 +63,26 @@ class Users(unittest.TestCase):
 
 
 class Api(unittest.TestCase):
+    def test_no_inventory_access_learns_nothing(self):
+        app = get_app()
+        users = requires("users")
+        with temp_data_dir():
+            users.add_user("ada", "ada-password-1", role="admin")
+            users.add_user("val", "val-password-1", role="none", inventory_role="volunteer")
+            users.add_user("nia", "nia-password-1", role="viewer", inventory_role="none")
+            ada, val, nia = (dict(JSON_H, **basic(u, u + "-password-1")) for u in ("ada", "val", "nia"))
+            st, _, b = call(app, "POST", "/api/v2/shelf/vendors", {"name": "Full Compass"}, ada)
+            self.assertEqual(st, 201, b)
+            vid = jbody(b)["id"]
+            st, _, b = call(app, "POST", "/api/v2/shelf/items", {"name": "Mixer", "category": "audio", "vendor_id": vid}, ada)
+            iid = jbody(b)["id"]
+            call(app, "POST", "/api/v2/shelf/items", {"name": "Cable", "category": "audio"}, ada)
+            self.assertEqual(call(app, "GET", "/shelf/" + iid, None, nia)[0], 403, "an existing id")
+            self.assertEqual(call(app, "GET", "/shelf/it-00000000", None, nia)[0], 403, "a missing id answers the same")
+            self.assertEqual(call(app, "GET", "/shelf/" + iid, None, val)[0], 302, "volunteers still open tag links")
+            q = "/api/v2/shelf/items?f.vendor_id=" + vid
+            self.assertEqual(jbody(call(app, "GET", q, None, ada)[2])["total"], 1)
+            self.assertEqual(jbody(call(app, "GET", q, None, val)[2])["total"], 2, "the vendor filter is ignored without financial")
     def test_capabilities_over_http(self):
         app = get_app()
         users = requires("users")

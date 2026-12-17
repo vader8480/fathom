@@ -39,6 +39,8 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   changes it); volunteers may add damage photos, also from the Report damage dialog; invoices
   and receipts need financial access. Only common document and image types are accepted, and
   files download with the sandboxing file CSP. Purging an asset deletes its files.
+- Inventory access fixes: `/shelf/<item>` links need inventory view (an account without it gets 403
+  whether or not the item exists), and `f.vendor_id` is ignored for callers without financial access.
 
 ## 0.3.2
 
