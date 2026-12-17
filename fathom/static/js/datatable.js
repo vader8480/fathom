@@ -1024,12 +1024,23 @@ function fallbackDialog(title, body, onClose) {
 
 // Searchable drill-down modal ("32 cables"). Resolves with the picked row, or null
 // when closed. A row pick closes the dialog first, then calls onRow(row, event).
+// `actions` are toolbar nodes; `onOpen({table, close, box})` may return a cleanup run on close.
 export function openTableDialog(ctx, opts) {
   const c = ctx || {};
   const o = opts || {};
   const title = o.title || '';
   const body = h('div', { class: 'dt-dialog-body' });
   let close = null;
+  let cleanup = null;
+  function opened(box) {
+    if (typeof o.onOpen !== 'function') return;
+    const r = o.onOpen({ table: table, close: close, box: box || null });
+    if (typeof r === 'function') cleanup = r;
+  }
+  function closed() {
+    if (cleanup) { cleanup(); cleanup = null; }
+    table.destroy();
+  }
   const table = createTable(body, {
     key: o.key || 'dialog',
     scope: c.project || '',
@@ -1047,6 +1058,7 @@ export function openTableDialog(ctx, opts) {
     empty: o.empty || 'Nothing to show.',
     csvName: o.csvName || slug(title) + '.csv',
     storage: o.storage,
+    actions: o.actions,
     onRow: function (row, e) {
       if (close) close(row);
       if (typeof o.onRow === 'function') o.onRow(row, e);
@@ -1060,11 +1072,13 @@ export function openTableDialog(ctx, opts) {
       onOpen: function (api) {
         close = api.close;
         if (api.box) api.box.classList.add('dt-dialog');
+        opened(api.box);
       },
-      onClose: function () { table.destroy(); },
+      onClose: closed,
     })).then(function (v) { return v || null; });
   }
-  const d = fallbackDialog(title, body, function () { table.destroy(); });
+  const d = fallbackDialog(title, body, closed);
   close = d.close;
+  opened(null);
   return d.promise.then(function (v) { return v || null; });
 }

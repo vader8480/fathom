@@ -6,7 +6,8 @@
 //                         room links) + URL tabs: overview (summary cards with drill-downs), devices,
 //                         cables, racks (rows open the drawer), plans, procedures (rows navigate).
 //
-// Read-mostly (D5): editing stays in the drawer and in Settings ▸ Rooms.
+// Read-mostly (D5): editing stays in the drawer and in Settings ▸ Rooms. Editors can add a device to a
+// room from the landing row, the Devices tab and the devices drill-down (the Devices view's Add gear flow).
 
 import { h } from './dom.js';
 import { mountExplorer } from './explorer.js';
@@ -295,14 +296,29 @@ export function mount(el, ctx) {
     if (typeof ctx.toast === 'function') ctx.toast(msg, level);
   }
 
-  function addDevice(roomId) {
-    if (typeof ctx.pickTemplate !== 'function') return;
-    Promise.resolve(ctx.pickTemplate({ shelf: true })).then(function (t) {
+  function canAddDevice() {
+    return !readOnly() && typeof ctx.pickTemplate === 'function';
+  }
+
+  function openDevice(id) {
+    inspect({ type: 'device', id: id, device: id });
+  }
+
+  // The Devices view's flow (Add gear: presets, library, shelf, LED wall) with the room pre-filled.
+  // `done(id)` runs after a template or preset is committed; a shelf placement selects its device itself.
+  function addDevice(roomId, done) {
+    if (!canAddDevice()) return;
+    Promise.resolve(ctx.pickTemplate({ shelf: true, room: roomId })).then(function (t) {
       if (!t || S.destroyed) return;
       const res = addDeviceFromTemplateOps(doc(), t, { room: roomId, vocab: vocab() });
       if (!commit(res.ops, 'Add ' + (t.name || t.model || t.id))) return;
-      if (res.id) inspect({ type: 'device', id: res.id, device: res.id });
+      if (res.id) (done || openDevice)(res.id);
     }).catch(function (e) { toast((e && e.message) || 'Could not add the device', 'err'); });
+  }
+
+  function addDeviceButton(roomId, done, extra) {
+    return h('button', Object.assign({ type: 'button', class: 'primary pr-add-device', 'data-action': 'add-device', 'data-room': roomId,
+      onclick: function () { addDevice(roomId, done); } }, extra || {}), 'Add device');
   }
 
   // ---------------------------------------------------------- add room from starter (P3C)
@@ -629,9 +645,23 @@ export function mount(el, ctx) {
     });
   }
 
+  // The devices drill-down offers Add device to editors and follows the doc while open, so a new
+  // device appears (highlighted) in place and the title count moves with it.
   function openDrill(card) {
     if (!card || !card.drill) return null;
     const kind = card.drill.kind;
+    const roomId = S.roomId;
+    const live = kind === 'device' && !!roomId && canAddDevice();
+    let dlg = null;
+    function sync() {
+      if (!dlg) return;
+      const room = sortedRooms(doc()).filter(function (r) { return r.id === roomId; })[0];
+      const fresh = room ? summaryCards('room', doc(), room).filter(function (c) { return c.key === card.key; })[0] : null;
+      if (!fresh || !fresh.drill) return;
+      dlg.table.setRows(rowsFor(kind, fresh.drill.ids));
+      const h2 = dlg.box && dlg.box.querySelector('header h2');
+      if (h2) h2.textContent = fresh.drill.title;
+    }
     return openTableDialog(ctx, {
       title: card.drill.title,
       key: 'room.drill.' + kind,
@@ -640,6 +670,18 @@ export function mount(el, ctx) {
       rowId: rowIdFor(kind),
       onRow: onRowFor(kind),
       empty: 'Nothing to show.',
+      actions: live ? [addDeviceButton(roomId, function (id) {
+        sync();
+        if (dlg) dlg.table.setHighlight(id);
+      })] : null,
+      onOpen: live ? function (api) {
+        dlg = api;
+        if (store && typeof store.addEventListener === 'function') store.addEventListener('doc', sync);
+        return function () {
+          dlg = null;
+          if (store && typeof store.removeEventListener === 'function') store.removeEventListener('doc', sync);
+        };
+      } : null,
     });
   }
 
@@ -706,15 +748,21 @@ export function mount(el, ctx) {
       num('devices', 'Devices'), num('cables', 'Cables'), num('racks', 'Racks', true), num('plans', 'Plans', true),
       num('procedures', 'Procedures', true),
     ];
-    if (canSave) {
-      // Per-row "Save as starter…" (editors). The DataTable ignores row clicks on buttons, so the row
-      // still navigates everywhere else; on phones the room page's ⋯ menu carries the same action.
+    const canAdd = canAddDevice();
+    if (canSave || canAdd) {
+      // Per-row "Add device" and "Save as starter…" (editors). The DataTable ignores row clicks on buttons, so
+      // the row still navigates everywhere else; on phones the room page carries the same actions.
       columns.push({ key: 'actions', header: 'Actions', sortable: false, searchable: false, csv: false, hideOnMobile: true, align: 'right',
         value: function () { return ''; },
         cell: function (r) {
-          return h('button', { type: 'button', class: 'small pr-save-starter', 'data-action': 'save-starter', 'data-room': r.id,
-            'aria-label': 'Save ' + r.name + ' as starter', title: 'Save this room as a starter for other projects',
-            onclick: function () { openSaveStarterDialog(sortedRooms(doc()).filter(function (x) { return x.id === r.id; })[0] || null); } }, 'Save as starter\u2026');
+          return h('span', { class: 'pr-row-actions' }, [
+            canAdd ? addDeviceButton(r.id, function (id) {
+              go({ view: 'rooms', id: r.id, room: r.id, tab: 'devices', sub: '', query: { hl: id, sel: 'device:' + id } });
+            }, { class: 'small pr-add-device', 'aria-label': 'Add a device to ' + r.name, title: 'Add a device to this room' }) : null,
+            canSave ? h('button', { type: 'button', class: 'small pr-save-starter', 'data-action': 'save-starter', 'data-room': r.id,
+              'aria-label': 'Save ' + r.name + ' as starter', title: 'Save this room as a starter for other projects',
+              onclick: function () { openSaveStarterDialog(sortedRooms(doc()).filter(function (x) { return x.id === r.id; })[0] || null); } }, 'Save as starter\u2026') : null,
+          ]);
         } });
     }
     S.table = createTable(host, {
@@ -923,6 +971,13 @@ export function mount(el, ctx) {
     const kind = TAB_KIND[tab];
     const card = cardsFor(room).filter(function (c) { return c.key === tab; })[0];
     const ids = card && card.drill ? card.drill.ids : [];
+    const actions = kind === 'device' && canAddDevice() ? [
+      addDeviceButton(room.id, function (id) {
+        if (S.table && S.tab === tab) S.table.setHighlight(id);
+        openDevice(id);
+      }),
+      h('button', { type: 'button', class: 'pr-bulk-add', 'data-action': 'bulk-add', onclick: function () { bulkAdd(ctx, { kind: 'devices', room: room.id }); } }, 'Bulk add'),
+    ] : null;
     S.table = createTable(panel, {
       key: 'room.' + tab,
       scope: ctx.project || '',
@@ -935,6 +990,7 @@ export function mount(el, ctx) {
       url: tableUrl(),
       highlight: (S.route.query || {}).hl || null,
       sticky: false,
+      actions: actions,
       csvName: (ctx.project ? ctx.project + '-' : '') + room.id + '-' + tab + '.csv',
       empty: emptyTable(function () { return emptyFor(kind, S.room || room); }),
     });

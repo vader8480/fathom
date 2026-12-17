@@ -51,6 +51,11 @@ button.pr-starter-del{position:absolute;top:6px;right:6px;min-width:40px;min-hei
 button.pr-starter-del:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 button.pr-save-starter{min-height:32px;white-space:nowrap}
 
+/* add device (room context): landing row action, Devices tab toolbar, devices drill-down */
+.pr-row-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px}
+button.pr-add-device.small{min-height:32px;white-space:nowrap}
+.dt-actions button.pr-add-device,.dt-actions button.pr-bulk-add{min-height:40px;white-space:nowrap}
+
 /* save room as starter (P6A): label, blurb, tag chips, what is left out */
 textarea.pr-ss-blurb{width:100%;max-width:420px;min-height:72px;resize:vertical;font:inherit}
 input.pr-ss-label{min-height:40px;width:100%;max-width:420px}
@@ -107,6 +112,7 @@ a.pr-back{display:inline-flex;align-items:center;min-height:40px}
   button.pr-card-main{min-height:76px}
   .pr-landing-actions{margin-left:0;width:100%}
   button.pr-add-starter{min-height:44px;width:100%}
+  .dt-actions button.pr-add-device,.dt-actions button.pr-bulk-add{min-height:44px}
   .pr-starters{grid-template-columns:minmax(0,1fr);gap:8px}
   button.pr-starter{min-height:48px}
   input.pr-starter-name,input.pr-ss-label{max-width:none;min-height:44px}
@@ -116,6 +122,7 @@ a.pr-back{display:inline-flex;align-items:center;min-height:40px}
 }
 
 @media (pointer:coarse){
-  a.pr-room-link,a.pr-card-tab,a.pr-back,button.pr-add-starter,input.pr-starter-name,input.pr-ss-label,button.pr-starter-del,label.pr-ss-chip{min-height:44px}
+  a.pr-room-link,a.pr-card-tab,a.pr-back,button.pr-add-starter,input.pr-starter-name,input.pr-ss-label,button.pr-starter-del,label.pr-ss-chip,
+  .dt-actions button.pr-add-device,.dt-actions button.pr-bulk-add{min-height:44px}
   button.pr-starter-del{min-width:44px}
 }
