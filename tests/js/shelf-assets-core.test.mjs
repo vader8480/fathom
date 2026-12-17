@@ -58,6 +58,8 @@ test('payloads: MACs, specs and the default lifecycle', () => {
   const lines = core.specLines([{ key: 'form_factor', label: 'Form factor', type: 'select' }, { key: 'ram_gb', label: 'Memory', type: 'number', unit: 'GB' },
     { key: 'encrypted', label: 'Disk encrypted', type: 'bool' }], { form_factor: 'all_in_one', ram_gb: 32, encrypted: false });
   assert.deepEqual(lines.map((l) => l.text), ['all in one', '32 GB', 'No']);
+  const multi = core.specLines([{ key: 'io_types', label: 'I/O', type: 'multi_select' }], { io_types: ['SDI', 'NDI'] });
+  assert.equal(multi[0].text, 'SDI, NDI', 'multi-select values are listed');
 });
 
 test('history lines redact hidden projects and show diffs', () => {

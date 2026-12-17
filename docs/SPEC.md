@@ -614,6 +614,21 @@ Knox keeps one equipment list that every map draws from; Fathom keeps the **equi
 | FR-SHELF-13 | P1 | **Discovery stays user-triggered**: nothing on the shelf scans, listens or schedules; matching discovered hosts to assets is a later, user-run step. | No network access from shelf routes. |
 | FR-SHELF-07 | P1 | UI (§6.17): Devices › Shelf view on the shared DataTable with summary tiles, filters, conflict chips and the item dialog; the Add gear dialog's **Equipment shelf** tab places through the same dialog as the shelf view; it appears only where Add gear adds a device (`pickTemplate({shelf: true})`), never in template-only pickers such as Swap or import suggestions. | `tests/test_ui_shelf.py` at d and m. |
 
+
+### 3.31 FR-AIM — Asset and inventory management
+
+Patrick's requirements (2026-12-17) for a full asset and inventory system grow the equipment shelf
+(§3.30) into it: an editable catalog, roles, stock, labels and scanning, import and export. Numbers
+follow the requirements document (FR-AIM-10 = its FR-10). Everything is additive: stored shelf data,
+project placement and the per-project inventory keep their meaning.
+
+| ID | Pri | Requirement | Acceptance |
+| --- | --- | --- | --- |
+| FR-AIM-01 | P1 | **Category tree** (`fathom/inventory_catalog.py`, §4.15): categories have a `parent`, a `tracking` mode (`serialized` or `stock`; a top level sets it, children inherit) and, on top levels only, a unique `tag_prefix` (2–4 letters). The built-in tree keeps the nine FR-SHELF-09 ids and adds IT (`it`: computer, server, mobile, peripheral), Network and infrastructure (`nw`: network, infrastructure), Audio / video (`av`: audio, video, broadcast), Lighting, Cable, Tools, Other and Consumables (`consumable`, stock: cable_bulk, lamp, battery, tape, connector), prefixes IT, NW, AV, LX, CB, TL, GN. Admins add categories and edit labels, parents, tracking, prefixes and `retired`; categories are retired, never deleted. Cycles, unknown parents, nesting deeper than 6, a prefix below the top level or used twice, and a stock tracking mode for a category a live shelf item uses (409 `category_in_use`) are refused. A shelf item cannot be put in a stock category (400 `stock_category`) or newly in a retired one (400 `retired_category`). | `{id: "wireless", parent: "audio"}` gets prefix AV and the audio + Audio / video fields; `PATCH av {tracking: "stock"}` while an item uses `audio` → 409. |
+| FR-AIM-02 | P1 | **Fieldsets**: each category lists its own fields; its effective fields are its ancestors' fields followed by its own (`all_fields`). Field types `text, int, number, bool, date, select, multi_select, ip, mac, link` (`link` ∈ `stock, asset, person, license`, stored as that record's id). A key is unique along every chain, and its key and type never change; a field is retired, never removed (400 `field_removed`, `field_type_change`, 409 `field_taken`). A retired field keeps its stored value, accepts only that value or a clear, and leaves forms. The seed carries the requirements' §4.4 fieldsets; network identifiers (hostname, MAC, IP) stay item fields (FR-SHELF-10). | Retiring `phantom_required` keeps `true` on an item, refuses `false`, allows a clear. |
+| FR-AIM-03 | P1 | **Picklists**: `lifecycle`, `condition` (fixed ids, labels only; seed labels Available, In service, Missing, Damaged … for `in_stock`, `in_use`, `lost`, `broken`), `funding_source`, `disposal_method`, `maintenance_type`, `unit_of_measure` (extensible). Values are retired, never removed (400 `value_removed`); system values (behaviour attached) cannot be retired (400 `system_value`). `GET /api/v2/shelf` serves the lifecycle labels as `lifecycles` and the condition labels as `condition_labels`. | Relabel `in_stock` → the shelf's lifecycle column shows the new label. |
+| FR-AIM-04 | P1 | **Settings and catalog records**: settings `tags {pad 3–8 (5), separator - . or empty (-), auto (true)}`, `serialize_threshold` (250, guidance only), `currency` (USD), `checkout_days` (7). Manufacturers (`id` = slug, the library's `brand`; `name`, `website`, `support {phone, email, url}`, `aliases`), vendors (`vn-` + 8 hex; `name`, `account`, `website`, `contacts [{name, email, phone}]`, `notes`) and departments (`dp-` + 8 hex; `name`, `parent`, `cost_center`). Names are unique (case-insensitive, aliases included; 409 `exists`); a record something still refers to cannot be deleted (409 `in_use`). Every catalog write logs an event with `entity` (`category`, `picklist`, `settings`, `manufacturer`, `vendor`, `department`). | Deleting a manufacturer whose name or alias a live item uses → 409. |
+
 ---
 
 ## 4. Data model v2
@@ -1452,13 +1467,24 @@ Every device names a library template id from `fathom/presets.py` or `fathom/lib
 
 **Item.** `id` (`it-` + 8 lowercase hex, server-assigned), `name` (≤ 120; defaults to "manufacturer model"), `kind` (`vocab.KINDS`, default `other`), `manufacturer`, `model`, `template` (library template id), `serial`, `asset_tag`, `quantity` (1–100000; forced to 1 when `serial` or `asset_tag` is set), `condition` (`vocab.CONDITIONS`), `location` (a shelf location id), `vendor`, `cost` (≥ 0, per unit), `currency` (≤ 8), `purchase_date` (`YYYY-MM-DD`), `notes` (≤ 4000), `fields` (custom fields, the `device.inventory.fields` rules), `archived` (bool), `created` / `updated` (ISO UTC) and `by`. Empty values are dropped. At most 20000 items and 500 locations.
 
-**Asset fields** (FR-SHELF-09..11). `category` (`asset_types.CATEGORY_IDS`; read views always carry the effective category), `specs` (the category's typed fields), `hostname` (≤ 253, letters, digits, hyphens, dots), `macs` (list ≤ 8, normalised), `ip` (IPv4 or IPv6), `lifecycle` (absent = `in_stock`; read views always carry it), `owner` (≤ 120), `po` (≤ 120), `warranty_until` (`YYYY-MM-DD`), `assignment` (`{to, user, since, due, note}`, only through check-out / check-in).
+**Asset fields** (FR-SHELF-09..11). `category` (a non-stock category of the catalog tree, FR-AIM-01; read views always carry the effective category), `specs` (the category's typed fields), `hostname` (≤ 253, letters, digits, hyphens, dots), `macs` (list ≤ 8, normalised), `ip` (IPv4 or IPv6), `lifecycle` (absent = `in_stock`; read views always carry it), `owner` (≤ 120), `po` (≤ 120), `warranty_until` (`YYYY-MM-DD`), `assignment` (`{to, user, since, due, note}`, only through check-out / check-in).
 
 **Events.** `$FATHOM_DATA/inventory/events.jsonl`: one JSON object per line, `{at, item, action, by?, changes?, note?, to?, due?, project?, device?, count?, status?, forced?, restricted?}`, appended (`O_APPEND` + fsync) under `shelf.lock()`; a line that does not parse is skipped on read.
 
 **Location.** `{id, name, parent, kind, temporary, due, notes}` as in project `locations[]`; `kind` ∈ `site, building, room, storage, rack, case, vehicle, other`; `due` is `YYYY-MM-DD`; `location_path` (`A › B`) is computed on read.
 
 **Placements (computed).** Every project file is scanned (cached on mtime and size); a v2 device with a string `inventory.item` is one placement of `count` units (absent or invalid = 1), `auto` devices are skipped. Live projects are those without `settings.inventory_mode: "draft"`; devices with `status: "retired"` never count. `allocation` on every item = `{quantity, allocated, installed, reserved, available, draft, hidden, conflict, deployments}` (`allocated` = `installed` + `reserved`, hidden projects included as numbers only); `deployments` lists the **visible** placements only (`{project, title, device, name, room, count, status, mode}`), live first.
+
+
+### 4.15 Inventory catalog store (`fathom/inventory_catalog.py`, `fathom/inventory_store.py`, FR-AIM-01..04)
+
+`$FATHOM_DATA/inventory/catalog.json` = `{"version": 1, "categories": [Node], "picklists": {name: [Value]}, "settings": {…}, "manufacturers": [], "vendors": [], "departments": []}`, written atomically under the inventory lock (`inventory_store.lock()`, the same lock as the shelf). Only changes are stored: a missing file, key or node means the built-in seed (`asset_types.seed_nodes()`, `inventory_catalog.PICKLISTS`, `DEFAULT_SETTINGS`). A stored built-in node replaces its seed node and still receives seed fields it lacks, so new releases add fields without a migration. Reads are cached per process on the file's inode, mtime and size (`inventory_store.read_cached`).
+
+**Node.** `{id (2–32, a–z 0–9 _), label (≤ 60), parent, tracking?, tag_prefix?, default_kind (vocab.KINDS), retired?, fields: [Field]}`. **Field.** `{key (a–z 0–9 _, ≤ 40), label, type, options? (select, multi_select: 1–64 distinct, no commas), unit? (≤ 12), link? (link), retired?}`. Effective values (`asset_types.build_tree`): `top`, `path` (`IT › Server`), `depth`, `tracking`, `tag_prefix`, `retired` (self or an ancestor), `all_fields`; the node's own values as `tracking_own`, `tag_prefix_own`, `retired_own`. Shelf items and library templates validate `category` and `specs` against this tree (`asset_types.clean_specs(category, raw, base, tree)`).
+
+**Value.** `{id (a–z 0–9 _, ≤ 32), label (≤ 60), retired?}`; read views add `system: true`.
+
+**Events.** Catalog writes append to `inventory/events.jsonl` like shelf items, with `entity` and the record id in `item` (`created`, `updated` with `changes`, `deleted`). Lines without `entity` are shelf-item events.
 
 ---
 
@@ -1998,6 +2024,22 @@ Shelf reads need the global viewer role, writes the global editor role (a per-pr
 | POST | `/api/v2/projects/{name}/shelf/place` | editor on the project + global viewer | `{item, count?, room?, name?, status? (planned \| spare \| installed, default planned), force?}` → 201 `{device, value, revision, mode, allocation}` with `ETag`. One `/changes`-style revision (source `shelf`, summary "Placed X from the shelf"); 423 while the project is locked. |
 | POST | `/api/v2/projects/{name}/shelf/unassign` | editor on the project + global viewer | `{device, mode?: unlink \| remove}` → `{device, item, mode, value (null after remove), revision, allocation}` with `ETag`. 404 unknown device, 409 `not_linked` (no `inventory.item`), 409 `device_in_use` (`details: {cables, markers, racked, contents, cards}`) for `remove`; 423 while locked. |
 | GET | `/shelf/{item}` | viewer | 302 to `#/<first visible project>/*/shelf/<item>` (to `/` without a visible project); 404 page for an unknown item. |
+
+
+### 5.20 Inventory catalog (FR-AIM-01..04)
+
+Errors use the common shape; codes `exists`, `bad_ref`, `field_removed`, `field_type_change`, `field_taken`, `prefix_taken`, `category_in_use`, `value_removed`, `system_value`, `fixed_list`, `in_use`.
+
+| Method | Path | Role | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/v2/shelf/catalog` | viewer | `{categories: [{id, label, path, parent, top, depth, tracking, tracking_own, tag_prefix, tag_prefix_own, default_kind, builtin, retired, retired_own, fields, all_fields}], picklists: {name: {values, extensible}}, settings, manufacturers, vendors, departments, field_types, link_targets, tracking}` in tree order. |
+| POST | `/api/v2/shelf/categories` | admin | `{id, label, parent?, tracking?, tag_prefix?, default_kind?, fields?}` → 201 the category. |
+| PATCH | `/api/v2/shelf/categories/{cat}` | admin | Any of `label, parent, tracking, tag_prefix, default_kind, retired, fields` (the whole own field list). |
+| PUT | `/api/v2/shelf/picklists/{pick}` | admin | `{values: [{id, label, retired?}]}` → `{values}`. |
+| PATCH | `/api/v2/shelf/settings` | admin | Any of `tags {pad, separator, auto}`, `serialize_threshold`, `currency`, `checkout_days` → the settings. |
+| POST | `/api/v2/shelf/{rec_kind}` | editor | `rec_kind` ∈ `manufacturers, vendors, departments` → 201 the record. |
+| PATCH | `/api/v2/shelf/{rec_kind}/{rec_id}` | editor | Partial update → the record. |
+| DELETE | `/api/v2/shelf/{rec_kind}/{rec_id}` | editor | 204; 409 `in_use` (`details.count`). |
 
 ---
 

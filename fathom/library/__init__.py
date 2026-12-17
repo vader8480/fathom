@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .. import asset_types
+from .. import asset_types, inventory_catalog
 
 Doc = Dict[str, Any]
 Op = Dict[str, Any]
@@ -376,12 +376,13 @@ def _asset_problems(t: Dict[str, Any]) -> List[str]:
     """``category`` / ``specs`` follow the shelf's asset types (§4.14); ``ai_suggested`` is a flat provenance record."""
     errs: List[str] = []
     cat = t.get("category")
-    if cat is not None and cat not in asset_types.CATEGORY_IDS:
+    tree = inventory_catalog.tree()
+    if cat is not None and cat not in tree:
         errs.append(f"unknown category {cat!r}")
     specs = t.get("specs")
     if specs is not None:
         try:
-            if asset_types.clean_specs(cat if cat in asset_types.CATEGORY_IDS else asset_types.category_for_kind(str(t.get("kind") or "")), specs) != specs:
+            if asset_types.clean_specs(cat if cat in tree else asset_types.category_for_kind(str(t.get("kind") or "")), specs, tree=tree) != specs:
                 errs.append("specs must use the category's fields and stored value types")
         except asset_types.SpecError as exc:
             errs.append(f"specs: {exc}")

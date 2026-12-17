@@ -1371,13 +1371,14 @@ _SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
 
 @route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
 def r_shelf(req: Request) -> Response:
-    from . import asset_types
+    from . import asset_types, inventory_catalog
     from .shelf import LOCATION_KINDS, listing
     from .vocab import CONDITIONS
 
     out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
-    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS)})
-    out.update(asset_types.as_dict())
+    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS),
+                "condition_labels": {v["id"]: v["label"] for v in inventory_catalog.picklist("condition")}})
+    out.update(asset_types.as_dict(inventory_catalog.tree(), inventory_catalog.lifecycle_values()))
     return Response.json(out)
 
 
@@ -1447,6 +1448,77 @@ def r_shelf_locations(req: Request) -> Response:
     from .shelf import set_locations
 
     return Response.json({"locations": set_locations(req.json().get("locations"))})
+
+
+# ---- inventory catalog (FR-AIM-01..04): category tree + fieldsets, picklists, settings, records
+
+_CATEGORY = r"(?P<cat>[a-z][a-z0-9_]{1,31})"
+_RECORD_KIND = r"(?P<rec_kind>manufacturers|vendors|departments)"
+_RECORD_ID = r"(?P<rec_id>[a-z0-9][a-z0-9-]{0,63})"
+
+
+@route("GET", "/api/v2/shelf/catalog", role="viewer",
+       summary="Inventory catalog: category tree with fieldsets, picklists, settings, manufacturers, vendors, departments", tags=["catalog"])
+def r_catalog(req: Request) -> Response:
+    from .inventory_catalog import view
+
+    return Response.json(view())
+
+
+@route("POST", "/api/v2/shelf/categories", role="admin", summary="Add a category ({id, label, parent, tracking, tag_prefix, default_kind, fields})",
+       tags=["catalog"], body="Category")
+def r_category_create(req: Request) -> Response:
+    from .inventory_catalog import create_category
+
+    return Response.json(create_category(req.json(), author=req.username), 201)
+
+
+@route("PATCH", "/api/v2/shelf/categories/" + _CATEGORY, role="admin",
+       summary="Edit a category or its fieldset (fields are retired, never removed; keys and types are fixed)", tags=["catalog"], body="Category")
+def r_category_update(req: Request) -> Response:
+    from .inventory_catalog import update_category
+
+    return Response.json(update_category(req.params["cat"], req.json(), author=req.username))
+
+
+@route("PUT", r"/api/v2/shelf/picklists/(?P<pick>[a-z_]{1,32})", role="admin",
+       summary="Replace a picklist ({values: [{id, label, retired}]}; values are retired, never removed)", tags=["catalog"], body="Picklist")
+def r_picklist(req: Request) -> Response:
+    from .inventory_catalog import set_picklist
+
+    return Response.json({"values": set_picklist(req.params["pick"], req.json(), author=req.username)})
+
+
+@route("PATCH", "/api/v2/shelf/settings", role="admin", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days)",
+       tags=["catalog"], body="InventorySettings")
+def r_inventory_settings(req: Request) -> Response:
+    from .inventory_catalog import update_settings
+
+    return Response.json(update_settings(req.json(), author=req.username))
+
+
+@route("POST", "/api/v2/shelf/" + _RECORD_KIND, role="editor", summary="Add a manufacturer, vendor or department", tags=["catalog"], body="CatalogRecord")
+def r_record_create(req: Request) -> Response:
+    from .inventory_catalog import create_record
+
+    return Response.json(create_record(req.params["rec_kind"], req.json(), author=req.username), 201)
+
+
+@route("PATCH", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="editor", summary="Edit a manufacturer, vendor or department",
+       tags=["catalog"], body="CatalogRecord")
+def r_record_update(req: Request) -> Response:
+    from .inventory_catalog import update_record
+
+    return Response.json(update_record(req.params["rec_kind"], req.params["rec_id"], req.json(), author=req.username))
+
+
+@route("DELETE", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="editor",
+       summary="Delete a manufacturer, vendor or department nothing refers to", tags=["catalog"])
+def r_record_delete(req: Request) -> Response:
+    from .inventory_catalog import delete_record
+
+    delete_record(req.params["rec_kind"], req.params["rec_id"], author=req.username)
+    return Response.empty(204)
 
 
 @route("POST", r"/api/v2/projects/" + _NAME + "/shelf/place", role="editor", summary="Place a shelf item in the project as a device",
@@ -5734,8 +5806,10 @@ def _handle_exception(exc: BaseException) -> Response:
     if isinstance(exc, SchemaError):
         status = 409 if exc.code == "newer_schema" else 400
         return _error_response(status, str(exc), exc.code if exc.code not in ("invalid",) else "bad_request", {"ref": exc.ref} if exc.ref else None)
-    if type(exc).__name__ == "ShelfError" and type(exc).__module__ == "fathom.shelf":
-        return _error_response(exc.status, exc.message, exc.code, exc.details)  # type: ignore[attr-defined]
+    from .inventory_store import InventoryError
+
+    if isinstance(exc, InventoryError):
+        return _error_response(exc.status, exc.message, exc.code, exc.details)
     if isinstance(exc, UserError):
         e = _user_error(exc)
         return _error_response(e.status, e.message, e.code)

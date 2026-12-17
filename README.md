@@ -333,6 +333,17 @@ shows what changes.
   date and back in; a checked-out unit is not free for projects. Every
   change, check-out and placement is kept in the item's History
   (`<data>/inventory/events.jsonl`).
+  Categories form an editable tree (IT, Network and infrastructure, Audio /
+  video, Lighting, Cable, Tools, Other, and Consumables tracked as stock),
+  each with a tag prefix and a fieldset that its children inherit (text,
+  numbers, yes / no, dates, single and multi select, IP, MAC and links).
+  Admins add categories and fields, relabel picklists (lifecycle,
+  condition, funding source, disposal method, maintenance type, unit of
+  measure) and set tag and check-out defaults; editors keep the
+  manufacturer, vendor and department lists
+  (`<data>/inventory/catalog.json`, `GET /api/v2/shelf/catalog`). Fields,
+  categories and picklist values are retired, never deleted, so stored
+  values keep their meaning.
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured
@@ -468,7 +479,8 @@ $FATHOM_DATA/
   backups/fathom-backup-<stamp>.zip          whole-server backups (Settings › Backups, fathom backup)
   library/<template-id>.json                 your global equipment templates
   inventory/shelf.json                       the equipment shelf (items and their locations), shared by every project
-  inventory/events.jsonl                     append-only history of shelf items (edits, check-outs, placements)
+  inventory/events.jsonl                     append-only history of shelf items (edits, check-outs, placements) and catalog edits
+  inventory/catalog.json                     inventory catalog: category tree + fieldsets, picklists, settings, manufacturers, vendors, departments (only changes from the built-in seed)
   projects/<name>/project.json               the model (schema 2, with "revision")
   projects/<name>/project.v1.json            the original 0.2 file, kept once after migration
   projects/<name>/exports/<kind>/...         copies of imported exports
@@ -555,7 +567,10 @@ is the Rackula catalog tier),
 `presets.py` (generic device type presets), `jobs.py` (in-process job
 runner), `discovery/` (network discovery: probes, correlation, topology,
 settings), `shelf.py` (equipment shelf: items, locations, live
-allocations across projects), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+allocations across projects), `asset_types.py` (built-in category tree and spec
+validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
+picklists, settings, records), `inventory_store.py` (inventory lock, event log,
+cached reads), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack

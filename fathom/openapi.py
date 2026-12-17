@@ -218,6 +218,31 @@ def _components() -> Dict[str, Any]:
             "type": "object", "required": ["id", "name"], "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},
                 "temporary": {"type": "boolean"}, "due": {"type": "string"}, "notes": {"type": "string"}}}}}},
+        "Category": {"type": "object", "properties": {
+            "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$", "description": "create only; fixed afterwards"},
+            "label": {"type": "string", "maxLength": 60}, "parent": {"type": "string", "description": "parent category id; empty = top level"},
+            "tracking": {"type": "string", "enum": ["serialized", "stock"], "description": "top level sets it; children inherit when empty"},
+            "tag_prefix": {"type": "string", "pattern": "^[A-Z]{2,4}$", "description": "top level only; asset tags <prefix>-<n>"},
+            "default_kind": {"type": "string"}, "retired": {"type": "boolean"},
+            "fields": {"type": "array", "maxItems": 60, "description": "the category's own fields (inherited ones come from ancestors)", "items": {
+                "type": "object", "required": ["key", "type"], "properties": {
+                    "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"}, "label": {"type": "string", "maxLength": 60},
+                    "type": {"type": "string", "enum": ["text", "int", "number", "bool", "date", "select", "multi_select", "ip", "mac", "link"]},
+                    "options": {"type": "array", "items": {"type": "string"}}, "unit": {"type": "string", "maxLength": 12},
+                    "link": {"type": "string", "enum": ["stock", "asset", "person", "license"]}, "retired": {"type": "boolean"}}}}}},
+        "Picklist": {"type": "object", "required": ["values"], "properties": {"values": {"type": "array", "items": {
+            "type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "label": {"type": "string", "maxLength": 60},
+                                                                "retired": {"type": "boolean"}}}}}},
+        "InventorySettings": {"type": "object", "properties": {
+            "tags": {"type": "object", "properties": {"pad": {"type": "integer", "minimum": 3, "maximum": 8},
+                                                      "separator": {"type": "string", "enum": ["-", ".", ""]}, "auto": {"type": "boolean"}}},
+            "serialize_threshold": {"type": "number", "minimum": 0}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+            "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365}}},
+        "CatalogRecord": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "manufacturers only: slug (default from name)"}, "name": {"type": "string", "maxLength": 120},
+            "website": {"type": "string"}, "support": {"type": "object"}, "aliases": {"type": "array", "items": {"type": "string"}},
+            "account": {"type": "string"}, "contacts": {"type": "array", "items": {"type": "object"}}, "notes": {"type": "string"},
+            "parent": {"type": "string", "description": "departments: parent department id"}, "cost_center": {"type": "string"}}},
         "ShelfPlace": {"type": "object", "required": ["item"], "properties": {
             "item": {"type": "string", "pattern": "^it-[a-z0-9]{8}$"}, "count": {"type": "integer", "minimum": 1, "default": 1},
             "room": {"type": "string"}, "name": {"type": "string"},
