@@ -353,6 +353,15 @@ shows what changes.
   with or without a login, live in `<data>/inventory/people.json`
   (`/api/v2/shelf/people`). Set roles under Settings › Users or with
   `fathom user inventory-role <name> <role>`.
+- **Asset register**: every new single unit gets the next tag of its
+  category's prefix (`AV-00012`; sequences never reuse a tag). Create from
+  a model to inherit its category and specs, add up to 500 units at once
+  (by count or a list of serials), clone, move or retag many items in one
+  step, record owner, department, vendor, invoice, funding source and
+  depreciation, request a disposal for a manager to approve, and report
+  damage (Damaged, In repair). `GET /api/v2/shelf/items` searches, filters,
+  sorts and pages on the server; a page answers in well under a second at
+  25 000 assets.
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured

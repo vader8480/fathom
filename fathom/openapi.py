@@ -211,7 +211,25 @@ def _components() -> Dict[str, Any]:
             "hostname": {"type": "string"}, "macs": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
             "ip": {"type": "string"}, "lifecycle": {"type": "string", "enum": ["on_order", "in_stock", "in_use", "in_repair", "lost", "retired", "disposed"]},
             "owner": {"type": "string", "description": "owning department or team"}, "po": {"type": "string"},
-            "warranty_until": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}}},
+            "warranty_until": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+            "in_service_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "eol_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+            "assigned_person": {"type": "string", "description": "long-term owner (pe-…)"}, "department": {"type": "string", "description": "dp-…"},
+            "vendor_id": {"type": "string", "description": "vn-…"}, "invoice": {"type": "string"}, "funding_source": {"type": "string"},
+            "replacement_cost": {"type": "number", "minimum": 0},
+            "depreciation": {"type": "object", "properties": {"method": {"type": "string", "enum": ["straight_line", "none"]},
+                                                              "life_months": {"type": "integer", "minimum": 1, "maximum": 600}}},
+            "auto_tag": {"type": "boolean", "default": True, "description": "create only: false keeps a single unit untagged"}}},
+        "ShelfBulk": {"type": "object", "required": ["item"], "properties": {
+            "item": {"$ref": "#/components/schemas/ShelfItem"}, "count": {"type": "integer", "minimum": 1, "maximum": 500},
+            "serials": {"type": "array", "items": {"type": "string"}, "maxItems": 500, "description": "one unit per serial (instead of count)"}}},
+        "ShelfBatch": {"type": "object", "required": ["ids"], "properties": {
+            "ids": {"type": "array", "items": {"type": "string"}, "maxItems": 5000},
+            "set": {"type": "object", "description": "any of location, department, assigned_person, lifecycle, condition, owner, archived"},
+            "assign_tags": {"type": "boolean", "description": "give untagged single units the next tag of their prefix"}}},
+        "ShelfDispose": {"type": "object", "required": ["method"], "properties": {
+            "method": {"type": "string", "description": "disposal_method picklist id"}, "reason": {"type": "string", "maxLength": 500}}},
+        "ShelfDisposeDecision": {"type": "object", "required": ["approve"], "properties": {
+            "approve": {"type": "boolean"}, "note": {"type": "string", "maxLength": 500}, "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}}},
         "ShelfCheckout": {"type": "object", "required": ["to"], "properties": {
             "to": {"type": "string", "maxLength": 120, "description": "person (or team) holding the unit"},
             "user": {"type": "string", "description": "their Fathom username, when they have one"}, "location": {"type": "string"},

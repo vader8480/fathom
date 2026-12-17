@@ -26,6 +26,7 @@ FATHOM_CHROME          Chrome / Chromium binary for server-side PDF / PNG
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import html as html_mod
 import inspect
@@ -465,6 +466,24 @@ def _inv_redact_events(req: "Request", events: List[Dict[str, Any]]) -> List[Dic
     from .inventory_access import can, redact_event
 
     return events if can(req.inv_role, "financial") else [redact_event(e) for e in events]
+
+
+def _no_dispose_without_manage(req: "Request", body: Dict[str, Any]) -> None:
+    """Setting lifecycle ``disposed`` directly needs ``manage``; others ask through the disposal request."""
+    from .inventory_access import can
+
+    if body.get("lifecycle") == "disposed" and not can(req.inv_role, "manage"):
+        raise ApiError(403, "disposing of an item needs a manager: send a disposal request", "forbidden")
+
+
+def _gzip(req: "Request", resp: "Response") -> "Response":
+    """Compress a large JSON body when the client accepts gzip."""
+    if len(resp.body) < 2048 or "gzip" not in req.header("accept-encoding").lower():
+        return resp
+    resp.body = gzip.compress(resp.body, 5)
+    resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Vary"] = "Accept-Encoding"
+    return resp
 
 
 def route_table() -> List[Dict[str, Any]]:
@@ -1413,15 +1432,83 @@ def r_shelf(req: Request) -> Response:
     out.update({"role": req.role_for(""), "inventory_role": req.inv_role, "inventory_caps": sorted(caps(req.inv_role)), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS),
                 "condition_labels": {v["id"]: v["label"] for v in inventory_catalog.picklist("condition")}})
     out.update(asset_types.as_dict(inventory_catalog.tree(), inventory_catalog.lifecycle_values()))
-    return Response.json(out)
+    return _gzip(req, Response.json(out))
 
 
 @route("POST", "/api/v2/shelf/items", role="inv:edit", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
 def r_shelf_create(req: Request) -> Response:
     from .shelf import create_item, item_view
 
-    item = create_item(req.json(), author=req.username)
+    body = req.json()
+    _no_dispose_without_manage(req, body)
+    item = create_item(body, author=req.username)
     return Response.json(_inv_redact(req, item_view(item["id"], req.role_for)), 201)
+
+
+@route("GET", "/api/v2/shelf/items", role="inv:view", summary="One page of shelf items: search, filters, sort (?q=&f.<key>=&archived=&sort=&page=&size=)",
+       tags=["shelf"])
+def r_shelf_items(req: Request) -> Response:
+    from .inventory_access import can
+    from .shelf import query
+
+    out = query(req.query, req.role_for, financial=can(req.inv_role, "financial"))
+    out["items"] = [_inv_redact(req, it) for it in out["items"]]
+    return _gzip(req, Response.json(out))
+
+
+@route("POST", "/api/v2/shelf/items/bulk", role="inv:edit", summary="Add several units of one model in one write ({item, count | serials})",
+       tags=["shelf"], body="ShelfBulk")
+def r_shelf_bulk(req: Request) -> Response:
+    from .shelf import bulk_create
+
+    body = req.json()
+    _no_dispose_without_manage(req, body.get("item") if isinstance(body.get("item"), dict) else {})
+    return Response.json({"items": [_inv_redact(req, it) for it in bulk_create(body, author=req.username)]}, 201)
+
+
+@route("POST", "/api/v2/shelf/items/batch", role="inv:edit", summary="Change many items in one write ({ids, set, assign_tags})",
+       tags=["shelf"], body="ShelfBatch")
+def r_shelf_batch(req: Request) -> Response:
+    from .shelf import batch_update
+
+    body = req.json()
+    _no_dispose_without_manage(req, body.get("set") if isinstance(body.get("set"), dict) else {})
+    return Response.json(batch_update(body, author=req.username))
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/clone", role="inv:edit", summary="Copy an item without its identifiers ({count})",
+       tags=["shelf"])
+def r_shelf_clone(req: Request) -> Response:
+    from .shelf import clone_item
+
+    return Response.json({"items": [_inv_redact(req, it) for it in clone_item(req.params["item"], req.json(), author=req.username)]}, 201)
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/dispose", role="inv:edit", summary="Ask to dispose of an item ({method, reason})",
+       tags=["shelf"], body="ShelfDispose")
+def r_shelf_dispose(req: Request) -> Response:
+    from .shelf import item_view, request_disposal
+
+    request_disposal(req.params["item"], req.json(), author=req.username)
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/dispose/decision", role="inv:manage",
+       summary="Approve or reject a disposal request ({approve, note, date})", tags=["shelf"], body="ShelfDisposeDecision")
+def r_shelf_dispose_decision(req: Request) -> Response:
+    from .shelf import decide_disposal, item_view
+
+    decide_disposal(req.params["item"], req.json(), author=req.username)
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/damage", role="inv:circulate",
+       summary="Report damage: condition Damaged, lifecycle In repair ({note})", tags=["shelf"])
+def r_shelf_damage(req: Request) -> Response:
+    from .shelf import item_view, report_damage
+
+    report_damage(req.params["item"], req.json(), author=req.username)
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
 @route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="inv:view", summary="One shelf item with its live allocation", tags=["shelf"])
@@ -1435,7 +1522,9 @@ def r_shelf_item(req: Request) -> Response:
 def r_shelf_update(req: Request) -> Response:
     from .shelf import item_view, update_item
 
-    update_item(req.params["item"], req.json(), author=req.username)
+    body = req.json()
+    _no_dispose_without_manage(req, body)
+    update_item(req.params["item"], body, author=req.username)
     return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 

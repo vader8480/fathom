@@ -20,6 +20,13 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   check inventory capabilities, and categories, picklists and settings need inventory admin.
   People register (`people.json`, `/api/v2/shelf/people`), set roles in Settings › Users, invites
   and `fathom user inventory-role`.
+- **Asset register** (FR-AIM-08, 09, 80): auto asset tags per category prefix from never-reused
+  sequences; create from a model; bulk create (count or serials), clone and batch changes in one
+  write; owner, department, vendor, invoice, funding source, replacement cost, depreciation,
+  in-service and end-of-life dates; disposal requests with manager approval; damage reports.
+  Server-side search, filters, sort and paging (`GET /api/v2/shelf/items`, gzip), with a 25k-asset
+  performance test; the shelf now holds up to 50 000 items. A new single unit now gets an asset
+  tag (pass `auto_tag: false` to skip), and setting lifecycle Disposed directly needs a manager.
 
 ## 0.3.2
 

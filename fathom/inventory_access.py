@@ -37,8 +37,8 @@ _FROM_GLOBAL = {"admin": "admin", "editor": "technician", "viewer": "read_only",
 # The lowest global role whose default inventory role holds the capability (route tables, OpenAPI).
 CAP_DEFAULT_ROLE = {"view": "viewer", "financial": "viewer", "circulate": "editor", "edit": "editor", "manage": "admin", "configure": "admin"}
 
-FINANCIAL: Tuple[str, ...] = ("cost", "currency", "po", "purchase_price", "funding_source", "depreciation", "residual_value",
-                              "useful_life_months", "invoice", "unit_cost")
+FINANCIAL: Tuple[str, ...] = ("cost", "currency", "po", "invoice", "vendor", "vendor_id", "funding_source", "replacement_cost",
+                              "depreciation", "purchase_price", "residual_value", "unit_cost", "last_unit_cost", "msrp")
 
 
 def check_role(role: Any) -> str:
