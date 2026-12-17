@@ -2151,7 +2151,7 @@ def _import_run(req: Request, apply: bool) -> Response:
     from .users import role_at_least
 
     out = run(req.json(), req.username, admin=can(req.inv_role, "configure"), apply=apply,
-              can_models=req.user is None or role_at_least(req.role_for(""), "editor"))
+              can_models=req.user is None or role_at_least(req.role_for(""), "editor"), manage=can(req.inv_role, "manage"))
     return Response.json(out)
 
 

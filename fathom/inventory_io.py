@@ -146,7 +146,7 @@ def _spec_fields(tree: Dict[str, Any]) -> List[Dict[str, Any]]:
         for fld in node.get("all_fields") or []:
             if fld.get("retired") or fld["key"] in seen:
                 continue
-            seen[fld["key"]] = _f("specs." + fld["key"], fld["label"], "spec", (fld["key"].replace("_", " "),))
+            seen[fld["key"]] = _f("specs." + fld["key"], fld["label"], "spec", (fld["key"].replace("_", " "),), financial=fld["key"] in FINANCIAL)
     return list(seen.values())
 
 
@@ -454,11 +454,17 @@ def _load_upload(iid: str, author: str, admin: bool) -> Tuple[Dict[str, Any], Li
 
 class Run:
     def __init__(self, entity: str, sheet: Dict[str, Any], hr: int, mapping: Dict[int, Dict[str, Any]], mode: str, order: str,
-                 lk: Lookups) -> None:
+                 lk: Lookups, manage: bool = False) -> None:
         self.entity, self.mapping, self.mode, self.order, self.lk = entity, mapping, mode, order, lk
+        self.manage = manage
         self.header = sheet["rows"][hr] if sheet["rows"] else []
         self.body = [(hr + 2 + n, r) for n, r in enumerate(sheet["rows"][hr + 1:])]
         self.results: List[Dict[str, Any]] = []
+
+    def no_dispose(self, item: Dict[str, Any]) -> None:
+        """Like the item routes: only a manager sets lifecycle ``disposed`` directly."""
+        if item.get("lifecycle") == "disposed" and not self.manage:
+            raise IoError(403, "disposing of an item needs a manager: send a disposal request", "forbidden")
 
     def column(self, i: int) -> str:
         """The sheet's own header for column ``i`` (else the field's label)."""
@@ -586,6 +592,8 @@ def _run_assets(run: Run, author: str, apply: bool, batch: str) -> None:
                         continue
                     item = shelf.clean_item({k: v for k, v in vals.items() if k not in shelf.READ_ONLY}, cur, locs)
                     item["id"] = cur["id"]
+                    if cur.get("lifecycle") != "disposed":
+                        run.no_dispose(item)
                     if cur.get("assignment") and int(item.get("quantity") or 1) != 1:
                         raise IoError(409, "check the unit in before turning it into a pool", "checked_out")
                     hit = ident.clash(item)
@@ -610,6 +618,7 @@ def _run_assets(run: Run, author: str, apply: bool, batch: str) -> None:
                         continue
                     body = shelf._from_template({k: v for k, v in vals.items() if k not in shelf.READ_ONLY})
                     item = shelf.clean_item(body, {}, locs)
+                    run.no_dispose(item)
                     hit = ident.clash(dict(item, id=""))
                     if hit:
                         raise IoError(409, "another item (%s) already has this %s" % (hit[1], _CLASH_WORDS[hit[0]]), "duplicate_unit", {"field": hit[0]})
@@ -954,7 +963,8 @@ def _errors_csv(run: Run) -> bytes:
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
-def run(raw: Any, author: str = "", admin: bool = False, apply: bool = False, can_models: bool = False) -> Dict[str, Any]:
+def run(raw: Any, author: str = "", admin: bool = False, apply: bool = False, can_models: bool = False,
+        manage: bool = False) -> Dict[str, Any]:
     """Preview (``apply`` False) or apply ``{id, entity, sheet?, header_row?, mapping, mode?, date_order?}``."""
     if not isinstance(raw, dict):
         raise IoError(400, "expected an object")
@@ -980,7 +990,7 @@ def run(raw: Any, author: str = "", admin: bool = False, apply: bool = False, ca
     if isinstance(hr, bool) or not isinstance(hr, int) or not 0 <= hr < max(1, len(sheet["rows"])):
         raise IoError(400, "header_row is the 0-based row of the column names", "bad_value", {"field": "header_row"})
     mapping = _mapping(entity, raw.get("mapping"), tree)
-    r = Run(entity, sheet, hr, mapping, mode, order, Lookups(tree, shelf.snapshot()["locations"]))
+    r = Run(entity, sheet, hr, mapping, mode, order, Lookups(tree, shelf.snapshot()["locations"]), manage)
     batch = "im-" + meta["id"][3:]
     _RUNNERS[entity](r, author, apply, batch)
     counts = {a: sum(1 for x in r.results if x["action"] == a) for a in ("create", "update", "skip", "error")}
@@ -1062,7 +1072,7 @@ def export_assets(params: Dict[str, str], financial: bool) -> Tuple[List[str], L
     spec_keys: List[str] = []
     for it in items:
         for k in it.get("specs") or {}:
-            if k not in spec_keys:
+            if k not in spec_keys and (financial or k not in FINANCIAL):
                 spec_keys.append(k)
     labels = {f["key"][6:]: f["label"] for f in fields("assets", tree) if f["key"].startswith("specs.")}
     header = [c[0] for c in cols] + [labels.get(k, k) for k in spec_keys]

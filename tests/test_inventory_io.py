@@ -202,6 +202,31 @@ class Flow(unittest.TestCase):
         t = self.req("GET", "/api/v2/library/acme-mixer-9000")[1]
         self.assertEqual((t["ru"], t["category"], t["specs"]["channel_count"]), (1, "audio", 4))
 
+    def test_disposing_needs_a_manager(self):
+        kept = self.req("POST", "/api/v2/shelf/items", {"name": "Old amp", "category": "audio", "location": "hq"})[1]
+        sheet = [["Asset tag", "Name", "Category", "Location", "Status"],
+                 [kept["asset_tag"], "Old amp", "audio", "hq", "Disposed"], ["", "Sold mic", "audio", "hq", "sold"], ["", "New mic", "audio", "hq", "Available"]]
+        up = self.upload(csv_text(sheet), user="tec")
+        body = {"id": up["id"], "entity": "assets", "mapping": up["sheets"][0]["suggest"]["assets"]}
+        res = self.req("POST", "/api/v2/shelf/import/apply", body, user="tec")[1]
+        self.assertEqual(res["counts"], {"create": 1, "update": 0, "skip": 0, "error": 2}, res["rows"])
+        self.assertIn("needs a manager", res["rows"][0]["messages"][0]["message"])
+        self.assertNotEqual(self.req("GET", "/api/v2/shelf/items/" + kept["id"])[1].get("lifecycle"), "disposed")
+        body["id"] = self.upload(csv_text(sheet))["id"]
+        res = self.req("POST", "/api/v2/shelf/import/apply", body)[1]
+        self.assertEqual(res["counts"], {"create": 2, "update": 1, "skip": 0, "error": 0}, res["rows"])
+
+    def test_financial_specs_stay_out_of_a_volunteer_export(self):
+        st, cat = self.req("POST", "/api/v2/shelf/categories", {"id": "gear", "label": "Gear", "tag_prefix": "GR",
+                                                                "fields": [{"key": "msrp", "label": "MSRP", "type": "number"},
+                                                                           {"key": "colour", "label": "Colour", "type": "text"}]})
+        self.assertEqual(st, 201, cat)
+        self.req("POST", "/api/v2/shelf/items", {"name": "Case", "category": "gear", "location": "hq", "specs": {"msrp": 999, "colour": "black"}})
+        head = self.req("GET", "/api/v2/shelf/export/assets.csv", user="val")[1].decode("utf-8-sig").splitlines()[0]
+        self.assertIn("Colour", head)
+        self.assertNotIn("MSRP", head)
+        self.assertIn("MSRP", self.req("GET", "/api/v2/shelf/export/assets.csv")[1].decode("utf-8-sig").splitlines()[0])
+
     def test_refusals(self):
         self.assertEqual(self.req("POST", "/api/v2/shelf/import/inspect", {"name": "a.csv", "data": "eA=="}, user="val")[0], 403)
         st, err = self.req("POST", "/api/v2/shelf/import/inspect", {"name": "a.xls", "data": base64.b64encode(b"\xd0\xcf\x11\xe0junk").decode()})
