@@ -697,9 +697,47 @@ def purge_item(item_id: str, author: str = "") -> None:
 # ------------------------------------------------------------------ check-out / check-in
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def overdue_before(today: Optional[str] = None) -> str:
+    """Loans due before this day are overdue: today less the ``overdue_grace_days`` setting."""
+    grace = int(inventory_catalog.settings().get("overdue_grace_days") or 0)
+    return _days_after(today or _today(), -grace)
+
+
+def _borrower(raw: Dict[str, Any], author: str) -> Dict[str, Any]:
+    """``{to, person?, user?}`` from ``person`` (a person id, or ``"me"`` for the caller's own record) or
+    free text ``to`` (with an optional Fathom ``user``)."""
+    pid = str(raw.get("person") or "").strip()
+    if pid:
+        p = people.person_for_username(author) if pid == "me" else people.get_person(pid)
+        if p is None:
+            if pid == "me":
+                raise ShelfError(400, "your login is not linked to a person record", "no_person", {"field": "person"})
+            raise ShelfError(400, f"unknown person '{pid}'", "bad_ref", {"field": "person"})
+        if p.get("archived"):
+            raise ShelfError(409, f"{p.get('name', pid)} is archived", "archived", {"field": "person"})
+        out = {"to": str(p.get("name") or p["id"])[:120], "person": p["id"]}
+        if p.get("username"):
+            out["user"] = p["username"]
+        return out
+    to = str(raw.get("to") or "").strip()[:120]
+    if not to:
+        raise ShelfError(400, "say who the unit is checked out to", "bad_value", {"field": "to"})
+    out = {"to": to}
+    user = str(raw.get("user") or "").strip()[:64]
+    if user:
+        out["user"] = user
+    return out
+
+
 def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
-    """Assign one unit to a person (``to``, optional Fathom ``user``, ``location``, ``due``, ``note``).
-    A unit placed on a live project is refused unless ``force`` (it then shows as double-booked)."""
+    """Assign one unit to a person: ``person`` (a person record id or ``"me"``) or free text ``to`` (optional
+    Fathom ``user``), plus ``location``, ``due`` and ``note``. Without ``due`` the loan is due after the
+    ``checkout_days`` setting; ``due: ""`` means no due date. A unit placed on a live project is refused
+    unless ``force`` (it then shows as double-booked)."""
     if not isinstance(raw, dict):
         raise ShelfError(400, "expected an object")
     with lock():
@@ -714,18 +752,19 @@ def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, A
             raise ShelfError(409, f"already checked out to {cur['assignment'].get('to', '')}", "checked_out", {"to": cur["assignment"].get("to", "")})
         if cur.get("lifecycle") in asset_types.NOT_DEPLOYABLE:
             raise ShelfError(409, f"this item is {cur['lifecycle']}; change its lifecycle first", "not_deployable", {"lifecycle": cur["lifecycle"]})
+        if cur.get("lifecycle") in asset_types.NOT_READY:
+            raise ShelfError(409, f"this item is {cur['lifecycle'].replace('_', ' ')}; mark it available first", "not_ready", {"lifecycle": cur["lifecycle"]})
         placed_live = _live_units(item_id)
         if placed_live and raw.get("force") is not True:
             raise ShelfError(409, "this unit is placed in a live project; check it out anyway to double-book it", "double_booked",
                              {"quantity": 1, "allocated": placed_live, "available": 0, "requested": 1})
-        to = str(raw.get("to") or "").strip()[:120]
-        if not to:
-            raise ShelfError(400, "say who the unit is checked out to", "bad_value", {"field": "to"})
-        asg: Dict[str, Any] = {"to": to, "since": _now()}
-        user = str(raw.get("user") or "").strip()[:64]
-        if user:
-            asg["user"] = user
-        due = str(raw.get("due") or "").strip()
+        who = _borrower(raw, author)
+        to = who["to"]
+        asg: Dict[str, Any] = dict(who, since=_now())
+        if "due" in raw:
+            due = str(raw.get("due") or "").strip()
+        else:
+            due = _days_after(_today(), int(inventory_catalog.settings().get("checkout_days") or 7))
         if due:
             if not DATE_RE.match(due):
                 raise ShelfError(400, "due must be YYYY-MM-DD", "bad_date", {"field": "due"})
@@ -745,12 +784,14 @@ def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, A
             item["by"] = author
         data["items"][n] = _ordered(item)
         _save(data)
-        log_event(item_id, "checked_out", author, to=to, due=due, note=note)
+        log_event(item_id, "checked_out", author, to=to, due=due, note=note, person=who.get("person", ""))
         return item
 
 
 def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
-    """Return a checked-out unit; optional ``location``, ``condition``, ``note``."""
+    """Return a checked-out unit; optional ``location``, ``condition``, ``note``. ``damaged: true`` (or
+    condition ``broken``) returns it Damaged and In repair and needs a ``note`` saying what is wrong, which
+    is logged as a ``damage_reported`` event after the check-in."""
     if not isinstance(raw, dict):
         raise ShelfError(400, "expected an object")
     with lock():
@@ -761,19 +802,49 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         if not asg:
             raise ShelfError(409, "this unit is not checked out", "not_checked_out")
         patch = {k: raw[k] for k in ("location", "condition") if raw.get(k) not in (None, "")}
+        damaged = raw.get("damaged") is True or patch.get("condition") == "broken"
+        note = str(raw.get("note") or "").strip()[:500]
+        if damaged:
+            if not note:
+                raise ShelfError(400, "say what is damaged", "bad_value", {"field": "note"})
+            patch["condition"] = "broken"
         item = clean_item(patch, cur, [loc["id"] for loc in data["locations"]])
         item.pop("assignment", None)
         if item.get("lifecycle") == "in_use":
             item.pop("lifecycle")
+        if damaged and item.get("lifecycle") not in ("retired", "disposed"):
+            item["lifecycle"] = "in_repair"
         item["updated"] = _now()
         if author:
             item["by"] = author
         data["items"][n] = _ordered(item)
         _save(data)
-        note = str(raw.get("note") or "").strip()[:500]
-        log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""), note=note,
-                  changes=_diff({k: cur.get(k) for k in patch}, {k: item.get(k) for k in patch}) or None)
+        if damaged:
+            log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""))
+            log_event(item_id, "damage_reported", author, note=note, changes=_diff(cur, {k: v for k, v in item.items() if k != "assignment"}) or None)
+        else:
+            log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""), note=note,
+                      changes=_diff({k: cur.get(k) for k in patch}, {k: item.get(k) for k in patch}) or None)
         return item
+
+
+def my_items(username: str) -> Dict[str, Any]:
+    """What ``username`` has checked out: loans whose person record is linked to the login, or that name
+    the login as ``user``. ``{person, items: [{id, name, asset_tag, category, photo, since, due, overdue}]}``."""
+    me = people.person_for_username(username) if username else None
+    cutoff = overdue_before()
+    rows = []
+    for it in snapshot()["items"]:
+        a = it.get("assignment") or {}
+        if not a or it.get("archived"):
+            continue
+        if not ((me and a.get("person") == me["id"]) or (username and a.get("user") == username)):
+            continue
+        due = str(a.get("due") or "")
+        rows.append({"id": it["id"], "name": it.get("name") or "", "asset_tag": it.get("asset_tag") or "", "category": it.get("category") or "",
+                     "photo": it.get("photo") or "", "since": a.get("since") or "", "due": due, "overdue": bool(due) and due < cutoff})
+    rows.sort(key=lambda r: (not r["overdue"], r["due"] or "9999", r["name"].lower()))
+    return {"person": {"id": me["id"], "name": me.get("name", "")} if me else None, "items": rows}
 
 
 # ------------------------------------------------------------------ disposal and damage (FR-AIM-09)
@@ -1099,7 +1170,7 @@ def listing(role_for: Optional[RoleFor], include_archived: bool = False) -> Dict
     items = []
     totals = {"items": 0, "units": 0, "allocated": 0, "installed": 0, "reserved": 0, "available": 0, "conflicts": 0, "archived": 0,
               "checked_out": 0, "overdue": 0}
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    cutoff = overdue_before()
     for it in data["items"]:
         if it.get("archived"):
             totals["archived"] += 1
@@ -1118,7 +1189,7 @@ def listing(role_for: Optional[RoleFor], include_archived: bool = False) -> Dict
             totals["conflicts"] += 1 if a["conflict"] else 0
             totals["checked_out"] += a["checked_out"]
             due = str((it.get("assignment") or {}).get("due") or "")
-            totals["overdue"] += 1 if due and due < today else 0
+            totals["overdue"] += 1 if due and due < cutoff else 0
     return {"items": items, "locations": data["locations"], "totals": totals}
 
 
@@ -1192,14 +1263,14 @@ def _sort_value(it: Dict[str, Any], key: str, tree: Dict[str, Any], locations: D
 WARRANTY_SOON_DAYS = 90
 
 
-def _statuses(it: Dict[str, Any], today: str) -> set:
+def _statuses(it: Dict[str, Any], today: str, cutoff: str) -> set:
     """Every ``f.status`` value the item matches: ``checked_out`` (and ``overdue``) or its lifecycle,
     plus ``disposal_requested`` and ``warranty_expiring`` (ends within 90 days, not yet ended)."""
     out = set()
     a = it.get("assignment") or {}
     if a:
         out.add("checked_out")
-        if str(a.get("due") or "9999") < today:
+        if str(a.get("due") or "9999") < cutoff:
             out.add("overdue")
     else:
         out.add(str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE))
@@ -1218,7 +1289,8 @@ def _days_after(day: str, n: int) -> str:
 def dashboard(limit: int = 10) -> Dict[str, Any]:
     """Counts for the inventory dashboard over live (not archived) items, and the most overdue loans."""
     data = snapshot()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = _today()
+    cutoff = overdue_before(today)
     counts = {"assets": 0, "units": 0, "checked_out": 0, "overdue": 0, "disposal_requested": 0, "warranty_expiring": 0,
               "damaged": 0, "archived": 0}
     lifecycles: Dict[str, int] = {}
@@ -1229,7 +1301,7 @@ def dashboard(limit: int = 10) -> Dict[str, Any]:
             continue
         counts["assets"] += 1
         counts["units"] += max(1, int(it.get("quantity") or 1))
-        st = _statuses(it, today)
+        st = _statuses(it, today, cutoff)
         for k in ("checked_out", "overdue", "disposal_requested", "warranty_expiring"):
             counts[k] += 1 if k in st else 0
         counts["damaged"] += 1 if it.get("condition") == "broken" else 0
@@ -1240,7 +1312,7 @@ def dashboard(limit: int = 10) -> Dict[str, Any]:
             overdue.append({"id": it["id"], "name": it.get("name") or "", "asset_tag": it.get("asset_tag") or "",
                             "to": a.get("to") or "", "due": a.get("due") or ""})
     overdue.sort(key=lambda r: (r["due"], r["name"].lower()))
-    return {"counts": counts, "lifecycles": lifecycles, "overdue": overdue[:limit], "today": today}
+    return {"counts": counts, "lifecycles": lifecycles, "overdue": overdue[:limit], "today": today, "overdue_before": cutoff}
 
 
 def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool = True) -> Dict[str, Any]:
@@ -1267,8 +1339,9 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
         rows = [it for it in rows if it.get("location") in locs]
     if "status" in filters:
         wants = set(filters["status"])
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        rows = [it for it in rows if wants & _statuses(it, today)]
+        today = _today()
+        cutoff = overdue_before(today)
+        rows = [it for it in rows if wants & _statuses(it, today, cutoff)]
     if "lifecycle" in filters:
         rows = [it for it in rows if str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) in filters["lifecycle"]]
     for key in ("condition", "department", "assigned_person", "vendor_id"):

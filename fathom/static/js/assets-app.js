@@ -8,6 +8,7 @@ import { createTable } from './datatable.js';
 import {
   VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
+  RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 
@@ -231,6 +232,7 @@ function onHash() {
   else if (r.view === 'stock' && r.id) p = viewStockItem(main, r, stockUi());
   else if (r.view === 'stock') p = viewStock(main, r, stockUi());
   else if (r.view === 'people') p = viewPeople(main);
+  else if (r.view === 'me') p = viewMine(main);
   else if (r.view === 'catalog') p = viewCatalog(main, r);
   else p = viewDashboard(main);
   Promise.resolve(p).then(markRendered, function (e) {
@@ -301,7 +303,7 @@ function viewDashboard(main) {
 // ------------------------------------------------------------ asset list
 
 function assetColumns() {
-  const today = S.dash && S.dash.today;
+  const today = S.dash && (S.dash.overdue_before || S.dash.today);
   const cols = [
     { key: 'asset_tag', header: 'Tag', width: 110 },
     { key: 'name', header: 'Name', cell: function (r) { return h('a', { class: 'as-name', href: buildHash({ view: 'assets', id: r.id }) }, r.name || '(unnamed)'); }, value: function (r) { return r.name; } },
@@ -481,7 +483,7 @@ function dl(rows) {
 function viewAsset(main, r) {
   return S.api.shelfItem(r.id).then(function (it) {
     const acts = itemActions(it, S.caps);
-    const today = S.dash && S.dash.today;
+    const today = S.dash && (S.dash.overdue_before || S.dash.today);
     const st = statusOf(it, S.labels.lifecycle, today);
     const reload = function () { onHash(); };
     const buttons = [];
@@ -543,7 +545,7 @@ function viewAsset(main, r) {
 function overviewTab(body, it) {
   const a = it.assignment || {};
   const disp = it.disposal || {};
-  const today = S.dash && S.dash.today;
+  const today = S.dash && (S.dash.overdue_before || S.dash.today);
   const cur = S.dash && S.dash.currency;
   body.appendChild(h('div', { class: 'as-cols' }, [
     h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'Details'), dl([
@@ -675,25 +677,54 @@ function filesPanel(host, entity, id, opts) {
   return load();
 }
 
+function readRecent() {
+  try { const v = JSON.parse(window.localStorage.getItem(RECENT_PEOPLE_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+
+function saveRecent(person) {
+  try { window.localStorage.setItem(RECENT_PEOPLE_KEY, JSON.stringify(addRecent(readRecent(), person))); } catch (e) { /* private mode */ }
+}
+
 function checkoutDialog(it, done) {
   const days = Number(S.catalog && S.catalog.settings && S.catalog.settings.checkout_days) || 7;
-  const due = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-  const to = h('input', { type: 'text', id: 'as-co-to', autocomplete: 'off', list: 'as-co-people', required: true });
+  const today = (S.dash && S.dash.today) || new Date().toISOString().slice(0, 10);
+  const to = h('input', { type: 'text', id: 'as-co-to', autocomplete: 'off', list: 'as-co-people', required: true, placeholder: 'Name' });
   const people = h('datalist', { id: 'as-co-people' });
-  const dueIn = h('input', { type: 'date', id: 'as-co-due', value: due });
+  const dueIn = h('input', { type: 'date', id: 'as-co-due', value: addDays(today, days), min: today });
   const note = h('input', { type: 'text', id: 'as-co-note', autocomplete: 'off' });
-  S.api.people().then(function (res) {
-    list(res.people).forEach(function (p) { people.appendChild(h('option', { value: p.name })); });
+  let rows = [];
+  let picked = null;
+  const quick = h('div', { class: 'as-quick', id: 'as-co-recent' });
+  function pick(p) { return function () { picked = p; to.value = p.name; to.focus(); }; }
+  const me = S.dash && S.dash.me;
+  if (me) quick.appendChild(h('button', { type: 'button', id: 'as-co-me', class: 'as-pill', onclick: pick(me) }, 'Me'));
+  readRecent().forEach(function (p) {
+    if (me && p.id === me.id) return;
+    quick.appendChild(h('button', { type: 'button', class: 'as-pill', 'data-person': p.id, onclick: pick(p) }, p.name));
+  });
+  const loaded = S.api.people().then(function (res) {
+    rows = list(res.people);
+    rows.forEach(function (p) { people.appendChild(h('option', { value: p.name })); });
   }, function () { /* free text still works */ });
   dialog({
     title: 'Check out ' + (it.asset_tag || it.name), id: 'as-co-dlg',
-    body: h('div', { class: 'as-form' }, [field('To', to), people, field('Due back', dueIn), field('Note', note)]),
+    body: h('div', null, [quick.childNodes.length ? quick : null, h('div', { class: 'as-form' }, [field('To', to, 'A person on the People list, or any name.'), people, field('Due back', dueIn, 'Clear it for no due date.'), field('Note', note)])]),
     buttons: [{ label: 'Cancel' }, { label: 'Check out', primary: true, act: 'checkout', run: function () {
-      const body = { to: to.value.trim(), due: dueIn.value, note: note.value.trim() };
-      return S.api.checkoutShelfItem(it.id, body).catch(function (e) {
+      if (!to.value.trim()) return Promise.reject(new Error('Say who it is checked out to'));
+      let body;
+      return loaded.then(function () {
+        const known = picked && to.value.trim() === picked.name ? rows.concat([picked]) : rows;
+        body = checkoutBody(known, to.value, dueIn.value, note.value);
+        return S.api.checkoutShelfItem(it.id, body);
+      }).catch(function (e) {
         if (e && e.code === 'double_booked' && window.confirm(errMsg(e) + '\n\nCheck it out anyway?')) return S.api.checkoutShelfItem(it.id, Object.assign(body, { force: true }));
         throw e;
-      }).then(function () { toast('Checked out to ' + body.to, 'ok'); done(); });
+      }).then(function (out) {
+        const a = (out && out.assignment) || {};
+        if (a.person) saveRecent({ id: a.person, name: a.to });
+        toast('Checked out to ' + (a.to || body.to), 'ok');
+        done();
+      });
     } }],
   });
 }
@@ -701,12 +732,25 @@ function checkoutDialog(it, done) {
 function checkinDialog(it, done) {
   const loc = select(blank('Where it was').concat(locationOptions()), '', { id: 'as-ci-loc' });
   const cond = select(blank('Unchanged').concat(picklist('condition')), '', { id: 'as-ci-cond' });
+  const damaged = h('input', { type: 'checkbox', id: 'as-ci-damaged' });
   const note = h('input', { type: 'text', id: 'as-ci-note', autocomplete: 'off' });
+  const noteLabel = h('span', { class: 'as-field-l' }, 'Note');
+  function sync() {
+    const bad = damaged.checked || cond.value === 'broken';
+    noteLabel.textContent = bad ? 'What is damaged *' : 'Note';
+    cond.disabled = damaged.checked;
+  }
+  S.offs.push(on(damaged, 'change', sync), on(cond, 'change', sync));
   dialog({
     title: 'Check in ' + (it.asset_tag || it.name), id: 'as-ci-dlg',
-    body: h('div', { class: 'as-form' }, [field('Location', loc), field('Condition', cond), field('Note', note)]),
+    body: h('div', null, [
+      h('label', { class: 'as-toggle as-ci-bad' }, [damaged, h('span', null, 'Came back damaged (goes to repair)')]),
+      h('div', { class: 'as-form' }, [field('Location', loc), field('Condition', cond), h('label', { class: 'as-field' }, [noteLabel, note])]),
+    ]),
     buttons: [{ label: 'Cancel' }, { label: 'Check in', primary: true, act: 'checkin', run: function () {
-      return S.api.checkinShelfItem(it.id, { location: loc.value, condition: cond.value, note: note.value.trim() }).then(function () { toast('Checked in', 'ok'); done(); });
+      const body = { location: loc.value, condition: damaged.checked ? '' : cond.value, note: note.value.trim() };
+      if (damaged.checked) body.damaged = true;
+      return S.api.checkinShelfItem(it.id, body).then(function () { toast(damaged.checked ? 'Checked in and sent to repair' : 'Checked in', 'ok'); done(); });
     } }],
   });
 }
@@ -798,6 +842,42 @@ function personDialog(p, done) {
     buttons: buttons,
   });
   if (files) filesPanel(files, 'people', p.id, { title: 'Files', hint: 'Signed agreements, waivers, training records.' });
+}
+
+function viewMine(main) {
+  return S.api.shelfMe().then(function (res) {
+    const who = res.person ? res.person.name : (res.username || '');
+    main.appendChild(head('My items', who ? 'Checked out to ' + who + '.' : null, null));
+    if (!res.person) {
+      main.appendChild(h('p', { class: 'as-muted', id: 'as-mine-unlinked' }, 'Your login is not linked to a person on the People list, so only loans that name your login show here. ' +
+        (can('edit') ? 'Link it on the People page.' : 'Ask an inventory manager to link it.')));
+    }
+    const host = h('div', { class: 'as-tablehost' });
+    main.appendChild(host);
+    const cols = [
+      { key: 'asset_tag', header: 'Tag', width: 110, cell: function (r) { return h('a', { href: buildHash({ view: 'assets', id: r.id }) }, r.asset_tag || '\u2014'); }, value: function (r) { return r.asset_tag; } },
+      { key: 'name', header: 'Name' },
+      { key: 'category', header: 'Category', hideOnMobile: true, value: function (r) { return S.labels.category[r.category] || r.category || ''; } },
+      { key: 'since', header: 'Since', hideOnMobile: true, value: function (r) { return String(r.since || '').slice(0, 10); } },
+      { key: 'due', header: 'Due', value: function (r) { return r.due || ''; }, cell: function (r) {
+        return r.overdue ? h('span', { class: 'as-chip warn' }, r.due + ' \u00B7 overdue') : (r.due || '\u2014');
+      } },
+    ];
+    if (can('circulate')) {
+      cols.push({ key: 'act', header: '', sortable: false, value: function () { return ''; }, cell: function (r) {
+        return h('button', { type: 'button', 'data-act': 'checkin', onclick: function (ev) {
+          ev.stopPropagation();
+          S.api.shelfItem(r.id).then(function (it) { checkinDialog(it, onHash); }, function (e) { toast(errMsg(e), 'err'); });
+        } }, 'Check in');
+      } });
+    }
+    S.view = createTable(host, {
+      key: 'as-mine', scope: 'org', caption: 'My items', persist: false, rows: list(res.items), noun: { one: 'item', many: 'items' },
+      ids: { table: 'as-mine' }, rowAttrs: function (r) { return { 'data-item': r.id }; }, rowClass: function (r) { return r.overdue ? 'as-late' : ''; },
+      empty: 'Nothing checked out to you.', columns: cols,
+      onRow: function (r) { navigate({ view: 'assets', id: r.id }); },
+    });
+  });
 }
 
 function viewPeople(main) {

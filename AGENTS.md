@@ -119,6 +119,9 @@ components) and §6.14 (storage keys).
  `stock-ledger.jsonl`; levels are always the ledger replayed (never
  store or edit them) and fixes are reversing lines. UI in
  `assets-stock.js`; API suite `test_stock`.
+ Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
+ always `shelf.overdue_before()` (today less `overdue_grace_days`), never
+ a bare `due < today`. API suite `test_checkout`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via

@@ -371,6 +371,10 @@ shows what changes.
   catalog. It needs no project, so a volunteer account (global role
   `none`) lands there after signing in, and `/shelf/<item-id>` links open
   the asset's page.
+- **Check-out and check-in** (Asset inventory): lend an asset to someone on
+  the People list (or yourself, with **Me**) with a default due date;
+  a damaged return goes straight to repair with a note, and **My items**
+  shows what you have out.
 - **Stock** (Asset inventory › Stock): consumables and bulk goods such as
   cables, lamps, tape and batteries, counted by quantity. Receive, issue,
   transfer, count and write off; levels per location come from an

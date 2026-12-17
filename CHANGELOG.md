@@ -47,6 +47,11 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   never below zero; mistakes are undone with a reversing line. Low stock by total and by
   location, a Low stock dashboard tile, and a reorder report grouped by vendor for people with
   financial access. `/assets` gains Stock: list, item page with levels and ledger, dialogs.
+- **Check-out and check-in v2** (FR-AIM-30..33): check out to a person record (or `"me"`),
+  with **Me** and recent borrowers in the dialog; the due date defaults to `checkout_days` on the
+  server too. Returning an item as damaged needs a note and sends it to repair, and items in
+  repair or on order cannot go out (409 `not_ready`). New `overdue_grace_days` setting, and a
+  **My items** view (`GET /api/v2/shelf/me`) with check-in.
 
 ## 0.3.2
 

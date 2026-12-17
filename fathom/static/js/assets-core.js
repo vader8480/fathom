@@ -2,7 +2,7 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -10,6 +10,7 @@ export const VIEWS = [
   { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
+  { key: 'me', label: 'My items' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
 export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
@@ -261,7 +262,7 @@ export function itemActions(item, caps) {
   const gone = lc === 'disposed' || lc === 'retired' || lc === 'lost';
   return {
     edit: has('edit') && live,
-    checkout: has('circulate') && live && single && !it.assignment && !gone,
+    checkout: has('circulate') && live && single && !it.assignment && !gone && lc !== 'in_repair' && lc !== 'on_order',
     checkin: has('circulate') && !!it.assignment,
     damage: has('circulate') && live && it.condition !== 'broken',
     dispose: has('edit') && live && !pending && lc !== 'disposed' && !it.assignment,
@@ -360,4 +361,39 @@ export function txLine(tx, locLabels, uom) {
 // Stock rows → the low filter of the stock list (?low=1).
 export function lowOnly(rows, on) {
   return on ? (rows || []).filter(function (s) { return s && s.low; }) : (rows || []);
+}
+
+// Check-out (FR-AIM-30..33). The recent-people list (fathom.ui.assets.recent-people) keeps the
+// last six borrowers picked, newest first, as {id, name}.
+export const RECENT_PEOPLE_KEY = 'fathom.ui.assets.recent-people';
+export const RECENT_PEOPLE_MAX = 6;
+
+export function addRecent(recent, person) {
+  const p = person || {};
+  if (!p.id) return (recent || []).slice(0, RECENT_PEOPLE_MAX);
+  const rest = (recent || []).filter(function (r) { return r && r.id && r.id !== p.id; });
+  return [{ id: p.id, name: str(p.name) }].concat(rest).slice(0, RECENT_PEOPLE_MAX);
+}
+
+// The live person whose name is exactly `name` (case-insensitive), else null.
+export function matchPerson(people, name) {
+  const n = str(name).trim().toLowerCase();
+  if (!n) return null;
+  return (people || []).filter(function (p) { return p && !p.archived && str(p.name).toLowerCase() === n; })[0] || null;
+}
+
+// The check-out body for what the borrower field holds: a matching person record, else free text.
+export function checkoutBody(people, name, due, note) {
+  const p = matchPerson(people, name);
+  const body = p ? { person: p.id } : { to: str(name).trim() };
+  body.due = str(due);
+  if (str(note).trim()) body.note = str(note).trim();
+  return body;
+}
+
+export function addDays(day, n) {
+  const d = new Date(str(day) + 'T00:00:00Z');
+  if (isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + (Number(n) || 0));
+  return d.toISOString().slice(0, 10);
 }

@@ -101,3 +101,10 @@
 .as-btn:hover { border-color: var(--accent); }
 .as-section { margin: 18px 0 8px; }
 @media (pointer: coarse) { .as-btn { min-height: 44px; } }
+
+/* check-out (FR-AIM-30..33) */
+.as-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.as-pill { border-radius: 999px; padding: 4px 12px; font-size: 12.5px; }
+.as-ci-bad { margin-bottom: 10px; color: var(--text); }
+.as-late td { background: rgba(240, 160, 60, .06); }
+@media (pointer: coarse) { .as-pill { min-height: 44px; padding: 6px 14px; } }
