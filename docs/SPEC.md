@@ -2650,7 +2650,7 @@ Pure functions over a doc (no I/O; `floorplan-core.js` re-implements the same ge
 
 ### 6.10 Service worker & manifest (W1 files, W5 registration)
 
-`sw.js` (W1, SHELL): `const VERSION = '0.5.2'`, cache names `fathom-shell-<VERSION>`, `fathom-pages-<VERSION>`, plus `IMAGES_CACHE = 'fathom-images-1'` for rack images. `VERSION` is bumped whenever the precache list or a precached file's contract changes, so `activate` drops the old caches; it is no longer equal to `fathom.__version__` (`0.3.0`). The server still replaces a `__FATHOM_VERSION__` placeholder when serving `/sw.js`, but the file holds a literal version. Precache list (exact; relative to the SW scope; `const PRECACHE` in `sw.js`):
+`sw.js` (W1, SHELL): `const VERSION = '0.5.2'`, cache names `fathom-shell-<VERSION>`, `fathom-pages-<VERSION>`, plus `IMAGES_CACHE = 'fathom-images-1'` for rack images. `VERSION` is bumped whenever the precache list or a precached file's contract changes, so `activate` drops the old caches; it is no longer equal to `fathom.__version__` (`0.4.0`). The server still replaces a `__FATHOM_VERSION__` placeholder when serving `/sw.js`, but the file holds a literal version. Precache list (exact; relative to the SW scope; `const PRECACHE` in `sw.js`):
 
 ```text
 ./  static/app.html  static/login.html  static/css/app.css  static/css/patchview.css  static/css/plan.css

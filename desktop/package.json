@@ -1,7 +1,7 @@
 {
   "name": "fathom-desktop",
   "productName": "Fathom",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Fathom desktop client for macOS: a window onto a Fathom server you already run.",
   "homepage": "https://github.com/vader8480/fathom",
