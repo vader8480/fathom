@@ -234,7 +234,8 @@ class Lookup(unittest.TestCase):
             c = rec.calls[0]
             self.assertEqual(c["url"], "https://api.openai.com/v1/chat/completions")
             self.assertEqual(c["body"]["tool_choice"], {"type": "function", "function": {"name": "propose_model"}})
-            self.assertEqual(c["body"]["temperature"], 0.0)
+            self.assertNotIn("temperature", c["body"], "no sampling parameters (reasoning models reject them)")
+            self.assertNotIn("top_p", c["body"])
             user = c["body"]["messages"][-1]["content"]
             self.assertEqual(user, "Manufacturer: DiGiCo\nModel: Quantum 225\nNote from the user: the 2024 revision")
             self.assertEqual(out["draft"]["id"], "digico-quantum-225")
@@ -258,6 +259,29 @@ class Lookup(unittest.TestCase):
             self.assertEqual(st, 200, out)
             self.assertEqual(rec.calls[0]["url"], "https://api.openai.com/v1/chat/completions")
             self.assertEqual(rec.calls[0]["headers"]["Authorization"], "Bearer " + KEY)
+
+    def test_no_sampling_parameters_for_any_provider_or_api(self):
+        """Reasoning models answer 400 "Unsupported parameter: 'temperature'"; the lookup never sets temperature or top_p."""
+        app = get_app()
+        responses_reply = (200, {"id": "resp_ml1", "status": "completed", "model": "gpt-5", "output": [
+            {"type": "function_call", "call_id": "call_ml1", "name": "propose_model", "arguments": json.dumps(Q225)}], "usage": {"input_tokens": 1, "output_tokens": 1}})
+        cases = (({"provider": "openai", "model": "gpt-5", "api": "responses"}, responses_reply, "https://api.openai.com/v1/responses"),
+                 ({"provider": "openai", "model": "gpt-4.1", "api": "responses"}, responses_reply, "https://api.openai.com/v1/responses"),
+                 ({"provider": "openai", "model": "o3", "api": "chat"}, openai_reply(Q225), "https://api.openai.com/v1/chat/completions"),
+                 ({"provider": "anthropic", "model": "claude-sonnet-4-5"}, anthropic_reply(Q225), "https://api.anthropic.com/v1/messages"),
+                 ({"provider": "openai_compat", "model": "llama3.1", "base_url": "http://localhost:11434/v1"}, openai_reply(Q225),
+                  "http://localhost:11434/v1/chat/completions"))
+        with temp_data_dir():
+            for cfg, reply, url in cases:
+                with self.subTest(cfg=cfg):
+                    configure(**cfg)
+                    with recording(reply) as rec:
+                        st, out = post(app, LOOKUP, {"manufacturer": "DiGiCo", "model": "Quantum 225"})
+                    self.assertEqual(st, 200, out)
+                    self.assertEqual(rec.calls[0]["url"], url)
+                    self.assertNotIn("temperature", rec.calls[0]["body"])
+                    self.assertNotIn("top_p", rec.calls[0]["body"])
+                    self.assertEqual(out["draft"]["kind"], "console")
 
     def test_anthropic_and_text_replies(self):
         app = get_app()

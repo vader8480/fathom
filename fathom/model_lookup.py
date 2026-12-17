@@ -338,7 +338,8 @@ def lookup(manufacturer: Any, model: Any, *, role: str, note: Any = "", force: b
     messages = [Message("system", SYSTEM_PROMPT), Message("user", _user_text(manufacturer, model, note))]
     tools = [] if plain_text else [TOOL]
     try:
-        reply = provider.chat(messages, tools, model=dest["model"], temperature=0.0,
+        # No sampling parameters: reasoning models reject them, and the forced tool schema already constrains the answer.
+        reply = provider.chat(messages, tools, model=dest["model"], temperature=None,
                               max_tokens=max(int(cfg.get("max_tokens") or 0), MIN_MAX_TOKENS),
                               tool_choice=TOOL.name if tools else "auto", timeout=max(float(cfg.get("timeout") or 0), MIN_TIMEOUT))
     except LLMError as exc:
