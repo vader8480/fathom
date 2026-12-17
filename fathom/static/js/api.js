@@ -230,6 +230,10 @@ export function createApi(opts) {
     createPerson: function (body) { return send('POST', 'api/v2/shelf/people', body); },
     updatePerson: function (id, body) { return send('PATCH', 'api/v2/shelf/people/' + enc(id), body); },
     shelfMe: function () { return get('api/v2/shelf/me'); },
+    resolveCode: function (code) { return get('api/v2/shelf/resolve', { code: code }); },
+    shelfLabelPresets: function () { return get('api/v2/shelf/labels/presets'); },
+    // path from assets-core.labelsUrl (relative), made absolute against the app base
+    rawUrl: function (path) { return base + path; },
     // Stock: consumables with an append-only ledger (FR-AIM-40..45).
     stock: function (o) { o = o || {}; return get('api/v2/shelf/stock', { archived: o.archived ? 1 : '' }); },
     stockItem: function (id) { return get('api/v2/shelf/stock/' + enc(id)); },

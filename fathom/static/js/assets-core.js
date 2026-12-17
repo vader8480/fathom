@@ -2,7 +2,7 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me | scan
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -11,6 +11,7 @@ export const VIEWS = [
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
   { key: 'me', label: 'My items' },
+  { key: 'scan', label: 'Scan' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
 export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
@@ -33,6 +34,7 @@ export function parseHash(hash) {
     if (route.id) route.tab = ASSET_TABS.some(function (t) { return t.key === parts[2]; }) ? parts[2] : 'overview';
   }
   if (view === 'stock') route.id = /^sk-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
+  if (view === 'scan') route.id = /^(it|sk)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (qs) {
     new URLSearchParams(qs).forEach(function (v, k) {
       if (k !== '__proto__' && !own(route.query, k)) route.query[k] = v;
@@ -48,7 +50,7 @@ export function buildHash(route) {
     segs.push(encodeURIComponent(r.id));
     if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
   }
-  if (r.view === 'stock' && r.id) segs.push(encodeURIComponent(r.id));
+  if ((r.view === 'stock' || r.view === 'scan') && r.id) segs.push(encodeURIComponent(r.id));
   let s = '#/' + segs.join('/');
   const q = [];
   Object.keys(r.query || {}).forEach(function (k) {
@@ -396,4 +398,43 @@ export function addDays(day, n) {
   if (isNaN(d.getTime())) return '';
   d.setUTCDate(d.getUTCDate() + (Number(n) || 0));
   return d.toISOString().slice(0, 10);
+}
+
+// Labels and scanning (FR-AIM-90, 91). A scan is whatever a handheld scanner
+// typed, a camera read or a person entered: a tag, serial, SKU, id or a full
+// …/t/<code> label URL.
+export function codeFromScan(text) {
+  let t = str(text).trim();
+  const i = t.lastIndexOf('/t/');
+  if (i >= 0) {
+    t = t.slice(i + 3).split(/[?#]/)[0];
+    try { t = decodeURIComponent(t); } catch (e) { /* keep it raw */ }
+  }
+  return t.trim().slice(0, 128);
+}
+
+export const LABEL_PREFS_KEY = 'fathom.ui.assets.labels';
+
+// The labels download URL (relative to the app root) for item and stock ids.
+export function labelsUrl(o) {
+  const x = o || {};
+  const q = [];
+  if ((x.items || []).length) q.push('items=' + x.items.map(encodeURIComponent).join(','));
+  if ((x.stock || []).length) q.push('stock=' + x.stock.map(encodeURIComponent).join(','));
+  if (x.preset) q.push('preset=' + encodeURIComponent(x.preset));
+  if (x.format && x.format !== 'pdf') q.push('format=' + encodeURIComponent(x.format));
+  if (x.code128) q.push('code128=1');
+  if (Number(x.skip) > 0) q.push('skip=' + Math.floor(Number(x.skip)));
+  if (str(x.extra).trim()) q.push('extra=' + encodeURIComponent(str(x.extra).trim().slice(0, 60)));
+  return 'api/v2/shelf/labels?' + q.join('&');
+}
+
+// Which quick actions the scan screen offers for an item, biggest first.
+export function quickActions(item, caps) {
+  const a = itemActions(item, caps);
+  const out = [];
+  if (a.checkout) out.push('checkout');
+  if (a.checkin) out.push('checkin');
+  if (a.damage) out.push('damage');
+  return out;
 }

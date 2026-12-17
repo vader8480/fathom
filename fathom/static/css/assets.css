@@ -108,3 +108,18 @@
 .as-ci-bad { margin-bottom: 10px; color: var(--text); }
 .as-late td { background: rgba(240, 160, 60, .06); }
 @media (pointer: coarse) { .as-pill { min-height: 44px; padding: 6px 14px; } }
+
+/* scan and quick actions (FR-AIM-91) */
+.as-scan { display: grid; gap: 10px; max-width: 520px; }
+.as-scan-input { font-size: 20px; padding: 10px 12px; min-height: 48px; letter-spacing: .02em; }
+.as-scan-video { width: 100%; max-height: 50vh; border-radius: 8px; background: #000; object-fit: cover; }
+.as-scan-msg { margin: 0; min-height: 1.4em; }
+.as-scan-msg.err { color: var(--warn); }
+.as-big { min-height: 48px; padding: 10px 16px; font-size: 16px; justify-content: center; }
+.as-qa-card { display: flex; gap: 14px; align-items: flex-start; max-width: 520px; }
+.as-qa-photo { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex: none; }
+.as-qa-text p { margin: 4px 0; }
+.as-qa, .as-qa-sheet, .as-qa-foot { display: grid; gap: 8px; max-width: 520px; margin-top: 12px; }
+.as-qa-sheet { margin-top: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.as-qa-sheet[hidden] { display: none; }
+@media (max-width: 699px) { .as-qa-photo { width: 64px; height: 64px; } }

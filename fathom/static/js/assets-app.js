@@ -11,6 +11,7 @@ import {
   RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
+import { viewScan, labelsDialog } from './assets-scan.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -234,6 +235,7 @@ function onHash() {
   else if (r.view === 'people') p = viewPeople(main);
   else if (r.view === 'me') p = viewMine(main);
   else if (r.view === 'catalog') p = viewCatalog(main, r);
+  else if (r.view === 'scan') p = viewScan(main, r, scanUi());
   else p = viewDashboard(main);
   Promise.resolve(p).then(markRendered, function (e) {
     main.innerHTML = '';
@@ -251,7 +253,16 @@ function stockUi() {
   return {
     S: S, can: can, head: head, navigate: navigate, onHash: onHash, toast: toast, errMsg: errMsg, dl: dl, dialog: dialog, field: field,
     select: select, blank: blank, locationOptions: locationOptions, picklist: picklist, recordOptions: recordOptions, money: money, recordLabel: recordLabel,
+    labels: function (items, stock) { labelsDialog(items, stock, stockUi()); },
   };
+}
+
+function scanUi() {
+  const ui = stockUi();
+  ui.checkoutDialog = checkoutDialog;
+  ui.checkinDialog = checkinDialog;
+  ui.damageDialog = damageDialog;
+  return ui;
 }
 
 function errorCard(e, retry) {
@@ -337,6 +348,7 @@ function viewAssets(main, r) {
   let table = null;
   const bulk = can('edit') ? [
     { label: 'Move to\u2026', run: function (rows) { return batchMove(rows, function () { table.reload(); }); } },
+    { label: 'Print labels', run: function (rows) { labelsDialog(rows.map(function (x) { return x.id; }), [], stockUi()); } },
     { label: 'Archive', danger: true, run: function (rows) {
       return S.api.batchShelfItems({ ids: rows.map(function (x) { return x.id; }), set: { archived: true } }).then(function (res) {
         toast('Archived ' + res.updated + ' ' + (res.updated === 1 ? 'asset' : 'assets'), 'ok');
@@ -497,6 +509,7 @@ function viewAsset(main, r) {
     if (acts.clone) btn('as-clone', 'Duplicate', function () { cloneDialog(it); });
     if (acts.archive) btn('as-archive', 'Archive', function () { S.api.updateShelfItem(it.id, { archived: true }).then(reload, function (e) { toast(errMsg(e), 'err'); }); });
     if (acts.restore) btn('as-restore', 'Restore', function () { S.api.updateShelfItem(it.id, { archived: false }).then(reload, function (e) { toast(errMsg(e), 'err'); }); });
+    btn('as-label', 'Print label', function () { labelsDialog([it.id], [], stockUi()); });
     btn('as-copy-link', 'Copy link', function () {
       const link = S.api.shelfLink(it.id);
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { toast('Link copied', 'ok'); }, function () { toast(link); });

@@ -7,7 +7,9 @@ to moves selected rows; People and Catalog add records; a volunteer (dashboard a
 circulate capabilities) sees no edit controls, and at m the page has no horizontal scroll. The Files tab
 uploads photos (the first becomes the header photo), switches the header photo and deletes a file; a
 volunteer may only add damage photos. Stock: receive 50, issue 12 and transfer 10 through the dialogs leave
-28 and 10, the ledger lists them and a reversal undoes one; the low-stock tile opens the low list. Skips
+28 and 10, the ledger lists them and a reversal undoes one; the low-stock tile opens the low list. Scan: a
+label link (/t/<tag>) opens the quick actions, Check out → To me is two taps, a typed miss says so and a
+scanned stock URL opens the stock card; Print label builds the labels URL with the saved settings. Skips
 without Chrome (set ``FATHOM_CHROME``).
 """
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import urllib.error
 import urllib.request
 
 try:
@@ -231,6 +234,48 @@ class AssetsUi(UiCase):
             pg.goto("#/assets/" + b["id"])
             pg.wait_for("document.getElementById('as-status') && document.getElementById('as-status').textContent === 'In repair'")
             self.assertFalse(pg.js("!!document.getElementById('as-checkout')"), "no check-out while in repair")
+
+    def test_scan_label_link_quick_checkout_and_labels(self):
+        try:
+            self._api("POST", "/api/v2/shelf/people", {"name": "Local Me", "username": "local"})
+        except urllib.error.HTTPError:
+            pass  # the check-out test made it first
+        it = self._api("POST", "/api/v2/shelf/items", {"name": "Wireless pack", "category": "audio", "location": "store"})
+        sk = self._api("POST", "/api/v2/shelf/stock", {"sku": "AA-CELL", "description": "AA battery"})
+        with self.open("/t/" + it["asset_tag"].lower(), "m", ready=False) as pg:
+            pg.wait_for("location.hash === %s && !!document.getElementById('as-qa-checkout')" % json.dumps("#/scan/" + it["id"]))
+            pg.shot("assets-scan-item-m")
+            pg.click("#as-qa-checkout")
+            pg.click("#as-qa-me")
+            pg.wait_for("document.getElementById('as-qa-status') && document.getElementById('as-qa-status').textContent === 'Out: Local Me'")
+            self.assertTrue(pg.js("!!document.getElementById('as-qa-checkin')"))
+            self.assertEqual(self._api("GET", "/api/v2/shelf/items/" + it["id"])["assignment"]["to"], "Local Me")
+
+            pg.click("#as-scan-next")
+            pg.wait_for("document.activeElement && document.activeElement.id === 'as-scan-input'")
+            pg.js("document.getElementById('as-scan-input').value = 'NOPE-404'")
+            pg.press("Enter")
+            pg.wait_for("/^Nothing has the code .NOPE-404/.test(document.getElementById('as-scan-msg').textContent)")
+            pg.js("document.getElementById('as-scan-input').value = %s" % json.dumps(self.base + "/t/aa-cell"))
+            pg.press("Enter")
+            pg.wait_for("!!document.querySelector('#as-qa[data-stock=%s]')" % sk["id"])
+            self.assertFalse(pg.js("!!document.getElementById('as-scan-camera')"), "no camera button without BarcodeDetector")
+
+            pg.goto("#/assets/" + it["id"])
+            pg.wait_for("!!document.getElementById('as-label')")
+            pg.click("#as-label")
+            pg.wait_for("!!document.querySelector('#as-lbl-preset option[value=\"dymo-30334\"]')")
+            self.assertTrue(pg.js("document.getElementById('as-lbl-skip').closest('label').hidden"), "no skip for a roll")
+            pg.js("var p = document.getElementById('as-lbl-preset'); p.value = 'avery-5160'; p.dispatchEvent(new Event('change'))")
+            self.assertFalse(pg.js("document.getElementById('as-lbl-skip').closest('label').hidden"), "skip on a sheet")
+            pg.js("document.getElementById('as-lbl-skip').value = '4'; document.getElementById('as-lbl-code128').checked = true;"
+                  "HTMLAnchorElement.prototype.click = function () { window.__lbl = this.getAttribute('href'); }")
+            pg.click("#as-lbl-dlg [data-act=labels]")
+            href = pg.js("window.__lbl")
+            self.assertEqual(href, "/api/v2/shelf/labels?items=%s&preset=avery-5160&code128=1&skip=4" % it["id"])
+            raw = urllib.request.urlopen(self.base + href, timeout=15).read()
+            self.assertTrue(raw.startswith(b"%PDF-"))
+            self.assertEqual(json.loads(pg.js("localStorage.getItem('fathom.ui.assets.labels')"))["preset"], "avery-5160")
 
     def _tx(self, pg, act, values):
         pg.click("#as-stk-" + act)

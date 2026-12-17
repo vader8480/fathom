@@ -31,6 +31,8 @@ export function viewStock(main, r, ui) {
   let rows = [];
   const table = createTable(host, {
     key: 'as-stock', scope: 'org', caption: 'Stock', noun: { one: 'stock item', many: 'stock items' }, actions: actions, rows: [],
+    selectable: ui.can('edit'),
+    bulkActions: ui.can('edit') ? [{ label: 'Print bin labels', run: function (picked) { ui.labels([], picked.map(function (x) { return x.id; })); } }] : [],
     ids: { table: 'as-stock' }, rowAttrs: function (s) { return { 'data-stock': s.id }; },
     columns: [
       { key: 'sku', header: 'SKU', width: 120, cell: function (s) { return h('a', { class: 'as-name', href: buildHash({ view: 'stock', id: s.id }) }, s.sku); }, value: function (s) { return s.sku; } },
@@ -106,6 +108,7 @@ export function viewStockItem(main, r, ui) {
         ui.S.api.updateStock(s.id, { archived: !s.archived }).then(reload, function (e) { ui.toast(ui.errMsg(e), 'err'); });
       } }, s.archived ? 'Restore' : 'Archive'));
     }
+    buttons.push(h('button', { type: 'button', id: 'as-stk-label', onclick: function () { ui.labels([], [s.id]); } }, 'Print label'));
     main.appendChild(h('a', { class: 'as-back', href: buildHash({ view: 'stock' }) }, '\u2039 Stock'));
     main.appendChild(h('div', { class: 'as-asset-head', id: 'as-stock-item', 'data-stock': s.id }, [
       h('div', { class: 'as-head-text' }, [

@@ -122,6 +122,12 @@ components) and §6.14 (storage keys).
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.
+ Labels and scan (FR-AIM-90, 91): `fathom/pdf.py` (stdlib PDF writer),
+ `fathom/code128.py` and `fathom/asset_labels.py` (presets, drawing,
+ `resolve` for `/t/<code>` and `GET /api/v2/shelf/resolve`); UI in
+ `assets-scan.js`. `test_asset_labels` decodes every preset with `zbarimg`
+ when it and `pdftoppm` are installed (`apt install zbar-tools`). Only
+ `assets-scan.js` may use the camera (`tests/js/desktop-core.test.mjs`).
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via

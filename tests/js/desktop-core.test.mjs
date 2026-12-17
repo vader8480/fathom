@@ -225,13 +225,14 @@ test('permissions: clipboard writes for the server, nothing else for anyone', ()
   }
 });
 
-test('the frontend still has no use for the camera', () => {
-  // Camera access is refused (ALLOWED_PERMISSIONS above). If a QR scanner is ever added to the
-  // frontend this fails, as the reminder to decide about the camera in the desktop app.
+test('only the asset scan screen asks for the camera', () => {
+  // Camera access stays refused in the desktop app (ALLOWED_PERMISSIONS above): there the scan
+  // screen (assets-scan.js, FR-AIM-91) works with a handheld scanner or the keyboard. Any other
+  // camera use fails this, as the reminder to decide about the camera in the desktop app.
   const js = path.join(ROOT, 'fathom', 'static', 'js');
   const offenders = readdirSync(js).filter((f) => f.endsWith('.js'))
     .filter((f) => /getUserMedia|BarcodeDetector|mediaDevices/.test(readFileSync(path.join(js, f), 'utf8')));
-  assert.deepEqual(offenders, []);
+  assert.deepEqual(offenders, ['assets-scan.js']);
 });
 
 test('gateway errors count as an unreachable server', () => {

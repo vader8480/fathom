@@ -2055,6 +2055,81 @@ def r_shelf_link(req: Request) -> Response:
     return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
 
 
+@route("GET", r"/t/(?P<code>[^/]{1,128})", role="inv:view", summary="QR label link: opens the asset or stock item's quick actions", tags=["shelf"],
+       page="app")
+def r_tag_link(req: Request) -> Response:
+    from .asset_labels import resolve
+
+    hit = resolve(req.params["code"])
+    root = req.script_root or ""
+    target = f"{root}/assets#/scan/{hit['id']}" if hit else f"{root}/assets#/scan?code={quote(req.params['code'], safe='')}"
+    return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
+
+
+@route("GET", "/api/v2/shelf/resolve", role="inv:view", summary="What a scanned code names (?code= a tag, serial, SKU, id or /t/ URL)",
+       tags=["shelf"])
+def r_shelf_resolve(req: Request) -> Response:
+    from .asset_labels import resolve
+
+    hit = resolve(str(req.query.get("code") or ""))
+    if hit is None:
+        raise ApiError(404, "nothing has that code", "not_found")
+    return Response.json(hit)
+
+
+@route("GET", "/api/v2/shelf/labels/presets", role="inv:view", summary="Label stock presets for asset and stock labels", tags=["shelf"])
+def r_shelf_label_presets(req: Request) -> Response:
+    from .asset_labels import DEFAULT_PRESET, presets
+
+    return Response.json({"presets": presets(), "default": DEFAULT_PRESET})
+
+
+@route("GET", "/api/v2/shelf/labels", role="inv:view",
+       summary="Labels for assets and stock items (?items=&stock=&preset=&format=pdf|zip|csv&code128=1&skip=&extra=)", tags=["shelf"])
+def r_shelf_labels(req: Request) -> Response:
+    from . import asset_labels as al
+    from .shelf import get_item
+    from .stock import get_item as get_stock
+
+    def ids(key: str) -> List[str]:
+        return [x for x in str(req.query.get(key) or "").split(",") if x.strip()]
+
+    item_ids, stock_ids = ids("items"), ids("stock")
+    if not item_ids and not stock_ids:
+        raise ApiError(400, "give items= and/or stock= (comma-separated ids)", "bad_value")
+    if len(item_ids) + len(stock_ids) > al.MAX_LABELS:
+        raise ApiError(400, f"at most {al.MAX_LABELS} labels at a time", "too_many")
+    fmt = str(req.query.get("format") or "pdf")
+    if fmt not in ("pdf", "zip", "csv"):
+        raise ApiError(400, "format must be pdf, zip or csv", "bad_value")
+    base = str(os.environ.get("FATHOM_PUBLIC_URL") or req.root_url).rstrip("/")
+    extra = str(req.query.get("extra") or "").strip()[:60]
+    labs = []
+    for iid in item_ids:
+        it = get_item(iid.strip())
+        if it is None:
+            raise ApiError(404, f"no shelf item {iid}", "not_found")
+        labs.append(al.item_label(it, base, extra))
+    for sid in stock_ids:
+        sk = get_stock(sid.strip())
+        if sk is None:
+            raise ApiError(404, f"no stock item {sid}", "not_found")
+        labs.append(al.stock_label(sk, base, extra))
+    try:
+        preset = al.check_preset(str(req.query.get("preset") or al.DEFAULT_PRESET))
+        bars = req.query.get("code128") in ("1", "true")
+        if fmt == "csv":
+            return Response.text(al.csv_text(labs), "text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="labels.csv"'})
+        if fmt == "zip":
+            return Response(al.zip_bytes(labs, preset["id"], bars), 200, "application/zip",
+                            {"Content-Disposition": f'attachment; filename="labels-{preset["id"]}.zip"'})
+        skip = al.check_skip(preset, req.query.get("skip"))
+        data = al.pdf_bytes(labs, preset["id"], bars, skip=skip, title=f"Fathom labels ({preset['label']})")
+    except al.LabelError as e:
+        raise ApiError(400, str(e), "bad_value")
+    return Response(data, 200, "application/pdf", {"Content-Disposition": f'inline; filename="labels-{preset["id"]}.pdf"'})
+
+
 # ---- room starters (phase3 P3C): bundled one-room church samples offered as project templates and as rooms to add
 
 
