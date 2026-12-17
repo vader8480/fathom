@@ -278,7 +278,8 @@ export function specLines(fields, specs) {
   const s = specs && typeof specs === 'object' ? specs : {};
   return list(fields).filter(function (f) { return f && s[f.key] !== undefined && s[f.key] !== null && s[f.key] !== ''; }).map(function (f) {
     const v = s[f.key];
-    const text = f.type === 'bool' ? (v ? 'Yes' : 'No') : (f.type === 'select' ? str(v).replace(/_/g, ' ') : str(v)) + (f.unit ? ' ' + f.unit : '');
+    const text = f.type === 'bool' ? (v ? 'Yes' : 'No') : (f.type === 'select' ? str(v).replace(/_/g, ' ')
+      : Array.isArray(v) ? v.join(', ') : str(v)) + (f.unit ? ' ' + f.unit : '');
     return { key: f.key, label: str(f.label) || f.key, text: text };
   });
 }

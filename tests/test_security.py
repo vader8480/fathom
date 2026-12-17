@@ -149,6 +149,11 @@ SPEC_ROLES = {
     ("POST", "/api/v2/projects/{}/shelf/unassign"): "editor", ("GET", "/shelf/{}"): "viewer",
     ("POST", "/api/v2/shelf/items/{}/checkout"): "editor", ("POST", "/api/v2/shelf/items/{}/checkin"): "editor",
     ("GET", "/api/v2/shelf/items/{}/history"): "viewer",
+    # inventory catalog (FR-AIM-01..04)
+    ("GET", "/api/v2/shelf/catalog"): "viewer", ("POST", "/api/v2/shelf/categories"): "admin",
+    ("PATCH", "/api/v2/shelf/categories/{}"): "admin", ("PUT", "/api/v2/shelf/picklists/{}"): "admin",
+    ("PATCH", "/api/v2/shelf/settings"): "admin", ("POST", "/api/v2/shelf/{}"): "editor",
+    ("PATCH", "/api/v2/shelf/{}/{}"): "editor", ("DELETE", "/api/v2/shelf/{}/{}"): "editor",
 }
 RANK = {"viewer": 1, "editor": 2, "admin": 3}
 SAMPLES = ["proj", "main", "atem-mini", "rk-foh", "cables", "1", "nobody", "imp-0001", "att-000000000000", "sh-abc123", "fp-none",
@@ -162,7 +167,8 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "fmt": "png",  # phase5 P5C
                "starter": "church-chapel",  # phase6 P6A
                "fid": "f-00000000",  # gallery folders
-               "item": "it-00000000"}  # equipment shelf
+               "item": "it-00000000",  # equipment shelf
+               "cat": "audio", "pick": "funding_source", "rec_kind": "vendors", "rec_id": "vn-00000000"}  # inventory catalog
 DISCOVERY_FIXTURES = str(Path(__file__).parent / "fixtures" / "discovery")
 
 

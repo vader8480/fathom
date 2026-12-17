@@ -486,12 +486,14 @@ export function mount(el, ctx) {
     }
     const kindSel = select('kind', kinds.map(function (k) { return [k, kindLabel(k)]; }));
     const catDefault = function (id) { const c = categories().filter(function (x) { return x.id === id; })[0]; return c ? c.default_kind : ''; };
-    const catOpts = (item ? [] : [['', 'From kind']]).concat(categories().map(function (c) { return [c.id, c.label]; }));
+    const catOpts = (item ? [] : [['', 'From kind']]).concat(categories().filter(function (c) {
+      return c.tracking !== 'stock' && (!c.retired || c.id === f.category);
+    }).map(function (c) { return [c.id, c.path || c.label]; }));
     const catSel = select('category', catOpts);
     const specHost = h('div', {class: 'shf-fields shf-specs', id: 'shf-specs'});
     function renderSpecs() {
       specHost.innerHTML = '';
-      catFields(f.category).forEach(function (sf) {
+      catFields(f.category).filter(function (sf) { return !sf.retired; }).forEach(function (sf) {
         const id = 'shf-spec-' + sf.key;
         const cur = f.specVals[sf.key];
         let el;
@@ -508,7 +510,8 @@ export function mount(el, ctx) {
         } else {
           const t = sf.type === 'date' ? {type: 'date'} : (sf.type === 'int' || sf.type === 'number')
             ? {type: 'number', min: 0, step: sf.type === 'int' ? 1 : 'any', inputmode: sf.type === 'int' ? 'numeric' : 'decimal'} : {maxlength: 200};
-          el = h('input', Object.assign({id: id, value: cur === undefined || cur === null ? '' : String(cur), autocomplete: 'off'}, t));
+          if (sf.type === 'multi_select') t.placeholder = list(sf.options).join(', ');
+          el = h('input', Object.assign({id: id, value: cur === undefined || cur === null ? '' : (Array.isArray(cur) ? cur.join(', ') : String(cur)), autocomplete: 'off'}, t));
           el.addEventListener('input', function () { f.specVals[sf.key] = el.value; });
         }
         specHost.appendChild(h('div', {class: 'shf-field', 'data-spec': sf.key}, [h('label', {for: id}, sf.label + (sf.unit ? ' (' + sf.unit + ')' : '')), el]));
@@ -628,7 +631,8 @@ export function mount(el, ctx) {
       keys.forEach(function (k) { form[k] = f[k] === undefined || f[k] === null ? '' : f[k]; });
       form.fields = fieldsFromRows(f.fieldRows);
       form.macs = f.macsText;
-      if (catFields(f.category).length) form.specs = specPayload(catFields(f.category), f.specVals);
+      const live = catFields(f.category).filter(function (sf) { return !sf.retired; });
+      if (live.length) form.specs = specPayload(live, f.specVals);
       const payload = itemPayload(form);
       const p = item ? ctx.api.updateShelfItem(item.id, payload) : ctx.api.createShelfItem(payload);
       p.then(function (saved) {

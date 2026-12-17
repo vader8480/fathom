@@ -31,10 +31,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import asset_types, library
+from . import asset_types, inventory_catalog, library
 from .access import members_only
+from .inventory_store import InventoryError, diff as _diff, events_path, lock, log_event, now as _now, shelf_dir
 from .network import normalize_mac
-from .project import _atomic_write_json, data_root, find_project_file, list_projects, load_dict, project_lock, projects_root
+from .project import _atomic_write_json, find_project_file, list_projects, load_dict, projects_root
 from .schema import normalize_custom_fields
 from .users import role_at_least
 
@@ -58,25 +59,12 @@ MAX_HISTORY = 500
 LOCATION_KINDS = ("site", "building", "room", "storage", "rack", "case", "vehicle", "other")
 
 
-class ShelfError(Exception):
-    def __init__(self, status: int, message: str, code: str = "bad_request", details: Optional[Dict[str, Any]] = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.code = code
-        self.details = details
-
-
-def shelf_dir() -> Path:
-    return data_root() / "inventory"
+class ShelfError(InventoryError):
+    pass
 
 
 def shelf_path() -> Path:
     return shelf_dir() / "shelf.json"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _empty() -> Dict[str, Any]:
@@ -98,15 +86,6 @@ def load() -> Dict[str, Any]:
 
 def _save(data: Dict[str, Any]) -> None:
     _atomic_write_json(shelf_path(), data)
-
-
-def events_path() -> Path:
-    return shelf_dir() / "events.jsonl"
-
-
-def lock() -> Any:
-    """Exclusive shelf writer lock (threads and processes). Take it before any project lock."""
-    return project_lock(shelf_dir())
 
 
 # ------------------------------------------------------------------ validation
@@ -131,10 +110,16 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
             if not isinstance(v, (str, int, float)) or isinstance(v, bool):
                 raise ShelfError(400, f"{key} must be a string", "bad_type", {"field": key})
             out[key] = str(v).strip()[:cap]
+    tree = inventory_catalog.tree()
     if "category" in raw:
         cat = str(raw.get("category") or "")
-        if cat and cat not in asset_types.CATEGORY_IDS:
+        node = tree.get(cat)
+        if cat and node is None:
             raise ShelfError(400, f"unknown category '{cat}'", "bad_enum", {"field": "category"})
+        if node is not None and node["tracking"] == "stock":
+            raise ShelfError(400, f"{node['path']} is tracked as stock, not as assets", "stock_category", {"field": "category"})
+        if node is not None and node["retired"] and cat != out.get("category"):
+            raise ShelfError(400, f"{node['path']} is retired", "retired_category", {"field": "category"})
         out["category"] = cat
     if "kind" in raw:
         k = str(raw.get("kind") or "other")
@@ -142,7 +127,7 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
             raise ShelfError(400, f"unknown kind '{k}'", "bad_enum", {"field": "kind"})
         out["kind"] = k
     elif not out.get("kind") and out.get("category"):
-        out["kind"] = asset_types.default_kind(out["category"])
+        out["kind"] = asset_types.default_kind(out["category"], tree)
     if "lifecycle" in raw:
         lc = str(raw.get("lifecycle") or "")
         if lc and lc not in asset_types.LIFECYCLE_IDS:
@@ -229,7 +214,7 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
     out.setdefault("kind", "other")
     if "specs" in raw or "category" in raw or "kind" in raw:
         try:
-            specs = asset_types.clean_specs(asset_types.effective_category(out), raw.get("specs"), out.get("specs"))
+            specs = asset_types.clean_specs(asset_types.effective_category(out, tree), raw.get("specs"), out.get("specs"), tree)
         except asset_types.SpecError as e:
             raise ShelfError(400, str(e), "bad_spec", {"field": "specs", "key": e.key})
         if specs:
@@ -514,51 +499,6 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
 # ------------------------------------------------------------------ history
 
 
-_DIFF_SKIP = ("updated", "by", "created", "assignment")
-
-
-def _short(v: Any) -> Any:
-    if isinstance(v, str) and len(v) > 200:
-        return v[:199] + "\u2026"
-    return v
-
-
-def _diff(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, List[Any]]:
-    """``{field: [old, new]}`` for every changed field (``None`` = absent); specs and fields by key."""
-    out: Dict[str, List[Any]] = {}
-    for k in sorted(set(old) | set(new)):
-        if k in _DIFF_SKIP:
-            continue
-        a, b = old.get(k), new.get(k)
-        if k in ("specs", "fields") and (isinstance(a, dict) or isinstance(b, dict)):
-            a, b = a or {}, b or {}
-            for sk in sorted(set(a) | set(b)):
-                if a.get(sk) != b.get(sk):
-                    out[f"{k}.{sk}"] = [_short(a.get(sk)), _short(b.get(sk))]
-            continue
-        if a != b:
-            out[k] = [_short(a), _short(b)]
-    return out
-
-
-def log_event(item_id: str, action: str, author: str = "", **extra: Any) -> Dict[str, Any]:
-    """Append one event to ``events.jsonl`` (caller holds ``lock()``; empty extras are left out)."""
-    ev: Dict[str, Any] = {"at": _now(), "item": item_id, "action": action}
-    if author:
-        ev["by"] = author
-    ev.update({k: v for k, v in extra.items() if v not in (None, "", {}, [])})
-    path = events_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = (json.dumps(ev, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        os.write(fd, line)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return ev
-
-
 def _read_events(item_id: str) -> List[Dict[str, Any]]:
     path = events_path()
     if not path.is_file():
@@ -777,7 +717,7 @@ def _live_units(item_id: str) -> int:
 
 def _view(it: Dict[str, Any], locations: List[Dict[str, Any]], placements: List[Dict[str, Any]], role_for: Optional[RoleFor]) -> Dict[str, Any]:
     return dict(it, allocation=allocation(it, placements, role_for), location_path=location_path(locations, str(it.get("location") or "")),
-                serialized=is_serialized(it), category=asset_types.effective_category(it),
+                serialized=is_serialized(it), category=asset_types.effective_category(it, inventory_catalog.tree()),
                 lifecycle=str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE))
 
 
