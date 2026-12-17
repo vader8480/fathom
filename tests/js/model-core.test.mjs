@@ -770,3 +770,15 @@ T('sceneDiffText words the summary like the server', () => {
   assert.equal(sceneDiffText({ diff: { cables_added: 4 } }), '+4 cables', 'accepts a scene row holding diff');
   assert.equal(sceneDiffText({ cables_added: '2', devices_moved: 'x' }), '+2 cables', 'numeric strings count, junk does not');
 });
+
+T('newLocationOps: a put op with a unique slug id, kind other, room unless empty or *', () => {
+  const newLocationOps = need(mc, 'newLocationOps', 'W5', S);
+  const doc = { locations: [{ id: 'booth', name: 'Booth' }] };
+  assert.deepEqual(newLocationOps(doc, '  Booth ', 'main'), {
+    id: 'booth-2', ops: [{ op: 'put', coll: 'locations', id: 'booth-2', value: { id: 'booth-2', name: 'Booth', kind: 'other', room: 'main' } }],
+  });
+  assert.deepEqual(newLocationOps(doc, 'Stage left', '*').ops[0].value, { id: 'stage-left', name: 'Stage left', kind: 'other' });
+  assert.deepEqual(newLocationOps({}, 'Case 3', '').ops[0].value, { id: 'case-3', name: 'Case 3', kind: 'other' });
+  assert.deepEqual(newLocationOps(doc, '   ', 'main'), { ops: [], id: '' });
+  assert.deepEqual(newLocationOps(null, null), { ops: [], id: '' });
+});

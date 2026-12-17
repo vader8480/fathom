@@ -1,5 +1,5 @@
 // Admin views (§6.8, FR-UX-06/07, FR-IMP-10, FR-HIST, FR-USER-08): Imports, History, Builds,
-// Settings. Every list is a shared DataTable (docs/ui-audit.md B.3 ADM, D9); the settings tab
+// Settings, and the Rooms section's Locations and Systems. Every list is a shared DataTable (docs/ui-audit.md B.3 ADM, D9); the settings tab
 // (`settings/<tab>`) and the history revision (`history/<rev>`) live in the URL (D1), and `?hl=<id>`
 // highlights a row of the view's primary table.
 
@@ -934,8 +934,79 @@ function crudTable(ctx, coll, cols, opts) {
   return { el: wrap, dt: dt, refresh: refresh };
 }
 
+function pairsOf(ctx, coll) {
+  return function () { return (ctx.store.doc[coll] || []).map(function (x) { return [x.id, x.name || x.id]; }); };
+}
+function idsOf(ctx, coll) { return (ctx.store.doc[coll] || []).map(function (x) { return x.id; }); }
+
+// Rooms › Systems and Rooms › Locations: one crudTable as the view's primary table. Like Settings,
+// a doc change refreshes the rows unless an inline editor still has focus.
+function mountCrudView(el, ctx, o) {
+  const store = ctx.store;
+  const root = h('div', { class: 'adm adm-coll', 'data-coll-view': o.coll });
+  el.appendChild(root);
+  const table = o.table();
+  root.appendChild(h('div', { class: 'adm-coll-head' }, [h('h2', null, o.title), h('p', { class: 'muted adm-coll-lede' }, o.lede)]));
+  root.appendChild(table.el);
+  let pending = false;
+  let destroyed = false;
+  function editing() {
+    const a = document.activeElement;
+    return !!(a && root.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest('.dt-table'));
+  }
+  function onDoc() {
+    if (editing()) { pending = true; return; }
+    table.refresh();
+  }
+  root.addEventListener('focusout', function () {
+    setTimeout(function () {
+      if (destroyed || !pending || editing()) return;
+      pending = false;
+      table.refresh();
+    }, 0);
+  });
+  store.addEventListener('doc', onDoc);
+  return {
+    route: function (r) {
+      table.dt.readUrl();
+      table.dt.setHighlight((r && r.query && r.query.hl) || null);
+    },
+    destroy: function () { destroyed = true; store.removeEventListener('doc', onDoc); table.dt.destroy(); el.innerHTML = ''; },
+  };
+}
+
+export function mountSystems(el, ctx) {
+  const store = ctx.store;
+  const vocab = ctx.vocab || {};
+  return mountCrudView(el, ctx, {
+    coll: 'systems', title: 'Systems',
+    lede: 'Groups of devices in a room, such as Main audio or Stream video. A device picks its system in the inspector; the patch view filters by system.',
+    table: function () {
+      const discOpts = Object.keys(vocab.disciplines || {}).map(function (k) { return [k, vocab.disciplines[k].label]; });
+      return crudTable(ctx, 'systems', [{ key: 'name', label: 'Name', required: true }, { key: 'room', label: 'Room', options: pairsOf(ctx, 'rooms'), required: true }, { key: 'discipline', label: 'Discipline', options: discOpts, required: true }], {
+        caption: 'Systems', primary: true, empty: 'No systems yet. Name one below to add it to the current room.',
+        create: function (n) { const room = store.room && store.room !== '*' ? store.room : ((store.doc.rooms || [])[0] || {}).id; if (!room) { ctx.toast('Add a room first', 'warn'); return null; } return { id: newId(null, idsOf(ctx, 'systems'), n), name: n, room: room, discipline: 'audio' }; },
+      });
+    },
+  });
+}
+
+export function mountLocations(el, ctx) {
+  const vocab = ctx.vocab || {};
+  return mountCrudView(el, ctx, {
+    coll: 'locations', title: 'Locations',
+    lede: 'Where gear lives: booths, stages, rack rooms, storage and cases. Devices and racks pick a location in the inspector; Inventory groups by it.',
+    table: function () {
+      return crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: pairsOf(ctx, 'venues'), empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: pairsOf(ctx, 'rooms'), empty: '\u2014' }, { key: 'parent', label: 'Inside', options: pairsOf(ctx, 'locations'), empty: '\u2014', hideOnMobile: true }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
+        caption: 'Locations', primary: true, empty: 'No locations yet. Name one below to add it.',
+        create: function (n) { return { id: newId(null, idsOf(ctx, 'locations'), n), name: n, kind: 'other' }; },
+      });
+    },
+  });
+}
+
 const SETTINGS_TABS = [
-  ['project', 'Project'], ['rooms', 'Venues & rooms'], ['systems', 'Systems'], ['locations', 'Locations'], ['networks', 'Networks'],
+  ['project', 'Project'], ['rooms', 'Venues & rooms'], ['networks', 'Networks'],
   ['templates', 'Templates'], ['users', 'Users'], ['invites', 'Invites'], ['backups', 'Backups'], ['sharing', 'Sharing'], ['suggestions', 'Suggestions'],
   ['assistant', 'Assistant'], ['offline', 'Offline'], ['trash', 'Trash'],
 ];
@@ -1245,24 +1316,9 @@ export function mountSettings(el, ctx) {
         return n ? 'Move its ' + n + ' devices first (Inventory view)' : '';
       },
     });
-    return crudPanel([venues, rooms], [h('h3', null, 'Venues'), venues.el, h('h3', null, 'Rooms'), rooms.el]);
-  }
-
-  function systemsPanel() {
-    const discOpts = Object.keys(vocab.disciplines || {}).map(function (k) { return [k, vocab.disciplines[k].label]; });
-    const systems = crudTable(ctx, 'systems', [{ key: 'name', label: 'Name', required: true }, { key: 'room', label: 'Room', options: roomOpts, required: true }, { key: 'discipline', label: 'Discipline', options: discOpts, required: true }], {
-      caption: 'Systems', primary: true,
-      create: function (n) { const room = store.room && store.room !== '*' ? store.room : ((store.doc.rooms || [])[0] || {}).id; if (!room) { ctx.toast('Add a room first', 'warn'); return null; } return { id: newId(null, ids('systems'), n), name: n, room: room, discipline: 'audio' }; },
-    });
-    return crudPanel([systems], [h('h3', null, 'Systems'), systems.el]);
-  }
-
-  function locationsPanel() {
-    const locations = crudTable(ctx, 'locations', [{ key: 'name', label: 'Name', required: true }, { key: 'kind', label: 'Kind', options: vocab.location_kinds || ['booth', 'stage', 'rack_room', 'storage', 'catwalk', 'closet', 'other'] }, { key: 'venue', label: 'Venue', options: venueOpts, empty: '\u2014', hideOnMobile: true }, { key: 'room', label: 'Room', options: roomOpts, empty: '\u2014' }, { key: 'parent', label: 'Inside', options: function () { return (store.doc.locations || []).map(function (l) { return [l.id, l.name || l.id]; }); }, empty: '\u2014', hideOnMobile: true }, { key: 'temporary', label: 'Temporary', type: 'check', hideOnMobile: true }, { key: 'due', label: 'Due back', type: 'date', hideOnMobile: true }], {
-      caption: 'Locations', primary: true,
-      create: function (n) { return { id: newId(null, ids('locations'), n), name: n, kind: 'other' }; },
-    });
-    return crudPanel([locations], [h('h3', null, 'Locations'), locations.el]);
+    const movedLink = function (view, label) { return h('a', { href: ctx.routeHref ? ctx.routeHref({ view: view, query: {} }) : '#', 'data-moved': view }, label); };
+    const moved = h('p', { class: 'muted adm-moved' }, ['Systems and locations are under ', movedLink('systems', 'Rooms \u203a Systems'), ' and ', movedLink('locations', 'Rooms \u203a Locations'), '.']);
+    return crudPanel([venues, rooms], [h('h3', null, 'Venues'), venues.el, h('h3', null, 'Rooms'), rooms.el, moved]);
   }
 
   function networksPanel() {
@@ -2144,7 +2200,7 @@ export function mountSettings(el, ctx) {
     ], tables: [] };
   }
 
-  const PANELS = { project: projectPanel, rooms: roomsPanel, systems: systemsPanel, locations: locationsPanel, networks: networksPanel, templates: templatesPanel, users: usersPanel, invites: invitesPanel, backups: backupsPanel, sharing: sharingPanel, suggestions: suggestionsPanel, assistant: assistantPanel, offline: offlinePanel, trash: trashPanel };
+  const PANELS = { project: projectPanel, rooms: roomsPanel, networks: networksPanel, templates: templatesPanel, users: usersPanel, invites: invitesPanel, backups: backupsPanel, sharing: sharingPanel, suggestions: suggestionsPanel, assistant: assistantPanel, offline: offlinePanel, trash: trashPanel };
 
   function clearPanel() {
     if (cur) cur.tables.forEach(function (t) { t.destroy(); });

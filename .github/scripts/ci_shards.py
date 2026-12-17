@@ -36,7 +36,7 @@ UI_SECONDS = {
     "test_ui_photo_import": 16, "test_ui_proom": 48, "test_ui_pt": 29, "test_ui_pt_knox": 19,
     "test_ui_pv": 36, "test_ui_pv_frames": 36, "test_ui_rack_export": 5, "test_ui_rack_palette": 12,
     "test_ui_rk": 47, "test_ui_rk_elev": 72, "test_ui_rk_landing": 68, "test_ui_rk_page": 35,
-    "test_ui_rk_regress": 59, "test_ui_router": 13, "test_ui_scenes": 42, "test_ui_sch": 64,
+    "test_ui_rk_regress": 59, "test_ui_rooms_nav": 24, "test_ui_router": 13, "test_ui_scenes": 42, "test_ui_sch": 64,
     "test_ui_search": 8, "test_ui_shelf": 12, "test_ui_shell": 53, "test_ui_sop": 16,
     "test_ui_states_admin": 55, "test_ui_states_canvas": 81, "test_ui_states_entity": 70,
     "test_ui_states_lists": 54, "test_ui_states_shell": 57, "test_ui_swap": 9, "test_ui_tour": 12,

@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 
 P = "#/campus-demo/main/"
 SIZES3 = ("d", "t", "m")
-ALL_TABS = ["project", "rooms", "systems", "locations", "networks", "templates", "users", "invites", "backups", "sharing", "suggestions", "assistant", "offline", "trash"]
+ALL_TABS = ["project", "rooms", "networks", "templates", "users", "invites", "backups", "sharing", "suggestions", "assistant", "offline", "trash"]
 TRASH_ITEMS = {"items": [
     {"name": "chapel-2024", "trashed_at": "2026-10-27T09:12:00Z", "trashed_by": "admin", "rooms": 1, "devices": 18},
     {"name": "old-broadcast", "trashed_at": "2026-10-21T16:40:00Z", "trashed_by": "jordan", "rooms": 2, "devices": 41},
@@ -179,11 +179,11 @@ class AdmUi(UiCase):
             self.assertEqual(selected_tab(pg), "project")
 
     def test_tab_keyboard_moves_focus(self):
-        with self.open(P + "settings/systems", "d") as pg:
+        with self.open(P + "settings/rooms", "d") as pg:
             self.view(pg, "adm-settings")
-            pg.js("document.querySelector('.adm-tab[data-tab=systems]').focus()")
+            pg.js("document.querySelector('.adm-tab[data-tab=rooms]').focus()")
             pg.press("ArrowRight")
-            self.assertEqual(pg.js("document.activeElement.getAttribute('data-tab')"), "locations")
+            self.assertEqual(pg.js("document.activeElement.getAttribute('data-tab')"), "networks")
             pg.press("Home")
             self.assertEqual(pg.js("document.activeElement.getAttribute('data-tab')"), "project")
             pg.press("Enter")

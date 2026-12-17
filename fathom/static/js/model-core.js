@@ -94,6 +94,16 @@ export function newId(prefix, taken, base) {
   return id;
 }
 
+// A new location named `name` (kind `other`; in `room` unless it is empty or '*'). -> {ops, id}
+export function newLocationOps(doc, name, room) {
+  const text = String(name == null ? '' : name).trim();
+  if (!text) return { ops: [], id: '' };
+  const id = newId(null, (doc && doc.locations) || [], text);
+  const value = { id: id, name: text, kind: 'other' };
+  if (room && room !== '*') value.room = String(room);
+  return { ops: [{ op: 'put', coll: 'locations', id: id, value: value }], id: id };
+}
+
 export function portRef(device, port) {
   return port ? device + ':' + port : String(device);
 }

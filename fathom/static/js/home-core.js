@@ -4,12 +4,12 @@
 
 export const SECTION_COPY = {
   patch: 'Wire devices port to port and trace signal paths.',
-  rooms: 'Floor plans, racks and room overviews.',
+  rooms: 'Room overviews, locations, systems, racks and floor plans.',
   devices: 'Every device, its ports, network and inventory record.',
   schedules: 'Cable, IP, DMX and parts lists, and printable builds.',
   sop: 'Step-by-step procedures for volunteers.',
   data: 'Imports, network discovery, history and raw JSON.',
-  settings: 'Project, rooms, systems, networks, users and sharing.',
+  settings: 'Project, venues and rooms, networks, users and sharing.',
 };
 
 export const RECENT_TYPES = ['device', 'room', 'rack', 'page'];

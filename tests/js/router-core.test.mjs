@@ -321,6 +321,28 @@ T('8. BP and layoutFor thresholds (D3)', () => {
   assert.equal(layoutFor(1280), 'lg');
 });
 
+T('9. movedRoute: Settings › Locations / Systems live in the Rooms section', () => {
+  const movedRoute = fn('movedRoute');
+  const parseRoute = fn('parseRoute');
+  const buildRoute = fn('buildRoute');
+  const navMemory = fn('navMemory');
+  assert.deepEqual(rc.MOVED_TABS, { settings: { locations: 'locations', systems: 'systems' } });
+  assert.equal(buildRoute(movedRoute('#/campus/main/settings/locations')), '#/campus/main/locations');
+  assert.equal(buildRoute(movedRoute(parseRoute('#/campus/*/settings/systems?hl=main-audio&q=au'))), '#/campus/*/systems?hl=main-audio&q=au', 'room and query kept');
+  for (const h of ['#/campus/main/settings', '#/campus/main/settings/rooms', '#/campus/main/settings/networks', '#/campus/main/systems', '#/campus/main/rooms/locations', '']) {
+    assert.equal(movedRoute(h), null, h);
+  }
+  assert.equal(rc.sectionOf('locations'), 'rooms');
+  assert.equal(rc.sectionOf('systems'), 'rooms');
+  assert.equal(rc.canSee('systems', 'viewer'), true);
+
+  const nav = navMemory(memStore());
+  nav.remember('campus', '#/campus/main/settings/systems');
+  assert.equal(nav.target('campus', 'settings', parseRoute('#/campus/main/patch'), 'admin'), '#/campus/main/settings', 'a moved tab is not remembered for Settings');
+  nav.remember('campus', '#/campus/main/locations?hl=booth');
+  assert.equal(nav.target('campus', 'rooms', parseRoute('#/campus/main/patch'), 'admin'), '#/campus/main/locations?hl=booth', 'Rooms section remembers its sub-tab');
+});
+
 test('dom.js imports in Node and exports h, esc, on', { skip: dm.skip }, () => {
   if (dm.error) throw dm.error;
   for (const k of ['h', 'esc', 'on']) assert.equal(typeof dm.mod[k], 'function', k);

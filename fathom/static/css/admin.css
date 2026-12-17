@@ -1,4 +1,4 @@
-/* admin.css: Imports, History, Builds and Settings (docs/ui-audit.md B.3 ADM). Loaded after
+/* admin.css: Imports, History, Builds, Settings, Rooms › Locations and Systems (docs/ui-audit.md B.3 ADM). Loaded after
    datatable.css; colours, type and the base .adm/.adm-card rules stay in app.css. */
 
 .adm{min-width:0}
@@ -13,6 +13,12 @@
 .adm-tab:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .adm-panel{min-width:0}
 .adm-panel>h3:first-child{margin-top:4px}
+.adm-moved{margin-top:12px;font-size:12.5px}
+
+/* ---- Rooms › Locations / Systems (views over one collection) */
+.adm-coll-head{margin-bottom:8px}
+.adm-coll-head h2{margin:0 0 4px}
+.adm-coll-lede{margin:0;font-size:12.5px;max-width:70ch}
 
 /* ---- settings card grid: two columns from md up, one at sm */
 .adm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}

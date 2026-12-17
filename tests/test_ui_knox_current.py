@@ -1,5 +1,5 @@
 """Knox parity, second pass, in the app: inventory tiles / location chips / qty, Settings › Project
-*Duplicate project*, Settings › Locations temporary and due, the inspector *Clock & network*
+*Duplicate project*, Rooms › Locations temporary and due, the inspector *Clock & network*
 section and right-angle patch wires.
 
 Runs against the real app on a ``tests/_ui.py`` server (``campus-demo`` sample). Skips without
@@ -66,7 +66,7 @@ class KnoxCurrentUi(UiCase):
     def test_temporary_location_due_chip(self):
         doc = api(self.base, "GET", "/api/v2/projects/campus-demo")
         loc = doc["doc"]["locations"][0]["id"]
-        with self.open(P + "settings/locations", "d") as pg:
+        with self.open(P + "locations", "d") as pg:
             pg.wait_for("!!document.querySelector('.adm-crud[data-coll=locations] tr.dt-row')")
             pg.js("""(function (tr) { var c = tr.querySelector('td[data-col=temporary] input'); c.checked = true; c.dispatchEvent(new Event('change', {bubbles: true})); })(
               document.querySelector('.adm-crud[data-coll=locations] tr.dt-row[data-id=%s]') || document.querySelectorAll('.adm-crud[data-coll=locations] tr.dt-row')[0])""" % json.dumps(loc))

@@ -14,8 +14,9 @@ import { selToString } from './router-core.js';
 import {
   devicePorts, portLabel, deviceTitle, disciplineOf, mediumInfo, setPortsOps, deleteDeviceOps, duplicateDeviceOps,
   connectOps, disconnectOps, repatchOps, expandPortGroups, newId, slug, formatLength, parseLength, deepClone,
-  normalizeMac, conditionsOf, containerDevices, containerContents, deepEqual,
+  normalizeMac, conditionsOf, containerDevices, containerContents, deepEqual, newLocationOps,
 } from './model-core.js';
+import { newSystemOps } from './patch-frames-core.js';
 import { formatShortCode } from './search-core.js';
 import { duplicateHints, fetchDuplicates, openMergeDialog } from './merge-ui.js';
 import { openSwapDialog } from './swap-ui.js';
@@ -45,6 +46,7 @@ const SUGGEST = {
 const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 const CHANNEL_COLORS = ['Off', 'Blue', 'Orange', 'Yellow', 'Purple', 'Cyan', 'Magenta', 'Red', 'Green', 'Pink', 'White'];
 const STATE_KEY = 'fathom.ui.inspector';
+const NEW_OPTION = '__new__';
 const GLYPH = { device: '\u25EB', port: '\u25CB', cable: '\u223F', rack: '\u2261', floorplan: '\u25A6', marker: '\u25A6', bundle: '\u223F', room: '\u25A3', channel: '\u25CF' };
 const KIND_NAME = { device: 'Device', port: 'Port', cable: 'Cable', rack: 'Rack', floorplan: 'Floor plan', marker: 'Marker', bundle: 'Bundle', room: 'Room', channel: 'Channel' };
 // Index chip labels; other sections use their title without the count.
@@ -229,10 +231,17 @@ export function mountInspector(el, ctx) {
     if (opts.empty !== undefined) sel.appendChild(h('option', { value: '' }, opts.empty));
     if (curStr && !vals.some(function (v) { return String(v[0]) === curStr; })) sel.appendChild(h('option', { value: curStr }, curStr + ' (unknown)'));
     vals.forEach(function (v) { sel.appendChild(h('option', { value: String(v[0]) }, v[1])); });
+    if (opts.create && !ro()) sel.appendChild(h('option', { value: NEW_OPTION, 'data-create': '' }, opts.create.label));
     sel.value = curStr || (opts.empty !== undefined ? '' : (opts.default || (vals[0] ? String(vals[0][0]) : '')));
     sel.addEventListener('change', function () {
       const e = find(store.doc[coll], id);
       if (!e) return;
+      if (opts.create && sel.value === NEW_OPTION) {
+        const before = getPath(e, path);
+        sel.value = before === undefined || before === null ? '' : String(before);
+        opts.create.run(e);
+        return;
+      }
       let v = sel.value === '' ? null : sel.value;
       if (opts.defaultValue !== undefined && v === opts.defaultValue) v = null;
       if (opts.number && v !== null) v = Number(v);
@@ -448,6 +457,67 @@ export function mountInspector(el, ctx) {
     return out;
   }
 
+  // Room, System and Location pickers: editors get a "Manage" link to the place the items are
+  // made and, for systems and locations, an inline "New …" entry; an empty list says so.
+  const PICKS = {
+    room: { label: 'Room', coll: 'rooms', many: 'rooms', where: 'Settings \u203a Venues & rooms', route: { view: 'settings', tab: 'rooms' } },
+    system: { label: 'System', coll: 'systems', many: 'systems', where: 'Rooms \u203a Systems', route: { view: 'systems' }, create: 'New system\u2026' },
+    location: { label: 'Location', coll: 'locations', many: 'locations', where: 'Rooms \u203a Locations', route: { view: 'locations' }, create: 'New location\u2026' },
+  };
+  function manageHref(p, hl) {
+    if (typeof ctx.routeHref !== 'function' || !routed()) return null;
+    const href = ctx.routeHref(Object.assign({ query: hl ? { hl: hl } : {} }, p.route));
+    return href && href !== '#' ? href : null;
+  }
+  function roomForNew(e) {
+    if (e.room && find(store.doc.rooms, e.room)) return e.room;
+    if (store.room && store.room !== '*' && find(store.doc.rooms, store.room)) return store.room;
+    return ((store.doc.rooms || [])[0] || {}).id || '';
+  }
+  function createPicked(key, coll, e) {
+    const p = PICKS[key];
+    const room = roomForNew(e);
+    if (key === 'system' && !room) { ctx.toast('Add a room first', 'warn'); return; }
+    const where = key === 'system' ? ' in ' + ((find(store.doc.rooms, room) || {}).name || room) : '';
+    ctx.prompt('Name of the new ' + key + where + '. ' + (e.name || e.id) + ' moves into it.', '', { title: p.create.replace('\u2026', ''), ok: 'Add ' + key }).then(function (name) {
+      const text = String(name == null ? '' : name).trim();
+      if (!text) return;
+      const cur = find(store.doc[coll], e.id);
+      if (!cur) return;
+      const r = key === 'system' ? newSystemOps(store.doc, room, text, { discipline: disciplineOf(cur, vocab) }) : newLocationOps(store.doc, text, cur.room || room);
+      if (!r.id) return;
+      const value = {};
+      value[key] = r.id;
+      commit(r.ops.concat([{ op: 'merge', coll: coll, id: e.id, value: value }]), 'New ' + key + ' ' + text + ' \u00b7 ' + (cur.name || e.id));
+      render();
+      const again = root.querySelector('[data-pick=' + key + '] select');
+      if (again) again.focus();
+    });
+  }
+  function pickRow(key, coll, id, opts) {
+    const p = PICKS[key];
+    const ent = find(store.doc[coll], id) || {};
+    const items = key === 'room' ? roomOptions(false) : (store.doc[p.coll] || []).map(function (x) { return [x.id, x.name || x.id]; });
+    const o = Object.assign({}, opts);
+    if (!items.length && !(key === 'room' && coll === 'devices')) o.empty = 'No ' + p.many + ' yet';
+    if (p.create) o.create = { label: p.create, run: function (e) { createPicked(key, coll, e); } };
+    const sel = boundSelect(coll, id, [key], items, o);
+    const hint = !items.length && !ro()
+      ? h('div', { class: 'ins-pick-hint', 'data-hint': key }, p.create ? 'Pick \u201c' + p.create + '\u201d to add one.' : 'Rooms are added in ' + p.where + '.')
+      : null;
+    const row = fieldRow(p.label, sel, hint);
+    row.setAttribute('data-pick', key);
+    const href = ro() ? null : manageHref(p, ent[key]);
+    if (href) {
+      const lab = row.firstChild;
+      const cell = h('div', { class: 'ins-pick-label' });
+      row.replaceChild(cell, lab);
+      cell.appendChild(lab);
+      cell.appendChild(h('a', { class: 'ins-manage', href: href, 'data-manage': key, title: 'Add and edit ' + p.many + ' in ' + p.where, 'aria-label': 'Manage ' + p.many + ' in ' + p.where }, 'Manage'));
+    }
+    return row;
+  }
+
   // .ins-head: kind glyph and label, `extra`, "Open page", close; title; status pill and subtitle;
   // then `badges` (div.ins-badges, review badges on their own wrapping row).
   function head(kindLabel, color, title, sub, opts) {
@@ -539,9 +609,9 @@ export function mountInspector(el, ctx) {
       fieldRow('Manufacturer', bound('devices', id, ['manufacturer'])),
       fieldRow('Model', bound('devices', id, ['model'])),
       fieldRow('Code', bound('devices', id, ['code'], { placeholder: 'label code, e.g. FOH' })),
-      fieldRow('Room', boundSelect('devices', id, ['room'], roomOptions(false), { empty: 'Shared inventory', label: 'Move room' })),
-      fieldRow('System', boundSelect('devices', id, ['system'], (store.doc.systems || []).map(function (s) { return [s.id, s.name || s.id]; }), { empty: '\u2014' })),
-      fieldRow('Location', boundSelect('devices', id, ['location'], (store.doc.locations || []).map(function (s) { return [s.id, s.name || s.id]; }), { empty: '\u2014' })),
+      pickRow('room', 'devices', id, { empty: 'Shared inventory', label: 'Move room' }),
+      pickRow('system', 'devices', id, { empty: '\u2014' }),
+      pickRow('location', 'devices', id, { empty: '\u2014' }),
       fieldRow('Status', boundSelect('devices', id, ['status'], (vocab.statuses || ['installed', 'planned', 'spare', 'retired']), { defaultValue: 'installed', default: 'installed', label: 'Set status' })),
       fieldRow('Subtitle', bound('devices', id, ['sub'])),
       fieldRow('Brand badge', boundSelect('devices', id, ['brand'], Object.keys(vocab.brands || {}).map(function (k) { return [k, (vocab.brands[k].text || k)]; }), { empty: 'None' })),
@@ -1624,8 +1694,8 @@ export function mountInspector(el, ctx) {
     root.appendChild(head('Rack', 'var(--accent)', r.name || r.id, (r.units || '?') + 'U', { page: { view: 'racks', id: r.id } }));
     root.appendChild(section('fields', 'Rack', [
       fieldRow('Name', bound('racks', r.id, ['name'])),
-      fieldRow('Room', boundSelect('racks', r.id, ['room'], roomOptions(false), { empty: '\u2014' })),
-      fieldRow('Location', boundSelect('racks', r.id, ['location'], (store.doc.locations || []).map(function (l) { return [l.id, l.name || l.id]; }), { empty: '\u2014' })),
+      pickRow('room', 'racks', r.id, { empty: '\u2014' }),
+      pickRow('location', 'racks', r.id, { empty: '\u2014' }),
       fieldRow('Units', bound('racks', r.id, ['units'], { inputmode: 'numeric', number: true })),
       fieldRow('Numbering', boundSelect('racks', r.id, ['numbering'], ['bottom_up', 'top_down'], { defaultValue: 'bottom_up', default: 'bottom_up' })),
       fieldRow('Notes', bound('racks', r.id, ['notes'], { multiline: true })),

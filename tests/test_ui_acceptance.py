@@ -30,7 +30,7 @@ CAMPUS = "#/campus-demo/main/"
 SIZES = ("d", "t", "m")
 
 SCHEDULE_KINDS = ["cables", "ip", "dmx", "bom", "patch", "racks"]  # labels is a sheet (D9)
-SETTINGS_TABS = ["project", "rooms", "systems", "locations", "networks", "templates", "users", "invites", "backups", "sharing", "suggestions", "assistant", "offline", "trash"]
+SETTINGS_TABS = ["project", "rooms", "networks", "templates", "users", "invites", "backups", "sharing", "suggestions", "assistant", "offline", "trash"]
 DISCOVERY_TABS = ["new", "matches", "connections", "networks", "unresolved", "changes", "runs"]
 DEVICE_TABS = ["overview", "ports", "cables", "network", "inventory", "procedures", "files"]
 ROOM_TABS = ["overview", "devices", "cables", "racks", "plans", "procedures"]
@@ -525,7 +525,7 @@ class AcceptanceViewer(UiCase):
     })(%s)"""
 
     ROUTES = ["home", "patch", "table", "plan", "racks", "racks/rk-foh/elevation", "inventory", "schedules/cables", "schedules/ip",
-              "devices", "devices/foh-cl5/overview", "devices/foh-cl5/ports", "rooms", "rooms/main/overview", "imports",
+              "devices", "devices/foh-cl5/overview", "devices/foh-cl5/ports", "rooms", "rooms/main/overview", "locations", "systems", "imports",
               "discovery", "history", "builds", "settings", "settings/networks", "settings/templates", "sop",
               "inventory?sel=device:foh-cl5&sec=inventory", "schedules/cables?sel=cable:c-0001", "patch?sel=port:rio-sl:analog-in-9"]
 
