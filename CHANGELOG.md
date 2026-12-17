@@ -58,6 +58,13 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   writer). Scanning a label with a phone's camera opens `/t/<tag>`, which lands on quick actions:
   check out to yourself or a recent borrower in two taps, check in, report damage. `/assets`
   gains **Scan** for handheld scanners, typed codes and, where the browser supports it, the camera.
+- **Import and export** (FR-AIM-82, 83): `/assets` › **Import** brings in assets, stock items,
+  locations and library models from CSV, TSV or XLSX: upload, check the suggested column mapping,
+  preview every row (new, update, unchanged, problem; nothing saved), then import the valid rows in
+  one write and download the problem rows as `errors.csv`. Dates, money, and names or paths of
+  categories, locations, people and picklist values are understood; re-importing a file changes
+  nothing. **Export** on the asset (with its filters), stock and people lists downloads CSV or XLSX
+  (stdlib writer) that imports back as updates; financial columns need financial access.
 
 ## 0.3.2
 

@@ -6,6 +6,7 @@ import {
   uploadKinds, fileSize, isImage, txEffects, txLine, lowOnly, qty,
   addRecent, matchPerson, checkoutBody, addDays, RECENT_PEOPLE_MAX,
   codeFromScan, labelsUrl, quickActions,
+  importMapping, importSummary, importDetail, exportUrl, VIEWS,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -206,4 +207,27 @@ test('quickActions follows itemActions: check out, check in, report damage', () 
   assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service' }, caps), ['checkout', 'damage']);
   assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service', assignment: { to: 'A' } }, caps), ['checkin', 'damage']);
   assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service' }, ['view']), []);
+});
+
+test('import: mapping drops skipped columns and keeps the first column per field', () => {
+  assert.deepEqual(importMapping({ 2: 'name', 0: 'asset_tag', 1: '', 3: 'name', 10: 'serial' }), { 0: 'asset_tag', 2: 'name', 10: 'serial' });
+  assert.deepEqual(importMapping(null), {});
+});
+
+test('import: summary and row detail lines', () => {
+  assert.equal(importSummary({ create: 495, update: 1, skip: 0, error: 5 }), '495 new \u00B7 1 update \u00B7 5 problems');
+  assert.equal(importSummary({ skip: 3, error: 1 }), '3 unchanged \u00B7 1 problem');
+  assert.equal(importSummary({}), 'No rows');
+  assert.equal(importDetail({ messages: [{ field: 'Purchased', message: 'not a date' }, { field: '', message: 'tag is taken' }] }), 'Purchased: not a date; tag is taken');
+  assert.equal(importDetail({ changes: ['purchase_date', 'name'] }), 'Changes purchase date, name');
+  assert.equal(importDetail({}), '');
+});
+
+test('export: URL keeps filters, drops paging, and import is an edit-only view', () => {
+  assert.equal(exportUrl('assets', 'xlsx', { q: 'shure mic', 'f.status': 'checked_out', page: 3, size: 50, archived: '' }),
+    'api/v2/shelf/export/assets.xlsx?f.status=checked_out&q=shure%20mic');
+  assert.equal(exportUrl('people', 'csv', {}), 'api/v2/shelf/export/people.csv');
+  assert.equal(VIEWS.filter((v) => v.key === 'import')[0].cap, 'edit');
+  assert.equal(parseHash('#/import').view, 'import');
+  assert.equal(eventLine({ action: 'created', via: 'import', by: 'pat' }).detail, 'imported');
 });

@@ -174,6 +174,9 @@ SPEC_ROLES = {
     # labels and scan (FR-AIM-90, 91)
     ("GET", "/t/{}"): "inv:view", ("GET", "/api/v2/shelf/resolve"): "inv:view",
     ("GET", "/api/v2/shelf/labels/presets"): "inv:view", ("GET", "/api/v2/shelf/labels"): "inv:view",
+    ("POST", "/api/v2/shelf/import/inspect"): "inv:edit", ("POST", "/api/v2/shelf/import/preview"): "inv:edit",
+    ("POST", "/api/v2/shelf/import/apply"): "inv:edit", ("GET", "/api/v2/shelf/import/{}/errors.csv"): "inv:edit",
+    ("GET", "/api/v2/shelf/export/{}.{}"): "inv:view",
     # stock (FR-AIM-40..45)
     ("GET", "/api/v2/shelf/stock"): "inv:view", ("POST", "/api/v2/shelf/stock"): "inv:edit",
     ("GET", "/api/v2/shelf/stock/reorder"): "inv:financial", ("GET", "/api/v2/shelf/stock/{}"): "inv:view",
@@ -194,7 +197,8 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "fid": "f-00000000",  # gallery folders
                "item": "it-00000000",  # equipment shelf
                "cat": "audio", "pick": "funding_source", "rec_kind": "vendors", "rec_id": "vn-00000000",  # inventory catalog
-               "person": "pe-00000000", "stock": "sk-00000000"}  # people
+               "person": "pe-00000000", "stock": "sk-00000000",
+               "imp": "im-0000000000", "ent": "assets", "ext": "csv"}  # people
 DISCOVERY_FIXTURES = str(Path(__file__).parent / "fixtures" / "discovery")
 
 

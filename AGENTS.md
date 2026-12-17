@@ -128,6 +128,13 @@ components) and §6.14 (storage keys).
  `assets-scan.js`. `test_asset_labels` decodes every preset with `zbarimg`
  when it and `pdftoppm` are installed (`apt install zbar-tools`). Only
  `assets-scan.js` may use the camera (`tests/js/desktop-core.test.mjs`).
+ Import and export (FR-AIM-82, 83): `fathom/inventory_io.py` (field
+ tables, name lookups, preview / apply over an upload kept 24 h in
+ `<data>/inventory/.imports/`) and `fathom/xlsx.py` (stdlib XLSX writer);
+ UI in `assets-io.js`. Preview and apply share one code path, so keep row
+ validation in the module's `_run_*` functions, never in the route. A new
+ asset or stock field also gets an `ASSET_FIELDS` / `STOCK_FIELDS` entry.
+ API suite `test_inventory_io`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via
@@ -162,7 +169,8 @@ components) and §6.14 (storage keys).
   44 px targets under `(pointer: coarse)`.
 - **Every list uses `datatable.js`** (`createTable`, `openTableDialog`).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
-  inspector editor grids, the documentation-import selection grids, picker
+  inspector editor grids, the documentation-import selection grids, the
+  inventory import mapping grid `#as-imp-map`, picker
  dialogs (including the rack palette list and the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer

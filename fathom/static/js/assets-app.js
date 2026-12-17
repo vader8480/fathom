@@ -12,6 +12,7 @@ import {
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
+import { exportButton, viewImport } from './assets-io.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -203,6 +204,7 @@ function renderNav() {
   const nav = $('as-nav');
   nav.innerHTML = '';
   VIEWS.forEach(function (v) {
+    if (v.cap && !can(v.cap)) return;
     const cur = S.route && S.route.view === v.key;
     nav.appendChild(h('a', { href: buildHash({ view: v.key }), class: 'as-nav-a' + (cur ? ' on' : ''), 'aria-current': cur ? 'page' : null, 'data-view': v.key }, v.label));
   });
@@ -236,6 +238,7 @@ function onHash() {
   else if (r.view === 'me') p = viewMine(main);
   else if (r.view === 'catalog') p = viewCatalog(main, r);
   else if (r.view === 'scan') p = viewScan(main, r, scanUi());
+  else if (r.view === 'import') p = can('edit') ? viewImport(main, r, stockUi()) : Promise.resolve(main.appendChild(errorCard({ message: 'Importing needs edit access to the inventory.' })));
   else p = viewDashboard(main);
   Promise.resolve(p).then(markRendered, function (e) {
     main.innerHTML = '';
@@ -254,6 +257,7 @@ function stockUi() {
     S: S, can: can, head: head, navigate: navigate, onHash: onHash, toast: toast, errMsg: errMsg, dl: dl, dialog: dialog, field: field,
     select: select, blank: blank, locationOptions: locationOptions, picklist: picklist, recordOptions: recordOptions, money: money, recordLabel: recordLabel,
     labels: function (items, stock) { labelsDialog(items, stock, stockUi()); },
+    exportButton: function (entity, noun, getQuery) { return exportButton(entity, noun, getQuery, stockUi()); },
   };
 }
 
@@ -342,6 +346,7 @@ function viewAssets(main, r) {
   archived.checked = r.query.archived === '1';
   const actions = [h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')])];
   if (can('edit')) actions.unshift(h('button', { type: 'button', class: 'primary', id: 'as-new', onclick: function () { newAsset(); } }, 'New asset'));
+  actions.push(exportButton('assets', 'assets', function () { return itemsQuery(table.getState(), { archived: archived.checked ? '1' : '' }); }, stockUi()));
   main.appendChild(head('Assets', null, null));
   const host = h('div', { class: 'as-tablehost' });
   main.appendChild(host);
@@ -897,6 +902,7 @@ function viewPeople(main) {
   const archived = h('input', { type: 'checkbox', id: 'as-people-archived' });
   const actions = [h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')])];
   if (can('circulate')) actions.unshift(h('button', { type: 'button', class: 'primary', id: 'as-add-person', onclick: function () { personDialog(null, load); } }, 'Add a person'));
+  actions.push(exportButton('people', 'people', function () { return { archived: archived.checked ? '1' : '' }; }, stockUi()));
   main.appendChild(head('People', 'Borrowers and assignees. A person may have a Fathom login or not.', null));
   const host = h('div', { class: 'as-tablehost' });
   main.appendChild(host);
