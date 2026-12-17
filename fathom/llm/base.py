@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 FINISH_VALUES = ("stop", "tool_calls", "length", "other")
+PROBE_MAX_TOKENS = 16  # OpenAI Responses rejects max_output_tokens below 16
 MAX_IMAGE_REQUEST = 16 * 1024 * 1024  # request body cap when a message carries images (base64 inflates them by a third)
 
 
@@ -209,12 +210,13 @@ class Provider:
         raise LLMError("%s does not list models" % (self.label or self.id), code="not_supported")
 
     def test_connection(self, model: str = "", timeout: Optional[float] = None) -> Dict[str, Any]:
-        """``{"ok", "model", "latency_ms", "detail"}``: a 1-token chat ("Say OK"); never raises."""
+        """``{"ok", "model", "latency_ms", "detail"}``: a short chat ("Say OK"); never raises."""
         use_model = (model or self.model or "").strip()
         t0 = time.monotonic()
         try:
             if use_model:
-                reply = self.chat([Message("user", "Say OK")], model=use_model, max_tokens=5, temperature=0.0, timeout=timeout)
+                reply = self.chat([Message("user", "Say OK")], model=use_model, max_tokens=PROBE_MAX_TOKENS, temperature=0.0,
+                                  timeout=timeout)
                 detail = (reply.text or "").strip() or ("finish=%s" % reply.finish)
             elif self.lists_models:
                 models = self.list_models()
