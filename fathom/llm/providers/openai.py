@@ -3,15 +3,30 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from .. import http
 from ..base import LLMError, Message, Reply, ToolCall, ToolSpec, arguments_string, as_message, as_tool, norm_finish, parse_arguments
 from .openai_compat import ChatCompletions
 
 # Reasoning models reject ``temperature`` (and only accept ``max_completion_tokens``).
-_NO_TEMPERATURE_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+_NO_TEMPERATURE_PREFIXES = ("o1", "o3", "o4", "gpt-5", "codex")
+# Models outside the prefix list that answered HTTP 400 to ``temperature`` in this process.
+_NO_TEMPERATURE_MODELS: Set[str] = set()
 MIN_OUTPUT_TOKENS = 16  # the Responses API refuses a smaller max_output_tokens with HTTP 400
+
+
+def rejects_temperature(model: str) -> bool:
+    name = (model or "").strip().lower()
+    if name.startswith("ft:"):
+        name = name[3:]
+    return name.startswith(_NO_TEMPERATURE_PREFIXES) or name in _NO_TEMPERATURE_MODELS
+
+
+def is_temperature_rejection(exc: LLMError) -> bool:
+    """OpenAI's 400 for a sampling parameter the model does not take ("Unsupported parameter" / "Unsupported value")."""
+    text = str(exc).lower()
+    return exc.status == 400 and "temperature" in text and ("unsupported" in text or "not supported" in text)
 
 
 def responses_tools(tools: Sequence[ToolSpec]) -> List[Dict[str, Any]]:
@@ -157,24 +172,36 @@ class OpenAIProvider(ChatCompletions):
 
     def build_body(self, messages: Sequence[Message], tools: Sequence[ToolSpec], model: str, temperature: float, max_tokens: int,
                    tool_choice: Any, stream: bool) -> Dict[str, Any]:
-        if model.lower().startswith(_NO_TEMPERATURE_PREFIXES):
+        if rejects_temperature(model):
             temperature = None  # type: ignore[assignment]
         return super().build_body(messages, tools, model, temperature, max_tokens, tool_choice, stream)
 
     def chat(self, messages: Sequence[Any], tools: Sequence[Any] = (), *, model: str = "", temperature: float = 0.2, max_tokens: int = 700,
              tool_choice: Any = "auto", timeout: Optional[float] = None, stream: bool = False,
              on_delta: Optional[Callable[[str], None]] = None) -> Reply:
-        if self.api != "responses":
-            return super().chat(messages, tools, model=model, temperature=temperature, max_tokens=max_tokens, tool_choice=tool_choice,
-                                timeout=timeout, stream=stream, on_delta=on_delta)
         use_model = (model or self.model or "").strip()
+        if temperature is not None and rejects_temperature(use_model):
+            temperature = None  # type: ignore[assignment]
+        try:
+            return self._chat_once(messages, tools, use_model, temperature, max_tokens, tool_choice, timeout, stream, on_delta)
+        except LLMError as exc:
+            if temperature is None or not is_temperature_rejection(exc):
+                raise
+            _NO_TEMPERATURE_MODELS.add(use_model.lower())
+        return self._chat_once(messages, tools, use_model, None, max_tokens, tool_choice, timeout, stream, on_delta)
+
+    def _chat_once(self, messages: Sequence[Any], tools: Sequence[Any], use_model: str, temperature: Optional[float], max_tokens: int,
+                   tool_choice: Any, timeout: Optional[float], stream: bool, on_delta: Optional[Callable[[str], None]]) -> Reply:
+        if self.api != "responses":
+            return super().chat(messages, tools, model=use_model, temperature=temperature, max_tokens=max_tokens,  # type: ignore[arg-type]
+                                tool_choice=tool_choice, timeout=timeout, stream=stream, on_delta=on_delta)
         if not use_model:
             raise LLMError("no model set", code="not_configured")
         msgs = [as_message(m) for m in messages]
         specs = [as_tool(t) for t in tools or ()]
         body: Dict[str, Any] = {"model": use_model, "max_output_tokens": max(int(max_tokens), MIN_OUTPUT_TOKENS), "stream": bool(stream)}
         body.update(responses_input(msgs))
-        if temperature is not None and not use_model.lower().startswith(_NO_TEMPERATURE_PREFIXES):
+        if temperature is not None:
             body["temperature"] = temperature
         if specs:
             body["tools"] = responses_tools(specs)

@@ -370,6 +370,89 @@ class ProviderFixtures(unittest.TestCase):
             self.assertEqual(captured["max_completion_tokens"], 700)
             p.chat(self.msgs(), model="gpt-4o-mini")
             self.assertEqual(captured["temperature"], 0.2)
+            for model in ("ft:gpt-5-mini:acme::abc", "codex-mini-latest", "o4-mini"):
+                p.chat(self.msgs(), model=model)
+                self.assertNotIn("temperature", captured, model)
+
+    def _rejecting_post(self, sent, ok_body, message):
+        def post(url, body, headers, timeout=None, **_):
+            sent.append(dict(body))
+            if "temperature" in body:
+                return 400, {"error": {"message": message, "type": "invalid_request_error", "param": "temperature",
+                                       "code": "unsupported_parameter"}}
+            return 200, ok_body
+        return post
+
+    def test_openai_retries_once_without_temperature(self):
+        """A model outside the prefix list that 400s on ``temperature`` is retried once without it, on both APIs (Test connection too)."""
+        from fathom.llm.providers import openai as openai_mod
+        chat_ok = {"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]}
+        resp_ok = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]}
+        cases = [("openai", "acme-reasoner-1", chat_ok, "Unsupported parameter: 'temperature' is not supported with this model."),
+                 ("openai-responses", "acme-reasoner-2", resp_ok, "Unsupported parameter: 'temperature' is not supported with this model."),
+                 ("openai", "acme-reasoner-3", chat_ok,
+                  "Unsupported value: 'temperature' does not support 0.0 with this model. Only the default (1) value is supported.")]
+        for case, model, ok, message in cases:
+            with self.subTest(case=case, model=model), mock.patch.object(openai_mod, "_NO_TEMPERATURE_MODELS", set()):
+                p, _, _, _ = self.prov(case)
+                sent = []
+                with mock.patch("fathom.llm.http.post_json", self._rejecting_post(sent, ok, message)):
+                    res = p.test_connection(model=model)
+                    self.assertTrue(res["ok"], res)
+                    self.assertEqual(res["detail"], "OK")
+                    self.assertEqual(["temperature" in b for b in sent], [True, False])
+                    sent.clear()
+                    self.assertEqual(p.chat(self.msgs(), model=model).text, "OK")
+                    self.assertEqual(["temperature" in b for b in sent], [False], "the rejection is remembered for the model")
+
+    def test_openai_temperature_retry_is_narrow(self):
+        """Other 400s are not retried, a second rejection is not retried again, and other providers never retry."""
+        from fathom.llm.base import LLMError
+        from fathom.llm.providers import openai as openai_mod
+        with mock.patch.object(openai_mod, "_NO_TEMPERATURE_MODELS", set()):
+            p, _, _, _ = self.prov("openai")
+            sent = []
+
+            def bad_request(url, body, headers, timeout=None, **_):
+                sent.append(dict(body))
+                return 400, {"error": {"message": "Invalid value for 'messages'."}}
+
+            with mock.patch("fathom.llm.http.post_json", bad_request):
+                with self.assertRaises(LLMError):
+                    p.chat(self.msgs(), model="gpt-4o-mini")
+            self.assertEqual(len(sent), 1)
+
+            sent.clear()
+
+            def always_temperature(url, body, headers, timeout=None, **_):
+                sent.append(dict(body))
+                return 400, {"error": {"message": "Unsupported parameter: 'temperature' is not supported with this model."}}
+
+            with mock.patch("fathom.llm.http.post_json", always_temperature):
+                with self.assertRaises(LLMError):
+                    p.chat(self.msgs(), model="acme-x")
+            self.assertEqual(["temperature" in b for b in sent], [True, False])
+
+            def stream_reject(url, body, headers, timeout=None):
+                sent.append(dict(body))
+                if "temperature" in body:
+                    raise LLMError("LLM endpoint returned HTTP 400: Unsupported parameter: 'temperature' is not supported with this model.",
+                                   status=400, code="upstream")
+                return iter([("", json.dumps({"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]})), ("", "[DONE]")])
+
+            sent.clear()
+            with mock.patch("fathom.llm.http.post_stream", stream_reject):
+                self.assertEqual(p.chat(self.msgs(), model="acme-y", stream=True).text, "OK")
+            self.assertEqual(["temperature" in b for b in sent], [True, False])
+
+        for case in ("xai", "openai_compat", "anthropic"):
+            with self.subTest(case=case):
+                p, _, _, _ = self.prov(case)
+                sent = []
+                with mock.patch("fathom.llm.http.post_json", always_temperature):
+                    with self.assertRaises(LLMError):
+                        p.chat(self.msgs(), model=p.model)
+                self.assertEqual(len(sent), 1, "only OpenAI retries")
 
     def test_legacy_dict_messages_and_chat_tools_facade(self):
         """``llm.chat`` keeps the {role, content} contract; ``llm.chat_tools`` returns a Reply — both through the configured provider."""
