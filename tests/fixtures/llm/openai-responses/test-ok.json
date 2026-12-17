@@ -7,7 +7,7 @@
         "content": "Say OK"
       }
     ],
-    "max_output_tokens": 5,
+    "max_output_tokens": 16,
     "stream": false
   },
   "status": 200,

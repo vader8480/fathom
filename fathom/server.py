@@ -4647,7 +4647,7 @@ def r_llm_models(req: Request) -> Response:
     return Response.json({"provider": prov.id, "models": models})
 
 
-@route("POST", r"/api/v2/llm/test", role="admin", summary="Test the LLM connection with a one-token chat (502 with detail on upstream failure)",
+@route("POST", r"/api/v2/llm/test", role="admin", summary="Test the LLM connection with a short (16-token) chat (502 with detail on upstream failure)",
        tags=["assistant"], body="LlmProbe")
 def r_llm_test(req: Request) -> Response:
     prov, cfg, body = _llm_probe(req)

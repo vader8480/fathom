@@ -1,7 +1,7 @@
 {
   "request": {
     "model": "gpt-4.1",
-    "max_output_tokens": 5
+    "max_output_tokens": 16
   },
   "status": 200,
   "response": {

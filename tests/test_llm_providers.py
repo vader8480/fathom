@@ -297,7 +297,10 @@ class ProviderFixtures(unittest.TestCase):
                 self.assertTrue(res["detail"])
                 self.assertEqual(rec.calls[0]["body"]["model"], p.model)
                 sent = json.dumps(rec.calls[0]["body"])
-                self.assertIn("Say OK", sent, fr("FR-AST-10", "6.9.6a", "1-token chat"))
+                self.assertIn("Say OK", sent, fr("FR-AST-10", "6.9.6a", "short probe chat"))
+                limit = [v for k, v in rec.calls[0]["body"].items() if k.startswith("max_")]
+                self.assertEqual(len(limit), 1, rec.calls[0]["body"])
+                self.assertGreaterEqual(limit[0], 16, "OpenAI Responses rejects max_output_tokens below 16")
                 rec.expect("error-401.json", chat)
                 with rec.patch():
                     res = p.test_connection()

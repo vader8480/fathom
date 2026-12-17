@@ -11,6 +11,7 @@ from .openai_compat import ChatCompletions
 
 # Reasoning models reject ``temperature`` (and only accept ``max_completion_tokens``).
 _NO_TEMPERATURE_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+MIN_OUTPUT_TOKENS = 16  # the Responses API refuses a smaller max_output_tokens with HTTP 400
 
 
 def responses_tools(tools: Sequence[ToolSpec]) -> List[Dict[str, Any]]:
@@ -171,7 +172,7 @@ class OpenAIProvider(ChatCompletions):
             raise LLMError("no model set", code="not_configured")
         msgs = [as_message(m) for m in messages]
         specs = [as_tool(t) for t in tools or ()]
-        body: Dict[str, Any] = {"model": use_model, "max_output_tokens": int(max_tokens), "stream": bool(stream)}
+        body: Dict[str, Any] = {"model": use_model, "max_output_tokens": max(int(max_tokens), MIN_OUTPUT_TOKENS), "stream": bool(stream)}
         body.update(responses_input(msgs))
         if temperature is not None and not use_model.lower().startswith(_NO_TEMPERATURE_PREFIXES):
             body["temperature"] = temperature
