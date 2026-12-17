@@ -118,6 +118,10 @@ def _ref(name: str) -> Dict[str, Any]:
     return {"$ref": f"#/components/schemas/{name}"}
 
 
+_INV_ROLE = {"type": ["string", "null"], "enum": ["none", "volunteer", "read_only", "technician", "manager", "admin", None],
+             "description": "inventory role (FR-AIM-05); absent or null = the default from the global role"}
+
+
 def _components() -> Dict[str, Any]:
     obj = {"type": "object", "additionalProperties": True}
     doc_file = {"type": "object", "required": ["name", "data"], "properties": {
@@ -184,8 +188,9 @@ def _components() -> Dict[str, Any]:
             "error": {"type": "string"}, "code": {"type": "string"}, "details": obj, "id": {"type": "string"}}},
         "Floorplan": obj, "Attachment": obj, "Import": obj,
         "User": {"type": "object", "properties": {
-            "username": {"type": "string"}, "role": {"type": "string", "enum": ["viewer", "editor", "admin"]}, "disabled": {"type": "boolean"},
-            "created": {"type": "string"}, "projects": obj, "password": {"type": "string", "writeOnly": True}}},
+            "username": {"type": "string"}, "role": {"type": "string", "enum": ["none", "viewer", "editor", "admin"]}, "disabled": {"type": "boolean"},
+            "created": {"type": "string"}, "projects": obj, "password": {"type": "string", "writeOnly": True},
+            "inventory_role": _INV_ROLE}},
         "Login": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}},
         "Scene": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 80}, "note": {"type": "string"},
                                                                      "copy_from": {"type": "string", "description": "scene id (or base) whose data seeds the new scene; default = current state"},
@@ -238,6 +243,11 @@ def _components() -> Dict[str, Any]:
                                                       "separator": {"type": "string", "enum": ["-", ".", ""]}, "auto": {"type": "boolean"}}},
             "serialize_threshold": {"type": "number", "minimum": 0}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
             "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365}}},
+        "Person": {"type": "object", "properties": {
+            "name": {"type": "string", "maxLength": 120}, "email": {"type": "string"}, "phone": {"type": "string", "maxLength": 40},
+            "department": {"type": "string", "description": "department id (dp-…)"},
+            "username": {"type": "string", "description": "the login this person uses, if any (one person per login)"},
+            "notes": {"type": "string", "maxLength": 2000}, "archived": {"type": "boolean"}}},
         "CatalogRecord": {"type": "object", "properties": {
             "id": {"type": "string", "description": "manufacturers only: slug (default from name)"}, "name": {"type": "string", "maxLength": 120},
             "website": {"type": "string"}, "support": {"type": "object"}, "aliases": {"type": "array", "items": {"type": "string"}},
@@ -267,7 +277,8 @@ def _components() -> Dict[str, Any]:
                 "source_project": {"type": "string"}, "source_room": {"type": "string"}}},
             "dropped_cables": {"type": "integer", "description": "save-starter only: cables with one end outside the room"},
             "dropped_files": {"type": "integer", "description": "save-starter only: attachments (floor plan files, photos, page files) left behind"}}},
-        "Invite": {"type": "object", "properties": {"role": {"type": "string", "enum": ["viewer", "editor", "admin"], "default": "editor"},
+        "Invite": {"type": "object", "properties": {"role": {"type": "string", "enum": ["none", "viewer", "editor", "admin"], "default": "editor"},
+                                                  "inventory_role": _INV_ROLE,
                                                   "projects": {"type": "object", "additionalProperties": {"type": "string", "enum": ["viewer", "editor"]}, "description": "per-project role overrides"},
                                                   "ttl_hours": {"type": "integer", "minimum": 1, "maximum": 720, "default": 72}, "note": {"type": "string"}}},
         "PasswordChange": {"type": "object", "required": ["old", "new"], "properties": {"old": {"type": "string"}, "new": {"type": "string"}}},

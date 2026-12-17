@@ -8,6 +8,7 @@ are hidden. Runs at the three ``SIZES``; skips without Chrome. ``FATHOM_UI_SHOTS
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 from pathlib import Path
 
@@ -115,6 +116,15 @@ def selected_tab(pg) -> str:
 
 def tabs(pg) -> list:
     return pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-tab'), function (a) { return a.getAttribute('data-tab'); })")
+
+
+def _until(cond, timeout: float = 5.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return bool(cond())
 
 
 def set_value(pg, selector: str, value: str, event: str = "input") -> None:
@@ -371,7 +381,7 @@ class AdmUi(UiCase):
                 self.view(pg, "adm-settings")
                 pg.wait_for("document.querySelectorAll('.adm-panel tr.dt-row').length === 1")
                 cols = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel thead th[data-col]'), function (th) { return th.getAttribute('data-col'); })")
-                self.assertEqual(cols, ["role", "projects", "created_by", "expires", "note", "actions"])
+                self.assertEqual(cols, ["role", "inventory_role", "projects", "created_by", "expires", "note", "actions"])
                 row = ".adm-panel tr.dt-row[data-invite=%s]" % INVITE_OLD["token"]
                 self.assertEqual(pg.js("document.querySelector(%s).textContent" % json.dumps(row + " td[data-col=note]")), "front desk")
                 self.assertEqual(pg.js("document.querySelector(%s).textContent" % json.dumps(row + " td[data-col=projects]")), "\u2014")
@@ -839,7 +849,14 @@ class AdmRoles(UiCase):
                 pg.wait_for("!!document.querySelector('#app-main .adm-settings')")
                 pg.wait_for("document.querySelectorAll('.adm-panel tr.dt-row').length === 4")
                 cols = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel thead th[data-col]'), function (th) { return th.getAttribute('data-col'); })")
-                self.assertEqual(cols, ["username", "role", "projects", "disabled", "created", "actions"])
+                self.assertEqual(cols, ["username", "role", "inventory_role", "projects", "disabled", "created", "actions"])
+                if size == "d":
+                    self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=admin1] td[data-col=inventory_role]').textContent"), "Admin")
+                    set_value(pg, "select[data-inv-role=sam]", "volunteer", "change")
+                    self.assertTrue(_until(lambda: users.get_user("sam").get("inventory_role") == "volunteer"))
+                    pg.wait_for("!!document.querySelector('select[data-inv-role=sam]')")
+                    set_value(pg, "select[data-inv-role=sam]", "", "change")
+                    self.assertTrue(_until(lambda: "inventory_role" not in users.get_user("sam")))
                 self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=sam] td[data-col=projects]').textContent"), "1 override")
                 self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=admin1] td[data-col=projects]').textContent"), "\u2014")
                 acts = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel tr.dt-row[data-user=sam] .adm-acts button'), function (b) { return b.textContent; })")

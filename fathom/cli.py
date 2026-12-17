@@ -15,7 +15,7 @@
   fathom status                                             interpreter, Chrome, data dir
   fathom selftest                                           parse samples, build, verify
   fathom migrate <project> [--write]                        v1 → v2 summary (and save)
-  fathom user add|list|passwd|role|remove|disable|enable    users and roles
+  fathom user add|list|passwd|role|inventory-role|remove|disable|enable    users and roles
   fathom backup create [--include-builds] | list | restore <zip|name> [--yes]   whole-server backups
   fathom trash list | restore <name> | purge <name> | purge --expired   deleted projects (kept 30 days)
   fathom codes backfill [project]                           give every device a short code (labels)
@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .export import build, find_chrome, html_to_pdf, open_in_browser
+from .inventory_access import INV_ROLES
 from .merge import apply_imports
 from .model import KINDS, MEDIA, ImportSpec, validate
 from .parsers import KINDS as IMPORT_KINDS, detect_kind, parse_any
@@ -537,12 +538,13 @@ def cmd_user(a: argparse.Namespace) -> None:
             for u in rows:
                 flags = " (disabled)" if u.get("disabled") else ""
                 proj = ", ".join(f"{k}:{v}" for k, v in sorted((u.get("projects") or {}).items()))
-                print(f"{u['username']}\t{u.get('role', '')}{flags}{chr(9) + proj if proj else ''}")
+                inv = f" inventory:{u['inventory_role']}" if u.get("inventory_role") else ""
+                print(f"{u['username']}\t{u.get('role', '')}{inv}{flags}{chr(9) + proj if proj else ''}")
             return
         if not a.name:
             _die(f"user {a.action} needs a user name")
         if a.action == "add":
-            u = users.add_user(a.name, _read_password(a), role=a.role or "editor")
+            u = users.add_user(a.name, _read_password(a), role=a.role or "editor", inventory_role=a.inventory_role)
             print(f"ok: added {u['username']} ({u.get('role')})")
         elif a.action == "passwd":
             users.set_password(a.name, _read_password(a))
@@ -550,9 +552,15 @@ def cmd_user(a: argparse.Namespace) -> None:
         elif a.action == "role":
             role = a.value or a.role
             if not role:
-                _die("user role <name> <viewer|editor|admin>")
+                _die("user role <name> <none|viewer|editor|admin>")
             users.set_role(a.name, role)
             print(f"ok: {a.name} is now {role}")
+        elif a.action == "inventory-role":
+            role = a.value or a.inventory_role
+            if not role:
+                _die("user inventory-role <name> <none|volunteer|read_only|technician|manager|admin|default>")
+            users.set_inventory_role(a.name, None if role == "default" else role)
+            print(f"ok: {a.name} inventory role is now {role}")
         elif a.action == "remove":
             users.remove_user(a.name)
             print(f"ok: removed {a.name}")
@@ -574,7 +582,8 @@ def cmd_invite(a: argparse.Namespace) -> None:
                 if not sep or not name.strip():
                     _die(f"--project expects name=role, got '{item}'")
                 projects[name.strip()] = role.strip()
-            inv = users.create_invite(a.role or "editor", projects or None, created_by="cli", ttl_hours=a.hours, note=a.note or "")
+            inv = users.create_invite(a.role or "editor", projects or None, created_by="cli", ttl_hours=a.hours, note=a.note or "",
+                                       inventory_role=a.inventory_role)
             print(f"/invite/{inv['token']}")
             print(f"  role: {inv['role']}" + (f"  projects: {', '.join(f'{k}:{v}' for k, v in sorted(inv['projects'].items()))}" if inv.get("projects") else ""))
             print(f"  expires: {inv['expires']}  (open the path on the server's URL; the link works once)")
@@ -1164,17 +1173,19 @@ def main(argv=None) -> None:
     s.set_defaults(func=cmd_migrate)
 
     s = sub.add_parser("user", help="users and roles (FATHOM_DATA/users.json)")
-    s.add_argument("action", choices=["add", "list", "passwd", "role", "remove", "disable", "enable"])
+    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "remove", "disable", "enable"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help="role for 'user role <name> <role>'")
-    s.add_argument("--role", choices=["viewer", "editor", "admin"])
+    s.add_argument("value", nargs="?", help="role for 'user role <name> <role>' and 'user inventory-role <name> <role>'")
+    s.add_argument("--role", choices=["none", "viewer", "editor", "admin"])
+    s.add_argument("--inventory-role", choices=list(INV_ROLES), help="add: inventory role (default: from --role)")
     s.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
     s.set_defaults(func=cmd_user)
 
     s = sub.add_parser("invite", help="one-time invite links (FATHOM_DATA/invites.json)")
     s.add_argument("action", choices=["create", "list", "revoke"])
     s.add_argument("token", nargs="?", help="revoke: the inv-… token")
-    s.add_argument("--role", choices=["viewer", "editor", "admin"], help="create: role of the invited user (default editor)")
+    s.add_argument("--role", choices=["none", "viewer", "editor", "admin"], help="create: role of the invited user (default editor)")
+    s.add_argument("--inventory-role", choices=list(INV_ROLES), help="create: inventory role of the invited user (default: from --role)")
     s.add_argument("--project", action="append", metavar="NAME=ROLE", help="create: per-project override (viewer|editor); repeatable")
     s.add_argument("--hours", type=float, default=72.0, help="create: hours until the link expires (default 72)")
     s.add_argument("--note", help="create: a note shown in the invite list")

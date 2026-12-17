@@ -31,9 +31,10 @@ export function mount(el, ctx) {
   let table = null;
   let builtKey = '';
 
-  function shelfRole() { return S.data && S.data.role ? S.data.role : 'none'; }
-  function canEdit() { return !!ctx.api && roleAtLeast(shelfRole(), 'editor'); }
-  function isAdmin() { return !!ctx.api && roleAtLeast(shelfRole(), 'admin'); }
+  function invCan(cap) { return !!ctx.api && list(S.data && S.data.inventory_caps).indexOf(cap) >= 0; }
+  function canEdit() { return invCan('edit'); }
+  function canCirculate() { return invCan('circulate'); }
+  function isAdmin() { return invCan('configure'); }
   function canPlace() { return !!ctx.api && !!ctx.store && !ctx.store.readOnly && roleAtLeast(ctx.role || 'none', 'editor'); }
   function route() { return ctx.route && typeof ctx.route === 'object' ? ctx.route : null; }
   function routed() { const r = route(); return !!r && r.view === 'shelf' && typeof ctx.setParams === 'function'; }
@@ -298,9 +299,9 @@ export function mount(el, ctx) {
       }, 'shf-primary'));
     }
     const asg = item.assignment && typeof item.assignment === 'object' ? item.assignment : null;
-    if (canEdit() && !item.archived && asg) {
+    if (canCirculate() && !item.archived && asg) {
       actions.push(act('shf-checkin', 'Check in\u2026', function () { if (dlg) dlg.close(null); openCheckin(item); }, 'shf-primary'));
-    } else if (canEdit() && !item.archived && Number(item.quantity || 1) === 1) {
+    } else if (canCirculate() && !item.archived && Number(item.quantity || 1) === 1) {
       actions.push(act('shf-checkout', 'Check out\u2026', function () { if (dlg) dlg.close(null); openCheckout(item); }));
     }
     if (canEdit()) {
