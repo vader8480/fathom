@@ -1,0 +1,102 @@
+{
+  "id": "allen-heath-dlive-c2500",
+  "manufacturer": "Allen & Heath",
+  "model": "C2500",
+  "name": "dLive C2500 Surface",
+  "kind": "console",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 6
+    },
+    {
+      "group": "AES In",
+      "dir": "in",
+      "medium": "aes3",
+      "connector": "XLR3F",
+      "channels": 2
+    },
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 6
+    },
+    {
+      "group": "AES Out",
+      "dir": "out",
+      "medium": "aes3",
+      "connector": "XLR3M",
+      "channels": 2
+    },
+    {
+      "group": "I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    },
+    {
+      "group": "Network",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45",
+      "count": 2
+    },
+    {
+      "group": "gigaACE",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "channels": 128
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "channels": 32
+    },
+    {
+      "group": "Word Clock",
+      "dir": "io",
+      "medium": "sync",
+      "connector": "BNC"
+    },
+    {
+      "group": "USB Front",
+      "dir": "io",
+      "medium": "usb",
+      "names": [
+        "Record",
+        "Data"
+      ]
+    },
+    {
+      "group": "Screen Out",
+      "dir": "out",
+      "medium": "video",
+      "connector": "VGA"
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    }
+  ],
+  "tags": [
+    "console",
+    "surface",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40859247877137-dLive-C-Class-Surface-Getting-Started-Guide",
+  "notes": "20 faders, 120 strips, single screen. dLive C Class Surface: the controls plus local I/O; the mix engine is the MixRack on the single gigaACE link. One DX socket (no redundant pair) and one word clock BNC. Front USB ports are stereo record / playback and data. Ports from the C Class Surface Getting Started Guide. Phones: 1/4\" + 1/8\" jacks under the armrest; no RU (desk surface)."
+}

@@ -1,0 +1,43 @@
+{
+  "id": "allen-heath-m-dl-aes2i8o",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-AES2I8O",
+  "name": "dLive AES3 Card 2 in / 8 out",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "AES In",
+      "dir": "in",
+      "medium": "aes3",
+      "connector": "XLR3F",
+      "channels": 2
+    },
+    {
+      "group": "AES Out",
+      "dir": "out",
+      "medium": "aes3",
+      "connector": "XLR3M",
+      "count": 4,
+      "channels": 2
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "tags": [
+    "option-card",
+    "aes",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40489352616977-M-DL-AES-fitting-note",
+  "notes": "AES3 card, 2 in / 8 out channels as stereo pairs on XLR. Inputs have SRC (32-192 kHz, bypassable at a shared 96 kHz clock) and dLive can sync from the first input; outputs run at 44.1 / 48 / 88.2 / 96 kHz. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-AES2I8O"
+}

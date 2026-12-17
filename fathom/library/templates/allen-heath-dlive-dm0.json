@@ -1,0 +1,90 @@
+{
+  "id": "allen-heath-dlive-dm0",
+  "manufacturer": "Allen & Heath",
+  "model": "DM0",
+  "name": "dLive DM0 MixRack",
+  "kind": "console",
+  "brand": "allen-heath",
+  "ru": 4,
+  "width": "full",
+  "depth_mm": 355,
+  "power_w": 90,
+  "weight_kg": 12,
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "count": 3,
+      "channels": 128
+    },
+    {
+      "group": "Network",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45",
+      "count": 2
+    },
+    {
+      "group": "gigaACE",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 128
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "channels": 32
+    },
+    {
+      "group": "ME",
+      "dir": "out",
+      "medium": "other",
+      "connector": "etherCON",
+      "channels": 40
+    },
+    {
+      "group": "Word Clock",
+      "dir": "io",
+      "medium": "sync",
+      "connector": "BNC",
+      "names": [
+        "In",
+        "Out"
+      ],
+      "dirs": {
+        "In": "in",
+        "Out": "out"
+      }
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    }
+  ],
+  "tags": [
+    "console",
+    "mixrack",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40789319135121-DM0-Getting-Started-Guide",
+  "notes": "Mix engine (every dLive MixRack): 128 input channels, 64 mix outputs on a configurable 64-bus architecture (group, FX, aux, matrix, mains), 24 DCAs, 16 RackFX. Record console channels on the MixRack, not the Surface. No local mic or line I/O: all audio arrives on the I/O Ports and DX links. gigaACE A/B is the redundant Surface link; DX 1/2 and DX 3/4 are redundant pairs; ME feeds ME personal mixers (40 channels, 48 kHz). Dual redundant PSUs, 90 W max each; RU, depth, power and weight from the DM0 Getting Started Guide."
+}

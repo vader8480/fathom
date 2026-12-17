@@ -1,0 +1,36 @@
+{
+  "id": "allen-heath-dx32-m-din",
+  "manufacturer": "Allen & Heath",
+  "model": "DX32 M-DIN",
+  "name": "DX32 M-DIN AES Input Module",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "AES In",
+      "dir": "in",
+      "medium": "aes3",
+      "connector": "XLR3F",
+      "count": 4,
+      "channels": 2
+    },
+    {
+      "group": "Host DX32 Slot",
+      "dir": "io",
+      "medium": "other",
+      "channels": 8
+    }
+  ],
+  "tags": [
+    "dx32-module",
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/39972838290833-DX32-Getting-Started-Guide",
+  "notes": "4 stereo AES3 inputs on XLR with SRC (32-192 kHz; bypass for 96 kHz). DX32 I/O module: add it as its own device and cable Host DX32 Slot to one of the DX32's Module Slots (slot 1 = DX channels 1-8 … slot 4 = 25-32). From the DX32 Getting Started Guide / DX & GX System Guide.",
+  "part_number": "M-DIN"
+}

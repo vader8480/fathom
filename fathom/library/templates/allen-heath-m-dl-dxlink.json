@@ -1,0 +1,36 @@
+{
+  "id": "allen-heath-m-dl-dxlink",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-DXLINK",
+  "name": "dLive DX Link Card",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "DX Link",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "count": 4,
+      "channels": 32
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "tags": [
+    "option-card",
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40490513360785-M-DL-DXLINK-fitting-note",
+  "notes": "Four DX sockets of 32x32 at 96 kHz (Cat5e up to 100 m). Parallel mode: DX Link 1-4 = I/O Port channels 1-32 … 97-128, each taking one DX32 or two cascaded DX expanders. Redundant mode (global per card): 1&2 and 3&4 are redundant pairs. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-DXLINK"
+}

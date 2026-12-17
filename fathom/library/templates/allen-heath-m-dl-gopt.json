@@ -1,0 +1,47 @@
+{
+  "id": "allen-heath-m-dl-gopt",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-GOPT",
+  "name": "dLive fibreACE Card",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Port A Optical",
+      "dir": "io",
+      "medium": "fiber",
+      "connector": "opticalCON",
+      "channels": 128
+    },
+    {
+      "group": "Port A Copper",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "channels": 128
+    },
+    {
+      "group": "Port B",
+      "dir": "io",
+      "medium": "fiber",
+      "channels": 128
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "tags": [
+    "option-card",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40495217801233-M-DL-GOPT-fibreACE-fitting-note",
+  "notes": "128x128 gigaACE link at 96 kHz over opticalCON Duo multimode fibre (up to 500 m) or Cat5e (up to 100 m); Convert mode links a MixRack and Surface over fibre. Port B is the optional redundant connection; the fitting note does not say whether it is optical or copper, so it is modelled as fibre without a connector. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-GOPT"
+}

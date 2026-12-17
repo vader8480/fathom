@@ -1,0 +1,89 @@
+{
+  "id": "allen-heath-dlive-cdm32",
+  "manufacturer": "Allen & Heath",
+  "model": "CDM32",
+  "name": "dLive CDM32 MixRack",
+  "kind": "console",
+  "brand": "allen-heath",
+  "ru": 5,
+  "width": "full",
+  "depth_mm": 309,
+  "power_w": 175,
+  "weight_kg": 10,
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 32
+    },
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 16
+    },
+    {
+      "group": "I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    },
+    {
+      "group": "Network",
+      "dir": "io",
+      "medium": "network",
+      "connector": "RJ45",
+      "count": 2
+    },
+    {
+      "group": "gigaACE",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "channels": 128
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "1",
+        "3"
+      ],
+      "channels": 32
+    },
+    {
+      "group": "ME",
+      "dir": "out",
+      "medium": "other",
+      "connector": "etherCON",
+      "channels": 40
+    },
+    {
+      "group": "Word Clock",
+      "dir": "io",
+      "medium": "sync",
+      "connector": "BNC"
+    },
+    {
+      "group": "Phones",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "TRS 1/4\""
+    }
+  ],
+  "tags": [
+    "console",
+    "mixrack",
+    "dlive"
+  ],
+  "source_url": "https://www.allen-heath.com/content/uploads/2023/07/CDM32-Datasheet-1-1.pdf",
+  "notes": "Mix engine (every dLive MixRack): 128 input channels, 64 mix outputs on a configurable 64-bus architecture (group, FX, aux, matrix, mains), 24 DCAs, 16 RackFX. Record console channels on the MixRack, not the Surface. Single gigaACE Surface link and no redundant DX sockets: DX 1 and DX 3 each take one DX expander (or a cascaded pair). ME feeds ME personal mixers (40 channels, 48 kHz); one word clock BNC, set to in or out on the MixRack. Ports from the CDM MixRack Getting Started Guide; RU, depth, power and weight from the datasheet. Integrated PSU."
+}

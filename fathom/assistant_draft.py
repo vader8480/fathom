@@ -376,7 +376,7 @@ SIGNAL_FLOW: Tuple[Dict[str, Any], ...] = (
     {"from": ("mic",), "to": ("stage_io",), "media": ("analog",), "policy": "each-from"},
     {"from": ("mic",), "to": ("console",), "media": ("analog",), "policy": "each-from", "unless": ("stage_io",)},
     {"from": ("wireless_rx",), "to": ("console",), "media": ("analog", "dante"), "policy": "fan"},
-    {"from": ("stage_io",), "to": ("console",), "media": ("aes50", "dante", "network"), "policy": "each-from", "routing": "!passthrough"},
+    {"from": ("stage_io",), "to": ("console",), "media": ("aes50", "dante", "network", "snake"), "policy": "each-from", "routing": "!passthrough"},
     {"from": ("stage_io",), "to": ("console",), "media": ("analog",), "policy": "each-from", "routing": "passthrough"},
     {"from": ("console",), "to": ("processor",), "media": ("dante", "aes3", "analog"), "policy": "each-to"},
     {"from": ("console",), "to": ("amp",), "media": ("dante", "aes3", "analog"), "policy": "each-to", "unless": ("processor",)},

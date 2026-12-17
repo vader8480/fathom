@@ -1,0 +1,43 @@
+{
+  "id": "allen-heath-dx32",
+  "manufacturer": "Allen & Heath",
+  "model": "DX32",
+  "name": "DX32",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "ru": 4,
+  "width": "full",
+  "depth_mm": 290,
+  "power_w": 300,
+  "weight_kg": 10.5,
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Module Slot",
+      "dir": "io",
+      "medium": "other",
+      "count": 4,
+      "channels": 8
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 32
+    }
+  ],
+  "tags": [
+    "stagebox",
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://www.allen-heath.com/content/uploads/2023/06/DX32-Datasheet-2.pdf",
+  "notes": "Modular DX expander: 4 slots of 8 channels for M-AIN / M-AOUT / M-DIN / M-DOUT (or PRIME) modules, which use all 32x32 DX channels (slot 1 = channels 1-8 … slot 4 = 25-32), so it cannot cascade. DX A / DX B: redundant cables to dLive S Class or a DX Link card, one cable otherwise. Add each module as its own device and cable its Host DX32 Slot to a Module Slot here. RU is the datasheet height (177 mm = 4U); power (MPS16 V1; V2 is 250 W) and weight from the datasheet; a second PSU is optional."
+}

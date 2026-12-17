@@ -1,0 +1,48 @@
+{
+  "id": "allen-heath-dx84",
+  "manufacturer": "Allen & Heath",
+  "model": "DX84",
+  "name": "DX84",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "ru": 1,
+  "width": "full",
+  "cost": null,
+  "currency": "USD",
+  "routing": "indexed",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 8
+    },
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 4
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 32
+    }
+  ],
+  "tags": [
+    "stagebox",
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/53610000752785-DX84-Getting-Started-Guide",
+  "notes": "DX expander (32x32, 96 kHz over Cat5e up to 100 m). DX A goes to the mixer (a MixRack / Surface DX socket, a DX Link card or a DX Hub); DX B is either the redundant second cable (dLive S Class, DX Link) or the cascade link to a second expander, which then patches as sockets 17-32. 1U rack unit with reversible ears."
+}

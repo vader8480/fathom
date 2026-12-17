@@ -1,0 +1,53 @@
+{
+  "id": "allen-heath-gx2412",
+  "manufacturer": "Allen & Heath",
+  "model": "GX2412",
+  "name": "GX2412",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "ru": 3,
+  "width": "full",
+  "cost": null,
+  "currency": "USD",
+  "routing": "indexed",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "GX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "channels": 128
+    },
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "count": 24
+    },
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 12
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "names": [
+        "1",
+        "2"
+      ],
+      "channels": 32
+    }
+  ],
+  "tags": [
+    "stagebox",
+    "gx",
+    "dlive"
+  ],
+  "source_url": "https://www.allen-heath.com/hardware/everything-i-o/gx2412/",
+  "notes": "GX expander. Connects to dLive through a gigaACE card (M-DL-GACE) in a MixRack or Surface (GX link 128x128, 96 kHz, locking etherCON, Cat5e up to 100 m). DX 1 / DX 2 take further DX expanders (not redundant); ME on DX 2 is not supported on dLive. The product page puts the line outputs on XLR and does not name the input or DX connectors, so those are left blank. 3U with integrated rack ears."
+}

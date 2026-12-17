@@ -1,0 +1,37 @@
+{
+  "id": "allen-heath-dx-hub",
+  "manufacturer": "Allen & Heath",
+  "model": "DX Hub",
+  "name": "DX Hub",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "gigaACE",
+      "dir": "io",
+      "medium": "snake",
+      "channels": 128
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "names": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "channels": 32
+    }
+  ],
+  "tags": [
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40250077208721-DX-Hub-Getting-Started-Guide",
+  "notes": "Remote DX hub: one gigaACE trunk (128x128, 96 kHz) to a gigaACE card (M-DL-GACE) in a dLive MixRack or Surface, branching to four DX sockets of 32x32 (DX 1 = I/O Port channels 1-32 … DX 4 = 97-128), each taking one DX32 or two cascaded DX168 / DX164-W / DX012 / DX88-P. Two hubs give DX redundancy (dLive only). Free-standing; two fit a 1U space with the optional FULLU-RK19 kit, so no RU is set. The guide does not name the socket type."
+}
