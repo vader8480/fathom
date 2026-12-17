@@ -31,7 +31,7 @@ export const VIEW_SHAPES = {
 export const SECTIONS = [
   { key: 'home', label: 'Home', glyph: '\u2302', views: ['home'], nav: 'sm' },
   { key: 'patch', label: 'Patch', glyph: '\u2B95', views: ['patch', 'table', 'map'], nav: 'all' },
-  { key: 'rooms', label: 'Rooms', glyph: '\u25A3', views: ['rooms', 'plan', 'racks'], nav: 'all' },
+  { key: 'rooms', label: 'Rooms', glyph: '\u25A3', views: ['rooms', 'locations', 'systems', 'racks', 'plan'], nav: 'all' },
   { key: 'devices', label: 'Devices', glyph: '\u25EB', views: ['devices', 'inventory', 'shelf', 'files'], nav: 'all' },
   { key: 'schedules', label: 'Schedules', glyph: '\u2630', views: ['schedules', 'builds'], nav: 'all' },
   { key: 'sop', label: 'SOPs', glyph: '\u2611', views: ['sop'], nav: 'all' },
@@ -304,7 +304,7 @@ export function navMemory(storage) {
       const h = isObj(mem) && typeof mem[key] === 'string' ? mem[key] : '';
       if (h) {
         const r = parseRoute(h);
-        if (r.project === p && sectionOf(r.view) === key && canSee(r.view || DEFAULT_VIEW, role, r.tab)) return h;
+        if (r.project === p && sectionOf(r.view) === key && canSee(r.view || DEFAULT_VIEW, role, r.tab) && !movedRoute(r)) return h;
       }
       return rootHash;
     },
@@ -315,6 +315,16 @@ export function navMemory(storage) {
 }
 
 // ------------------------------------------------------------ legacy
+
+// Settings tabs that became views: `settings/<tab>` -> `<view>`.
+export const MOVED_TABS = { settings: { locations: 'locations', systems: 'systems' } };
+
+// The route an old URL now lives at (same project, room and query), or null when it has not moved.
+export function movedRoute(route) {
+  const r = toRoute(route);
+  if (!own(MOVED_TABS, r.view) || !own(MOVED_TABS[r.view], r.tab)) return null;
+  return mergeRoute(r, { view: MOVED_TABS[r.view][r.tab] });
+}
 
 // app.js buildHash's algorithm. Output is identical for every non-empty view;
 // an empty view writes DEFAULT_VIEW, which is now 'home' (D1) instead of 'patch'.

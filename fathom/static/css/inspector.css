@@ -45,6 +45,13 @@
 .ins-ep-row>button{flex:none}
 .ins-missing{color:var(--text)}
 
+/* Room / System / Location pickers: "Manage" link beside the label, hint under an empty list */
+.ins-pick-label{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+.ins-pick-label>label{color:var(--muted);font-size:12px}
+.ins-manage{font-size:11px;color:var(--accent);text-decoration:none;white-space:nowrap}
+.ins-manage:hover,.ins-manage:focus-visible{text-decoration:underline}
+.ins-pick-hint{grid-column:2;margin-top:-2px;color:var(--muted);font-size:11.5px}
+
 /* inventory extras (FR-INV-10..13): code row, holds list, custom fields */
 .ins-code{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .ins-code-text{font-family:var(--mono);font-size:13px;letter-spacing:.6px}
@@ -68,6 +75,8 @@
 
 @media (pointer:coarse){
   .ins-open-page,.ins-index-chip,.ins-now-cable,.ins-now-peer,.ins-ep-dev,.ins-ep-port,.ins-copy-link,.ins-field-add,.ins-holds-link{min-height:44px}
+  .ins-pick-label{align-items:center}
+  .ins-manage{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:flex-end}
   .ins-close,.ins-field-row .ins-field-rm{min-width:44px;min-height:44px}
   .ins-field-row{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 44px}
   .ins-holds li{min-height:44px}

@@ -13,7 +13,7 @@ import { createApi, ChangeQueue, ApiError, isLockedError } from './api.js';
 import { h, esc } from './dom.js';
 import {
   layoutFor, DEFAULT_VIEW, SECTIONS, sectionOf, sectionsFor, canSee, parseRoute, buildRoute, withQuery, mergeRoute,
-  selToString, selFromString, navMemory, legacyHash,
+  selToString, selFromString, navMemory, legacyHash, movedRoute,
 } from './router-core.js';
 import { createDrawer } from './drawer.js';
 import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
@@ -98,8 +98,10 @@ export const VIEWS = {
   patch: { label: 'Patch', module: './patchview.js', export: 'mount', css: ['patchview.css'] },
   table: { label: 'Table', module: './patchtable.js', export: 'mount', css: ['datatable.css', 'patchtable.css'] },
   rooms: { label: 'Rooms', module: './page-room.js', export: 'mount', css: PAGE_CSS.concat(['page-room.css']) },
-  plan: { label: 'Plan', module: './floorplan.js', export: 'mount', css: ['plan.css', 'explorer.css'] },
+  locations: { label: 'Locations', module: './views-admin.js', export: 'mountLocations', css: ADMIN_CSS },
+  systems: { label: 'Systems', module: './views-admin.js', export: 'mountSystems', css: ADMIN_CSS },
   racks: { label: 'Racks', module: './rack.js', export: 'mount', css: ['plan.css', 'explorer.css', 'entity-header.css', 'datatable.css', 'rack.css'] },
+  plan: { label: 'Plan', module: './floorplan.js', export: 'mount', css: ['plan.css', 'explorer.css'] },
   devices: { label: 'Devices', module: './page-device.js', export: 'mount', css: PAGE_CSS.concat(['page-device.css', 'ledwall.css']) },
   inventory: { label: 'Inventory', module: './inventory.js', export: 'mount', css: ['plan.css', 'datatable.css', 'inventory.css'] },
   shelf: { label: 'Shelf', module: './shelf.js', export: 'mount', css: ['plan.css', 'datatable.css', 'shelf.css'] },
@@ -122,7 +124,7 @@ const SCENES_UNSUPPORTED = 'Scenes need a server with scene support';
 const SKELETON_KIND = {
   home: 'cards', patch: 'cards', plan: 'cards', map: 'cards', sop: 'list',
   table: 'table', inventory: 'table', shelf: 'table', files: 'table', schedules: 'table', imports: 'table', discovery: 'table',
-  history: 'table', builds: 'table', settings: 'table',
+  history: 'table', builds: 'table', settings: 'table', locations: 'table', systems: 'table',
 };
 const PAGE_VIEWS = { devices: true, rooms: true, racks: true };
 const RECENT_TYPES = ['device', 'room', 'rack', 'page'];
@@ -2632,6 +2634,8 @@ function applyRoute(input) {
   const store = A.store;
   let r = copyRoute(input);
   let canon = false;
+  const moved = movedRoute(r);
+  if (moved) { r = moved; canon = true; }
   if (!VIEWS[r.view] || !canSee(r.view, A.role)) { r = mergeRoute(r, { view: DEFAULT_VIEW }); canon = true; }
   let room = r.room;
   if (r.view === 'rooms' && r.id && roomExists(r.id)) room = r.id;

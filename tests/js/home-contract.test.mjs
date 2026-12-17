@@ -17,7 +17,7 @@ if (error) test('home-core.js imports in Node (pure module)', () => { throw erro
 const SECTIONS = [
   { key: 'home', label: 'Home', glyph: '\u2302', views: ['home'] },
   { key: 'patch', label: 'Patch', glyph: '\u2B95', views: ['patch', 'table', 'map'] },
-  { key: 'rooms', label: 'Rooms', glyph: '\u25A3', views: ['rooms', 'plan', 'racks'] },
+  { key: 'rooms', label: 'Rooms', glyph: '\u25A3', views: ['rooms', 'locations', 'systems', 'racks', 'plan'] },
   { key: 'devices', label: 'Devices', glyph: '\u25EB', views: ['devices', 'inventory'] },
   { key: 'schedules', label: 'Schedules', glyph: '\u2630', views: ['schedules', 'builds'] },
   { key: 'sop', label: 'SOPs', glyph: '\u2611', views: ['sop'] },
@@ -28,12 +28,12 @@ const SECTIONS = [
 // B.2 HOME item 3.
 const COPY = {
   patch: 'Wire devices port to port and trace signal paths.',
-  rooms: 'Floor plans, racks and room overviews.',
+  rooms: 'Room overviews, locations, systems, racks and floor plans.',
   devices: 'Every device, its ports, network and inventory record.',
   schedules: 'Cable, IP, DMX and parts lists, and printable builds.',
   sop: 'Step-by-step procedures for volunteers.',
   data: 'Imports, network discovery, history and raw JSON.',
-  settings: 'Project, rooms, systems, networks, users and sharing.',
+  settings: 'Project, venues and rooms, networks, users and sharing.',
 };
 
 // Fixture: room `main` has 11 devices (spare-ulxd4d is shared inventory, room ""), 15 cables between

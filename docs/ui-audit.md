@@ -1203,12 +1203,12 @@ View `home`: `mount(el, ctx)`. Layout, top to bottom:
 3. `section.hm-sections`: a grid of `a.hm-card[data-section]`, one per section from `ctx.sections` except
    home. Each card has a glyph, a name and one line:
    - Patch: "Wire devices port to port and trace signal paths."
-   - Rooms: "Floor plans, racks and room overviews."
+   - Rooms: "Room overviews, locations, systems, racks and floor plans."
    - Devices: "Every device, its ports, network and inventory record."
    - Schedules: "Cable, IP, DMX and parts lists, and printable builds."
    - SOPs: "Step-by-step procedures for volunteers."
    - Data: "Imports, network discovery, history and raw JSON."
-   - Settings: "Project, rooms, systems, networks, users and sharing."
+   - Settings: "Project, venues and rooms, networks, users and sharing."
 4. `section.hm-rooms`: one `div.hm-room[data-room]` per room. Each shows the room name, counts
    ("40 devices · 70 cables") and link chips to Patch, Plan (when the room has plans), Racks (when it
    has racks), SOPs (when it has pages) and the room page. Rooms in recents come first.
