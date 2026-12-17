@@ -325,6 +325,24 @@ class Routes(unittest.TestCase):
                 self.assertEqual(len(jbody(b)["items"]), 3)
                 self.assertEqual(len(rec.calls), 1)
 
+    def test_temperature_rejection_is_not_retried_but_the_next_consent_omits_it(self):
+        app = get_app()
+        openai_mod = requires("llm.providers.openai")
+        rejected = (400, {"error": {"message": "Unsupported parameter: 'temperature' is not supported with this model.",
+                                    "type": "invalid_request_error", "param": "temperature", "code": "unsupported_parameter"}})
+        for api, rep in (("chat", "openai_chat"), ("responses", "openai_responses")):
+            with self.subTest(api=api), temp_data_dir() as data, mock.patch.object(openai_mod, "_NO_TEMPERATURE_MODELS", set()):
+                install_sunday(data, "proj")
+                configure("openai", "acme-reasoner-photo", api=api)
+                with recording(rejected, reply(rep)) as rec:
+                    st, _, b = call(app, "POST", P + "/inventory/photo-import", self.body(consent_for(app, JSON_H)), JSON_H)
+                    self.assertEqual((st, jbody(b)["code"]), (502, "upstream"), b)
+                    self.assertEqual(len(rec.calls), 1, "one provider request per confirmation")
+                    self.assertEqual(rec.calls[0]["body"]["temperature"], 0.0)
+                    st, _, b = call(app, "POST", P + "/inventory/photo-import", self.body(consent_for(app, JSON_H)), JSON_H)
+                    self.assertEqual(st, 200, b)
+                    self.assertNotIn("temperature", rec.calls[1]["body"])
+
     def test_graceful_rejections(self):
         app = get_app()
         with temp_data_dir() as data:
