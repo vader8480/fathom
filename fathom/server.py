@@ -40,6 +40,7 @@ import sys
 import tempfile
 import threading
 import traceback
+import urllib.request
 import webbrowser
 from email import message_from_bytes
 from email.policy import default as email_default_policy
@@ -945,16 +946,39 @@ def _suggest_url(doc: Dict[str, Any]) -> str:
     return url if re.match(r"^https?://", url, re.I) else ""
 
 
+class _SuggestNoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx from the suggestion hook is not followed (it could bounce the POST to an internal address)."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None  # urllib then raises HTTPError for the 3xx
+
+
+_SUGGEST_OPENER = urllib.request.build_opener(_SuggestNoRedirect)
+
+
 def _forward_suggestion(url: str, payload: Dict[str, Any]) -> bool:
-    """POST the suggestion as JSON to ``url``; failures are logged and never fail the report."""
+    """POST the suggestion as JSON to ``url``; failures are logged and never fail the report.
+
+    The URL is editor-controlled and the POST is triggered by viewers / public pages, so it gets the same SSRF
+    fence as the LLM client: no cloud metadata or link-local hosts, and no redirects (a 3xx is a failure)."""
     import urllib.error
+    import urllib.parse
     import urllib.request
 
+    from .llm.http import blocked_host
+
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        host = ""
+    if not host or blocked_host(host):
+        sys.stderr.write(f"fathom: suggestion forward to {url} refused (link-local, metadata or bad host)\n")
+        return False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     try:
         rq = urllib.request.Request(url, data=data, method="POST",
                                     headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": f"fathom/{__version__}"})
-        with urllib.request.urlopen(rq, timeout=_SUGGEST_FORWARD_TIMEOUT) as resp:
+        with _SUGGEST_OPENER.open(rq, timeout=_SUGGEST_FORWARD_TIMEOUT) as resp:
             return 200 <= int(getattr(resp, "status", 200) or 200) < 300
     except Exception as exc:  # network / HTTP / bad URL: the report is already stored
         sys.stderr.write(f"fathom: suggestion forward to {url} failed: {exc}\n")
@@ -5560,7 +5584,7 @@ _PUBLIC_VIEW_PREFIXES = ("/p/", "/builds/", "/c/")
 
 
 def _authenticate(req: Request) -> None:
-    from .users import auth_enabled, read_session, verify
+    from .users import auth_enabled, note_failure, note_success, read_session, throttled, verify
 
     if not auth_enabled():
         req.user = {"username": "local", "role": "admin", "projects": {}, "source": "local"}
@@ -5572,9 +5596,15 @@ def _authenticate(req: Request) -> None:
             user, _, pw = base64.b64decode(header[6:].strip()).decode("utf-8").partition(":")
         except Exception:
             user, pw = "", ""
+        # Same lockout as the login form (FR-USER-10): Basic auth on any route must not be an unthrottled password oracle.
+        ip = req.remote_addr
+        if throttled(ip, user):
+            raise ApiError(429, "too many failed logins; try again in a few minutes", "throttled")
         u = verify(user, pw)
         if u is None:
+            note_failure(ip, user)
             raise ApiError(401, "wrong username or password", "auth_required", headers={"WWW-Authenticate": 'Basic realm="Fathom"'})
+        note_success(ip, user)
         req.user, req.auth_via = u, "basic"
         return
     # A stale duplicate (another Path/Domain scope, an older secret, a second Fathom on the same host) must

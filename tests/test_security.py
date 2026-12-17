@@ -760,6 +760,24 @@ class Passwords(unittest.TestCase):
                             {"Content-Type": "application/json", "__remote_addr__": "10.9.9.9"})
             self.assertEqual(st, 200, "throttle is per (IP, username)")
 
+    def test_basic_auth_throttle(self):
+        app = get_app()
+        users = requires("users")
+        with temp_data_dir():
+            users.add_user("bart", "bart-password-1", role="viewer")
+            ip = {"__remote_addr__": "10.4.5.6"}
+            for i in range(5):
+                st, _, _ = call(app, "GET", "/api/v2/projects", None, dict(basic("bart", "bad-%d" % i), **ip))
+                self.assertEqual(st, 401)
+            st, _, b = call(app, "GET", "/api/v2/projects", None, dict(basic("bart", "bart-password-1"), **ip))
+            self.assertEqual((st, jbody(b).get("code")), (429, "throttled"),
+                             fr("FR-USER-10", "3.20", "Basic auth on any route shares the login lockout"))
+            st, _, b = call(app, "POST", "/api/v2/session", {"username": "bart", "password": "bart-password-1"},
+                            dict({"Content-Type": "application/json"}, **ip))
+            self.assertEqual(st, 429, "a Basic-auth lockout also blocks the login form for that (IP, username)")
+            st, _, _ = call(app, "GET", "/api/v2/projects", None, dict(basic("bart", "bart-password-1"), __remote_addr__="10.4.5.7"))
+            self.assertEqual(st, 200, "throttle is per (IP, username)")
+
     def test_cli_user_commands(self):
         cli = requires("cli")
         users = requires("users")

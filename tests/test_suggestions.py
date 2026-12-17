@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 try:
@@ -207,6 +208,57 @@ class SuggestionListing(unittest.TestCase):
             self.assertEqual(st, 200, b[:200])
             st, _, b = call(self.app, "GET", "/api/v2/suggestions", headers=basic("ada", "ada-password-1"))
             self.assertEqual([i["project"] for i in jbody(b)["items"]], ["alpha"])
+
+
+class SuggestionForwardingFence(unittest.TestCase):
+    """The hook URL is editor-set and viewers trigger the POST: no metadata / link-local hosts, no redirects."""
+
+    def setUp(self):
+        self.app = get_app()
+        requires("server")
+
+    def _suggest(self, data, url):
+        doc = sunday_doc()
+        doc["settings"]["suggest_url"] = url
+        install_sunday(data, "proj")
+        (data / "projects" / "proj" / "project.json").write_text(json.dumps(doc))
+        st, _, b = call(self.app, "POST", "/api/v2/projects/proj/problems", {"text": "Fence me", "kind": "suggestion"}, JSON_H)
+        self.assertEqual(st, 201, b[:300])
+        return jbody(b)["forwarded"]
+
+    def test_metadata_and_link_local_refused(self):
+        server = requires("server")
+        for url in ("http://169.254.169.254/latest/meta-data/", "http://metadata.google.internal/x", "http://[fe80::1]/x",
+                    "http://[::ffff:169.254.169.254]/x", "http://0.0.0.0/x"):
+            with temp_data_dir() as data, unittest.mock.patch.object(server._SUGGEST_OPENER, "open") as opened:
+                self.assertFalse(self._suggest(data, url), fr("FR-USER-13", "5.16", "blocked host -> forwarded: false"))
+                opened.assert_not_called()
+
+    def test_redirect_not_followed(self):
+        with _Receiver() as inner:
+            target = inner.url
+
+            class Redirect(BaseHTTPRequestHandler):
+                def do_POST(self):  # noqa: N802
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    self.send_response(307)
+                    self.send_header("Location", target)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+                def log_message(self, *a):
+                    pass
+
+            httpd = HTTPServer(("127.0.0.1", 0), Redirect)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                with temp_data_dir() as data:
+                    self.assertFalse(self._suggest(data, "http://127.0.0.1:%d/hook" % httpd.server_address[1]))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+            self.assertEqual(inner.received, [], "a 3xx from the hook is never followed")
 
 
 if __name__ == "__main__":
