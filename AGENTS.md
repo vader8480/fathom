@@ -116,6 +116,19 @@ components) and §6.14 (storage keys).
  Shared helpers: `fathom/llm/images.py` and `image-consent.js` /
  `image-consent-core.js`. `.vwx` is refused with the export path. Tests:
  `test_doc_import`, `test_ui_doc_import`, `tests/js/doc-import-core.test.mjs`.
+- **Model lookup** (SPEC FR-LIB-11, §4.5.2, §5.10.4, §6.13.13):
+ `fathom/model_lookup.py` plus `model-lookup.js` / `model-lookup-core.js`
+ (`ml-`), entries `#shf-f-lookup` (shelf item form) and `#pick-lookup`
+ (catalog picker). Editors, whenever a language model is configured; one
+ request per press carrying only the typed manufacturer, model and note. The
+ reply is untrusted: `normalize` coerces it to the template schema
+ (`library.validate_template`, which also checks `category`, `specs`,
+ `ai_suggested`) and the save route stamps `ai_suggested` and the
+ `ai-suggested` tag. Never take a provider, base URL, model or key from a
+ request; `llm.http` blocks metadata / link-local hosts and redirects. Id
+ slug and form shape: `tests/fixtures/model_lookup_contract.json`. Tests:
+ `test_model_lookup`, `test_ui_model_lookup`,
+ `tests/js/model-lookup-core.test.mjs`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,

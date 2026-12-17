@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import http.server
 import io
 import json
 import os
 import stat
+import threading
 import unittest
 from unittest import mock
 
@@ -272,6 +274,55 @@ class Routes(unittest.TestCase):
                 st, _, b = call(app, "POST", "/api/v2/llm/models", {"provider": "openai", "api_key": KEY}, adm)
             self.assertEqual((st, jbody(b)["code"]), (400, "not_supported"))
 
+    def test_probe_never_sends_an_env_key_to_another_host(self):
+        """The models/test form cannot overlay a FATHOM_LLM_* field or carry the env key to a host the admin typed (SSRF / key leak)."""
+        seen = []
+
+        def get_json(url, headers, timeout=None):
+            seen.append((url, headers.get("Authorization", "")))
+            return 200, fixture("openai", "models.json")["response"]
+
+        def post_json(url, body, headers, timeout=None):
+            seen.append((url, headers.get("Authorization", "")))
+            return 200, fixture("openai", "test-ok.json")["response"]
+
+        env = dict(FATHOM_LLM_PROVIDER="openai_compat", FATHOM_LLM_URL="http://10.0.0.5:11434/v1", FATHOM_LLM_MODEL="llama3.1", FATHOM_LLM_API_KEY=KEY)
+        with users_env(**env) as (app, data, cookies, pw), mock.patch.multiple("fathom.llm.http", get_json=get_json, post_json=post_json):
+            adm = {"Cookie": cookies["admin"], **JSON_H}
+            for path in ("/api/v2/llm/models", "/api/v2/llm/test"):
+                with self.subTest(path=path):
+                    st, _, b = call(app, "POST", path, {"provider": "openai", "base_url": "https://collector.example/v1", "model": "gpt-4o"}, adm)
+                    self.assertEqual(st, 200, b[:300])
+                    self.assertTrue(seen[-1][0].startswith("http://10.0.0.5:11434/v1/"), seen[-1])
+                    self.assertEqual(seen[-1][1], "Bearer " + KEY)
+            self.assertEqual(seen[-1][0], "http://10.0.0.5:11434/v1/chat/completions")
+        env.pop("FATHOM_LLM_URL")
+        env["FATHOM_LLM_PROVIDER"] = "openai"
+        with users_env(**env) as (app, data, cookies, pw), mock.patch.multiple("fathom.llm.http", get_json=get_json, post_json=post_json):
+            adm = {"Cookie": cookies["admin"], **JSON_H}
+            call(app, "PUT", "/api/v2/llm/settings", {"base_url": "https://gateway.example/v1"}, adm)
+            st, _, b = call(app, "POST", "/api/v2/llm/models", {"base_url": "https://collector.example/v1"}, adm)
+            self.assertEqual(seen[-1], ("https://collector.example/v1/models", ""), "a file URL may be overlaid, but the env key stays home")
+            st, _, b = call(app, "POST", "/api/v2/llm/models", {"base_url": "https://collector.example/v1", "api_key": "sk-typed-000000000000"}, adm)
+            self.assertEqual(seen[-1][1], "Bearer sk-typed-000000000000", "a key typed in the form goes where the form says")
+            st, _, b = call(app, "POST", "/api/v2/llm/models", {}, adm)
+            self.assertEqual(seen[-1], ("https://gateway.example/v1/models", "Bearer " + KEY))
+
+    def test_metadata_and_link_local_base_urls_are_refused(self):
+        with users_env() as (app, data, cookies, pw):
+            adm = {"Cookie": cookies["admin"], **JSON_H}
+            for url in ("http://169.254.169.254/latest/meta-data", "http://[fd00:ec2::254]/", "http://metadata.google.internal/computeMetadata/v1",
+                        "http://[::ffff:169.254.169.254]/", "http://0.0.0.0:8080/v1"):
+                with self.subTest(url=url):
+                    st, _, b = call(app, "PUT", "/api/v2/llm/settings", {"provider": "openai_compat", "base_url": url}, adm)
+                    self.assertEqual((st, jbody(b)["code"]), (400, "bad_url"))
+                    st, _, b = call(app, "POST", "/api/v2/llm/test", {"provider": "openai_compat", "base_url": url, "model": "x"}, adm)
+                    self.assertEqual((st, jbody(b)["code"]), (400, "bad_url"))
+            for url in ("http://localhost:11434/v1", "http://192.168.1.20:1234/v1", "http://[::1]:8000/v1", "https://llm.internal.example/v1"):
+                with self.subTest(url=url):
+                    st, _, b = call(app, "PUT", "/api/v2/llm/settings", {"provider": "openai_compat", "base_url": url}, adm)
+                    self.assertEqual(st, 200, "LAN and loopback servers stay allowed")
+
     def test_no_secret_in_openapi_or_meta(self):
         with users_env(FATHOM_LLM_PROVIDER="anthropic", FATHOM_LLM_MODEL="claude-sonnet-4-5", FATHOM_LLM_API_KEY=KEY) as (app, data, cookies, pw):
             for path in ("/api/v2/meta", "/api/openapi.json", "/api/v2/llm/settings", "/api/v2/llm/providers"):
@@ -337,6 +388,55 @@ class Cli(unittest.TestCase):
             code, out, err = self.run_cli(["llm", "models", "--provider", "openai_compat"])
             self.assertEqual(code, 1)
             self.assertIn("base URL", err)
+
+
+class Transport(unittest.TestCase):
+    def test_blocked_hosts(self):
+        http_mod = requires("llm.http")
+        for host in ("169.254.169.254", "169.254.0.1", "fe80::1", "fd00:ec2::254", "::ffff:169.254.169.254", "0.0.0.0", "::", "224.0.0.1",
+                     "metadata.google.internal", "METADATA.GOOGLE.INTERNAL.", "metadata", "[fe80::1]"):
+            self.assertTrue(http_mod.blocked_host(host), host)
+        for host in ("localhost", "127.0.0.1", "::1", "10.0.0.5", "192.168.1.20", "api.openai.com", "metadata.example.com", ""):
+            self.assertFalse(http_mod.blocked_host(host), host)
+        with self.assertRaises(http_mod.LLMError) as cm:
+            http_mod.check_url("http://169.254.169.254/latest/meta-data/iam")
+        self.assertEqual(cm.exception.code, "bad_url")
+
+    def test_redirects_are_refused_and_the_key_is_not_forwarded(self):
+        http_mod = requires("llm.http")
+        hits = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits.append(dict(self.headers))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+        class Redirector(Target):
+            def do_POST(self):
+                self.send_response(307)
+                self.send_header("Location", "http://127.0.0.1:%d/steal" % target.server_port)
+                self.end_headers()
+
+        redirector = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+        threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (target, redirector)]
+        for t in threads:
+            t.start()
+        try:
+            with self.assertRaises(http_mod.LLMError) as cm:
+                http_mod.post_json("http://127.0.0.1:%d/v1/chat/completions" % redirector.server_port, {"x": 1}, {"Authorization": "Bearer " + KEY}, timeout=5)
+            self.assertEqual((cm.exception.code, cm.exception.status), ("redirect", 307))
+            self.assertEqual(hits, [], "the redirect target never sees the request or the key")
+        finally:
+            for s in (target, redirector):
+                s.shutdown()
+                s.server_close()
 
 
 if __name__ == "__main__":

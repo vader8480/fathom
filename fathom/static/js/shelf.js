@@ -12,6 +12,7 @@ import {
   locationOptions, macsFromText, roleAtLeast, shelfRows, shelfTotals, slugId, specLines, specPayload, STATE_HELP, STATUS_LABELS,
 } from './shelf-core.js';
 import {inventoryMode, openPlaceDialog, unassign} from './shelf-place.js';
+import {shelfFieldsFromTemplate} from './model-lookup-core.js';
 
 const ITEM_NOUN = {one: 'item', many: 'items'};
 const FILTER_IDS = {category: 'shf-fl-category', kind: 'shf-f-kind', location: 'shf-f-location', condition: 'shf-f-condition', lifecycle: 'shf-fl-lifecycle', status: 'shf-f-status'};
@@ -530,6 +531,8 @@ export function mount(el, ctx) {
     macs.addEventListener('input', function () { f.macsText = macs.value; sync(); });
     const tpl = h('span', {class: 'shf-tpl', id: 'shf-f-template', text: f.template || 'None'});
     const pickBtn = h('button', {type: 'button', class: 'shf-btn', id: 'shf-f-pick', text: 'From catalog\u2026'});
+    const lookupBtn = h('button', {type: 'button', class: 'shf-btn', id: 'shf-f-lookup', text: 'Look up with AI\u2026',
+      title: 'Not in the catalog? Ask the language model to describe it; you check the answer before it is saved.'});
     const field = function (id, label, el, hint) { return h('div', {class: 'shf-field'}, [h('label', {for: id}, label), el, hint || null]); };
     const locOpts = [['', '\u2014']].concat(locationOptions(S.data && S.data.locations).map(function (o) { return [o.id, o.path]; }));
     const cfList = h('div', {class: 'shf-cfs', id: 'shf-cf-list'});
@@ -563,7 +566,7 @@ export function mount(el, ctx) {
         field('shf-f-lifecycle', 'Lifecycle', select('lifecycle', lifecycles().map(function (l) { return [l.id, l.label]; }))),
         field('shf-f-manufacturer', 'Manufacturer', input('manufacturer', {maxlength: 120})),
         field('shf-f-model', 'Model', input('model', {maxlength: 120})),
-        h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Catalog template'), h('div', {class: 'shf-row'}, [tpl, pickBtn])]),
+        h('div', {class: 'shf-field'}, [h('span', {class: 'shf-label'}, 'Catalog template'), h('div', {class: 'shf-row'}, [tpl, pickBtn, lookupBtn])]),
         field('shf-f-quantity', 'Quantity', qty, qtyHint),
         field('shf-f-serial', 'Serial', input('serial', {maxlength: 120})),
         field('shf-f-asset_tag', 'Asset tag', input('asset_tag', {maxlength: 120})),
@@ -594,6 +597,9 @@ export function mount(el, ctx) {
     pickBtn.addEventListener('click', function () {
       if (dlg) dlg.close('pick');
     });
+    lookupBtn.addEventListener('click', function () {
+      if (dlg) dlg.close('lookup');
+    });
     ctx.openDialog({
       title: item ? 'Edit ' + (item.name || item.id) : 'Add to the shelf',
       wide: true,
@@ -601,18 +607,18 @@ export function mount(el, ctx) {
       onOpen: function (d) { dlg = d; setTimeout(function () { const n = body.querySelector('#shf-f-name'); if (n) n.focus({preventScroll: true}); }, 20); },
       buttons: [{label: 'Cancel', value: null}, {label: item ? 'Save' : 'Add item', primary: true, value: 'save'}],
     }).then(function (v) {
-      if (v === 'pick') {
-        if (typeof ctx.pickTemplate !== 'function') { openForm(item, f); return; }
-        Promise.resolve(ctx.pickTemplate({shelf: false})).then(function (t) {
-          if (t && t.id) {
-            f.template = t.id;
-            if (!f.manufacturer) f.manufacturer = t.manufacturer || '';
-            if (!f.model) f.model = t.model || '';
-            if (t.kind) f.kind = t.kind;
-            if (!f.name) f.name = [t.manufacturer, t.model].filter(Boolean).join(' ') || t.name || '';
-          }
-          openForm(item, f);
-        }, function () { openForm(item, f); });
+      if (v === 'pick' || v === 'lookup') {
+        let chosen;
+        if (v === 'lookup') {
+          chosen = import('./model-lookup.js').then(function (m) { return m.openModelLookup(ctx, {manufacturer: f.manufacturer || '', model: f.model || ''}); });
+        } else if (typeof ctx.pickTemplate === 'function') {
+          chosen = Promise.resolve(ctx.pickTemplate({shelf: false}));
+        } else {
+          chosen = Promise.resolve(null);
+        }
+        chosen.then(function (t) {
+          openForm(item, t && t.id ? shelfFieldsFromTemplate(f, t) : f);
+        }, function (e) { ctx.toast(errMsg(e), 'err'); openForm(item, f); });
         return;
       }
       if (v !== 'save') return;

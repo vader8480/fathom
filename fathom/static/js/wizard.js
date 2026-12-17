@@ -121,6 +121,7 @@ function mountWizard(ctx, spec, resolve) {
     next: function () { goNext(); },
     back: function () { goBack(); },
     close: function () { requestClose(); },
+    finish: function (v) { if (!busy) close(v); },
   };
 
   function fieldEl(key) {

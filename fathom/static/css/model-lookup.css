@@ -1,0 +1,43 @@
+/* Look up a new model (model-lookup.js, prefix ml-). Lives inside the wizard (wizard.css); one column on phones. */
+.ml-dest{border:1px solid var(--warn,#e0a84a);border-radius:var(--radius,8px);padding:10px 12px;margin:0 0 12px;background:rgba(224,168,74,.08)}
+.ml-dest[data-local=true]{border-color:var(--ok);background:rgba(80,200,140,.08)}
+.ml-dest-title{display:block;font-size:13px;margin:0 0 4px}
+.ml-dest p{margin:0 0 4px}
+.ml-dest-keep{font-size:12px}
+.ml-unavailable{border:1px solid var(--warn,#e0a84a);border-radius:var(--radius,8px);padding:12px;background:rgba(224,168,74,.08)}
+.ml-unavailable strong{display:block;margin:0 0 4px}
+.ml-unavailable p{margin:0}
+.ml-ai{border:2px solid var(--warn,#e0a84a);border-radius:var(--radius,8px);padding:10px 12px;margin:0 0 12px;background:rgba(224,168,74,.10)}
+.ml-ai-title{display:block;font-size:14px;color:var(--warn,#e0a84a);text-transform:uppercase;letter-spacing:.04em;margin:0 0 4px}
+.ml-ai p{margin:0 0 6px}
+.ml-ai[data-confidence=low]{border-color:var(--err)}
+.ml-chip{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:10px;border:1px solid var(--border-2);color:var(--muted)}
+.ml-warnings{margin:0 0 12px;padding:8px 10px 8px 26px;border:1px dashed var(--border-2);border-radius:var(--radius,8px);font-size:12.5px;color:var(--muted)}
+.ml-asking{display:flex;align-items:center;gap:8px;padding:16px 0}
+.ml-spin{width:16px;height:16px;border:2px solid var(--border-2);border-top-color:var(--accent);border-radius:50%;animation:ml-spin .8s linear infinite;flex:none}
+@keyframes ml-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.ml-spin{animation:none}}
+.ml-error{border:1px solid var(--err);border-radius:var(--radius,8px);padding:10px 12px}
+.ml-error p{margin:0 0 8px}
+.ml-exists{border:1px solid var(--border-2);border-radius:var(--radius,8px);padding:10px 12px}
+.ml-exists p{margin:0 0 8px}
+.ml-matches{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:6px}
+.ml-matches li{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ml-section{border:1px solid var(--border-2);border-radius:var(--radius,8px);padding:6px 12px 4px;margin:0 0 12px;min-width:0}
+.ml-section legend{font-weight:600;font-size:13px;padding:0 4px}
+.ml-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.ml-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ml-grid .ml-wide{grid-column:1/-1}
+.ml-field input,.ml-field select,.ml-field textarea{width:100%;box-sizing:border-box}
+.ml-port-sum{margin:0 0 8px;font-size:12.5px}
+.ml-ports{display:flex;flex-direction:column;gap:10px;margin:0 0 10px}
+.ml-port{border:1px solid var(--border);border-radius:var(--radius,8px);padding:4px 10px 0;margin:0;min-width:0}
+.ml-port legend{display:flex;align-items:center;gap:8px;padding:0 4px;font-size:12.5px}
+.ml-port-del{min-width:32px;min-height:32px}
+#ml-add-port{margin:0 0 8px}
+.ml-review-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.ml-ok{padding:8px 0}
+.pick-ai{color:var(--warn,#e0a84a)}
+.ml-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px dashed var(--border-2);border-radius:var(--radius,8px);font-size:12.5px}
+@media (pointer: coarse){.ml-port-del,.ml-use,#ml-ask-anyway,#ml-retry,#ml-add-port,.ml-entry button{min-height:44px;min-width:44px}}
+@media (max-width: 699px){.ml-grid,.ml-grid-3{grid-template-columns:minmax(0,1fr)}.ml-grid-3 .ml-field{grid-column:auto}}
