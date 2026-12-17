@@ -165,7 +165,7 @@ set.
 | `FATHOM_HOST`, `FATHOM_PORT` | dev-server bind address (default `127.0.0.1:8080`) |
 | `FATHOM_AUTH` | `user:pass[,user2:pass2]` bootstrap admin logins; with neither this nor users (`fathom user add`) the app is open, as in 0.2 |
 | `FATHOM_PUBLIC_VIEW=1` | keep the viewer (`/p/*`) and build downloads public while the app needs a login |
-| `FATHOM_PUBLIC_URL` | base URL encoded in device QR codes (or `settings.public_url` per project), e.g. `https://av.example.org` |
+| `FATHOM_PUBLIC_URL` | base URL encoded in device QR codes (or `settings.public_url` per project) and asset label QR codes (`/t/<tag>`), e.g. `https://av.example.org` |
 | `FATHOM_MAX_UPLOAD_MB`, `FATHOM_MAX_JSON_MB` | request size caps (default 50 / 20) |
 | `FATHOM_MAX_BACKUP_MB` | largest backup zip accepted by *Upload and restore* (default 4096) |
 | `FATHOM_CHROME`, `FATHOM_CHROME_NO_SANDBOX` | Chrome / Chromium for server-side PDF / PNG (`--build-arg WITH_CHROMIUM=true` installs one) |
@@ -381,6 +381,13 @@ shows what changes.
   append-only ledger and never go below zero, and a mistake is undone
   with a reversing line. Low stock shows on the dashboard; the reorder
   report groups what to order by vendor.
+- **Labels and scanning** (Asset inventory): print asset and bin labels
+  with a QR code (and optionally a Code 128 barcode) for Brady M511,
+  Avery 5160, Dymo 30334 or Brother DK-1201 stock, as a PDF (print at
+  100 %), SVG files for the Brady app or a CSV. Scanning a label with a
+  phone's Camera app opens the asset with big Check out, Check in and
+  Report damage buttons; **Scan** takes a handheld scanner or a typed tag.
+  Set `FATHOM_PUBLIC_URL` so the QR codes carry the address phones use.
 - **Documents and photos** on assets, people and library models (an
   asset's Files tab, a person's dialog): photos, manuals, invoices,
   receipts, warranties and damage photos. The first photo becomes the
@@ -614,7 +621,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
@@ -670,7 +677,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/ledwall.js`, `js/ledwall-core.js`, `css/ledwall.css` | LED wall form, grid / resolution preview, pixel map export (prefix `lw-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css` | equipment shelf view, item and location dialogs, place-from-shelf dialog (prefix `shf-`) |
-| `assets.html`, `js/assets-app.js`, `js/assets-core.js`, `js/assets-stock.js`, `css/assets.css` | asset inventory page `/assets`: dashboard, server-paged asset list, asset page, stock, people, catalog (prefix `as-`) |
+| `assets.html`, `js/assets-app.js`, `js/assets-core.js`, `js/assets-stock.js`, `js/assets-scan.js`, `css/assets.css` | asset inventory page `/assets`: dashboard, server-paged asset list, asset page, stock, scan and labels, people, catalog (prefix `as-`) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Rooms › Locations and Systems, Discovery, SOPs |
 | `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |

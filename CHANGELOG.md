@@ -52,6 +52,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   server too. Returning an item as damaged needs a note and sends it to repair, and items in
   repair or on order cannot go out (409 `not_ready`). New `overdue_grace_days` setting, and a
   **My items** view (`GET /api/v2/shelf/me`) with check-in.
+- **Labels and scanning** (FR-AIM-90, 91): print asset and stock labels with a QR code (and an
+  optional Code 128 barcode) as a PDF, SVG files for the Brady app or a CSV, for Brady M511,
+  Avery 5160, Dymo 30334 and Brother DK-1201 stock (`GET /api/v2/shelf/labels`, a stdlib PDF
+  writer). Scanning a label with a phone's camera opens `/t/<tag>`, which lands on quick actions:
+  check out to yourself or a recent borrower in two taps, check in, report damage. `/assets`
+  gains **Scan** for handheld scanners, typed codes and, where the browser supports it, the camera.
 
 ## 0.3.2
 

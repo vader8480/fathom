@@ -5,6 +5,7 @@ import {
   parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
   uploadKinds, fileSize, isImage, txEffects, txLine, lowOnly, qty,
   addRecent, matchPerson, checkoutBody, addDays, RECENT_PEOPLE_MAX,
+  codeFromScan, labelsUrl, quickActions,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -172,4 +173,37 @@ test('check-out helpers: recent people, person match, body, due dates', () => {
   assert.equal(addDays('2026-12-28', 7), '2027-01-04');
   assert.equal(addDays('nope', 1), '');
   assert.equal(parseHash('#/me').view, 'me');
+});
+
+test('scan routes: #/scan, #/scan/<item or stock id>, ?code= for a miss', () => {
+  assert.deepEqual(parseHash('#/scan'), { view: 'scan', id: '', tab: '', query: {} });
+  assert.equal(parseHash('#/scan/it-ab12cd34').id, 'it-ab12cd34');
+  assert.equal(parseHash('#/scan/sk-ab12cd34').id, 'sk-ab12cd34');
+  assert.equal(parseHash('#/scan/nope').id, '');
+  assert.equal(parseHash('#/scan?code=PJJ%2F1').query.code, 'PJJ/1');
+  assert.equal(buildHash({ view: 'scan', id: 'sk-ab12cd34' }), '#/scan/sk-ab12cd34');
+  assert.equal(buildHash({ view: 'scan', query: { code: 'X 1' } }), '#/scan?code=X%201');
+});
+
+test('codeFromScan takes the code out of a label URL or trims a typed one', () => {
+  assert.equal(codeFromScan('  PJJ-0042 \n'), 'PJJ-0042');
+  assert.equal(codeFromScan('https://fathom.example/t/PJJ-0042'), 'PJJ-0042');
+  assert.equal(codeFromScan('http://10.6.9.239:8080/fathom/t/A%2FB?x=1#y'), 'A/B');
+  assert.equal(codeFromScan('/t/%E0%A4%A'), '%E0%A4%A');
+  assert.equal(codeFromScan(null), '');
+  assert.equal(codeFromScan('x'.repeat(300)).length, 128);
+});
+
+test('labelsUrl builds the download query and drops defaults', () => {
+  assert.equal(labelsUrl({ items: ['it-1', 'it-2'], preset: 'brady-m511-1x05' }), 'api/v2/shelf/labels?items=it-1,it-2&preset=brady-m511-1x05');
+  assert.equal(labelsUrl({ stock: ['sk-1'], format: 'zip', code128: true, skip: 3.7, extra: ' Property of CCC ' }),
+    'api/v2/shelf/labels?stock=sk-1&format=zip&code128=1&skip=3&extra=Property%20of%20CCC');
+  assert.equal(labelsUrl({ items: ['a'], format: 'pdf', skip: 0, extra: '  ' }), 'api/v2/shelf/labels?items=a');
+});
+
+test('quickActions follows itemActions: check out, check in, report damage', () => {
+  const caps = ['view', 'circulate', 'edit'];
+  assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service' }, caps), ['checkout', 'damage']);
+  assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service', assignment: { to: 'A' } }, caps), ['checkin', 'damage']);
+  assert.deepEqual(quickActions({ id: 'it-1', lifecycle: 'in_service' }, ['view']), []);
 });
