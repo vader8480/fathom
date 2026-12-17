@@ -139,7 +139,7 @@ export function viewImport(main, r, ui) {
     const btn = apply ? applyBtn : previewBtn;
     btn.disabled = true;
     done.hidden = true;
-    return S.api[apply ? 'importApply' : 'importPreview'](body()).then(function (res) {
+    return S.api[apply ? 'shelfImportApply' : 'shelfImportPreview'](body()).then(function (res) {
       prevHost.hidden = false;
       counts.textContent = (apply ? 'Imported: ' : 'Preview: ') + importSummary(res.counts);
       showRows(res);
@@ -150,7 +150,7 @@ export function viewImport(main, r, ui) {
         done.innerHTML = '';
         done.appendChild(h('p', null, 'Done. ' + importSummary(res.counts) + '.'));
         if (res.counts.error) {
-          done.appendChild(h('p', null, [h('a', { href: S.api.importErrorsUrl(res.id), id: 'as-imp-errors', download: '' }, 'Download the rows with problems (CSV)'),
+          done.appendChild(h('p', null, [h('a', { href: S.api.shelfImportErrorsUrl(res.id), id: 'as-imp-errors', download: '' }, 'Download the rows with problems (CSV)'),
             ' \u2014 fix them in the file and import it again.']));
         }
         const view = entity.value === 'models' ? null : entity.value === 'locations' ? 'dashboard' : entity.value;
@@ -176,7 +176,7 @@ export function viewImport(main, r, ui) {
     mapHost.hidden = true;
     prevHost.hidden = true;
     readFile(f).then(function (data) {
-      return S.api.importInspect({ name: f.name, data: data });
+      return S.api.shelfImportInspect({ name: f.name, data: data });
     }).then(function (res) {
       up = res;
       sheet.innerHTML = '';
