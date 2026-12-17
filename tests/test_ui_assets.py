@@ -191,6 +191,47 @@ class AssetsUi(UiCase):
             pg.wait_for("document.querySelectorAll('#as-files tr.dt-row').length === 1")
             self.assertTrue(pg.js("!!document.getElementById('as-photo')"), "the other photo stays the header photo")
 
+    def test_checkout_to_a_person_my_items_and_damaged_return(self):
+        sam = self._api("POST", "/api/v2/shelf/people", {"name": "Sam Borrower"})["person"]
+        self._api("POST", "/api/v2/shelf/people", {"name": "Local Me", "username": "local"})
+        a, b = self._api("POST", "/api/v2/shelf/items/bulk", {"item": {"name": "Shure ULXD", "category": "audio", "location": "store"}, "count": 2})["items"]
+        with self.open("/assets#/assets/" + a["id"], "d") as pg:
+            self._ok(pg)
+            pg.wait_for("!!document.getElementById('as-checkout')")
+            pg.click("#as-checkout")
+            pg.wait_for("!!document.getElementById('as-co-dlg') && !!document.querySelector('#as-co-people option')")
+            pg.js("document.getElementById('as-co-to').value = 'sam borrower'")
+            pg.click("#as-co-dlg [data-act=checkout]")
+            pg.wait_for("document.getElementById('as-status') && document.getElementById('as-status').textContent === 'Out: Sam Borrower'")
+            self.assertEqual(self._api("GET", "/api/v2/shelf/items/" + a["id"])["assignment"]["person"], sam["id"])
+
+            pg.goto("#/assets/" + b["id"])
+            pg.wait_for("!!document.getElementById('as-checkout') && document.querySelector('#as-asset') && document.querySelector('#as-asset').getAttribute('data-item') === %s" % json.dumps(b["id"]))
+            pg.click("#as-checkout")
+            pg.wait_for("!!document.getElementById('as-co-me')")
+            self.assertTrue(pg.js("!!document.querySelector('#as-co-recent [data-person=%s]')" % sam["id"]), "Sam is a recent borrower")
+            pg.click("#as-co-me")
+            pg.click("#as-co-dlg [data-act=checkout]")
+            pg.wait_for("document.getElementById('as-status') && document.getElementById('as-status').textContent === 'Out: Local Me'")
+
+            pg.goto("#/me")
+            pg.wait_for("!!document.querySelector('#as-mine tr[data-item=%s]')" % b["id"])
+            self.assertFalse(pg.js("!!document.querySelector('#as-mine tr[data-item=%s]')" % a["id"]), "Sam's loan is not mine")
+            pg.shot("assets-mine-d")
+            pg.click("#as-mine tr[data-item=%s] [data-act=checkin]" % b["id"])
+            pg.wait_for("!!document.getElementById('as-ci-dlg')")
+            pg.click("#as-ci-damaged")
+            self.assertEqual(pg.js("document.querySelector('#as-ci-dlg .as-field-l:last-of-type') && Array.prototype.map.call(document.querySelectorAll('#as-ci-dlg .as-field-l'), function (x) { return x.textContent; }).pop()"),
+                             "What is damaged *")
+            pg.js("document.getElementById('as-ci-note').value = 'Antenna snapped'")
+            pg.click("#as-ci-dlg [data-act=checkin]")
+            pg.wait_for("!document.getElementById('as-ci-dlg') && !document.querySelector('#as-mine tr[data-item=%s]')" % b["id"])
+            it = self._api("GET", "/api/v2/shelf/items/" + b["id"])
+            self.assertEqual((it["lifecycle"], it["condition"]), ("in_repair", "broken"))
+            pg.goto("#/assets/" + b["id"])
+            pg.wait_for("document.getElementById('as-status') && document.getElementById('as-status').textContent === 'In repair'")
+            self.assertFalse(pg.js("!!document.getElementById('as-checkout')"), "no check-out while in repair")
+
     def _tx(self, pg, act, values):
         pg.click("#as-stk-" + act)
         pg.wait_for("!!document.getElementById('as-tx-dlg')")

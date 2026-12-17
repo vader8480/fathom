@@ -230,13 +230,16 @@ def _components() -> Dict[str, Any]:
             "method": {"type": "string", "description": "disposal_method picklist id"}, "reason": {"type": "string", "maxLength": 500}}},
         "ShelfDisposeDecision": {"type": "object", "required": ["approve"], "properties": {
             "approve": {"type": "boolean"}, "note": {"type": "string", "maxLength": 500}, "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}}},
-        "ShelfCheckout": {"type": "object", "required": ["to"], "properties": {
-            "to": {"type": "string", "maxLength": 120, "description": "person (or team) holding the unit"},
+        "ShelfCheckout": {"type": "object", "description": "give person or to", "properties": {
+            "person": {"type": "string", "description": "a person record id, or \"me\" for the caller's own record"},
+            "to": {"type": "string", "maxLength": 120, "description": "person (or team) holding the unit, as free text"},
             "user": {"type": "string", "description": "their Fathom username, when they have one"}, "location": {"type": "string"},
-            "due": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "note": {"type": "string", "maxLength": 500},
+            "due": {"type": "string", "description": "YYYY-MM-DD; absent = today + checkout_days, empty = no due date"},
+            "note": {"type": "string", "maxLength": 500},
             "force": {"type": "boolean", "default": False, "description": "check out a unit that is placed in a live project (double-books it)"}}},
         "ShelfCheckin": {"type": "object", "properties": {
-            "location": {"type": "string"}, "condition": {"type": "string"}, "note": {"type": "string", "maxLength": 500}}},
+            "location": {"type": "string"}, "condition": {"type": "string"}, "note": {"type": "string", "maxLength": 500},
+            "damaged": {"type": "boolean", "description": "return it Damaged and In repair; needs a note"}}},
         "ShelfLocations": {"type": "object", "required": ["locations"], "properties": {"locations": {"type": "array", "items": {
             "type": "object", "required": ["id", "name"], "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},
@@ -260,7 +263,8 @@ def _components() -> Dict[str, Any]:
             "tags": {"type": "object", "properties": {"pad": {"type": "integer", "minimum": 3, "maximum": 8},
                                                       "separator": {"type": "string", "enum": ["-", ".", ""]}, "auto": {"type": "boolean"}}},
             "serialize_threshold": {"type": "number", "minimum": 0}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
-            "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365}}},
+            "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365},
+            "overdue_grace_days": {"type": "integer", "minimum": 0, "maximum": 90}}},
         "Person": {"type": "object", "properties": {
             "name": {"type": "string", "maxLength": 120}, "email": {"type": "string"}, "phone": {"type": "string", "maxLength": 40},
             "department": {"type": "string", "description": "department id (dp-…)"},

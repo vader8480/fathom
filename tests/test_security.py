@@ -170,6 +170,7 @@ SPEC_ROLES = {
     ("POST", "/api/v2/shelf/people/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/models/{}/files"): "inv:view",
     ("POST", "/api/v2/shelf/models/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/files/{}/{}"): "inv:view",
     ("DELETE", "/api/v2/shelf/files/{}"): "inv:edit",
+    ("GET", "/api/v2/shelf/me"): "inv:view",
     # stock (FR-AIM-40..45)
     ("GET", "/api/v2/shelf/stock"): "inv:view", ("POST", "/api/v2/shelf/stock"): "inv:edit",
     ("GET", "/api/v2/shelf/stock/reorder"): "inv:financial", ("GET", "/api/v2/shelf/stock/{}"): "inv:view",

@@ -1451,10 +1451,13 @@ def r_shelf_dashboard(req: Request) -> Response:
     from .inventory_access import INV_ROLE_LABELS, caps
     from .shelf import dashboard, snapshot
 
+    from .people import person_for_username
     from .stock import low_count
 
     out = dashboard()
     out["counts"]["low_stock"] = low_count()
+    me = person_for_username(req.username) if req.username else None
+    out["me"] = {"id": me["id"], "name": me.get("name", "")} if me else None
     out.update({"locations": snapshot()["locations"], "inventory_role": req.inv_role, "inventory_role_label": INV_ROLE_LABELS.get(req.inv_role, req.inv_role),
                 "inventory_caps": sorted(caps(req.inv_role)), "projects": req.role_for("") != "none", "username": req.username,
                 "currency": inventory_catalog.settings().get("currency") or "USD"})
@@ -1788,6 +1791,14 @@ def r_shelf_checkin(req: Request) -> Response:
     return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
+@route("GET", "/api/v2/shelf/me", role="inv:view", summary="What the caller has checked out (their linked person record or login)",
+       tags=["shelf"])
+def r_shelf_me(req: Request) -> Response:
+    from .shelf import my_items
+
+    return Response.json(dict(my_items(req.username), username=req.username))
+
+
 @route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/history", role="inv:view", summary="A shelf item's history, newest first",
        tags=["shelf"])
 def r_shelf_history(req: Request) -> Response:
@@ -1856,7 +1867,7 @@ def r_picklist(req: Request) -> Response:
     return Response.json({"values": set_picklist(req.params["pick"], req.json(), author=req.username)})
 
 
-@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days)",
+@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days, overdue_grace_days)",
        tags=["catalog"], body="InventorySettings")
 def r_inventory_settings(req: Request) -> Response:
     from .inventory_catalog import update_settings

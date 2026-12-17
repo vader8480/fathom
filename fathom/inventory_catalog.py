@@ -56,7 +56,7 @@ PICKLISTS: Dict[str, Any] = {
     "unit_of_measure": ([("each", "Each"), ("box", "Box"), ("roll", "Roll"), ("ft", "Feet"), ("pack", "Pack")], ("each",), True),
 }
 DEFAULT_SETTINGS: Dict[str, Any] = {"tags": {"pad": 5, "separator": "-", "auto": True}, "serialize_threshold": 250,
-                                    "currency": "USD", "checkout_days": 7}
+                                    "currency": "USD", "checkout_days": 7, "overdue_grace_days": 0}
 RECORD_KINDS = ("manufacturers", "vendors", "departments")
 _RECORD_PREFIX = {"vendors": "vn-", "departments": "dp-"}
 _RECORD_ENTITY = {"manufacturers": "manufacturer", "vendors": "vendor", "departments": "department"}
@@ -449,6 +449,11 @@ def update_settings(raw: Any, author: str = "") -> Dict[str, Any]:
             if isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 365:
                 raise InventoryError(400, "checkout_days must be 1–365", "bad_value", {"field": "checkout_days"})
             new["checkout_days"] = d
+        if "overdue_grace_days" in raw:
+            d = raw.get("overdue_grace_days")
+            if isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= 90:
+                raise InventoryError(400, "overdue_grace_days must be 0–90", "bad_value", {"field": "overdue_grace_days"})
+            new["overdue_grace_days"] = d
         changes = diff(_flat(cur), _flat(new))
         if changes:
             data["settings"] = new

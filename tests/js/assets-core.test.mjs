@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
   uploadKinds, fileSize, isImage, txEffects, txLine, lowOnly, qty,
+  addRecent, matchPerson, checkoutBody, addDays, RECENT_PEOPLE_MAX,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -152,4 +153,23 @@ test('stock routes, the low-stock tile and the ledger lines', () => {
   assert.equal(txLine({ type: 'adjust', location: 'a', delta: -10.5, counted: 990, reason: 'count' }, labels, 'ft').detail, 'counted 990 ft \u00B7 \u201Ccount\u201D');
   assert.deepEqual(lowOnly([{ low: true, id: 1 }, { low: false, id: 2 }], true).map((x) => x.id), [1]);
   assert.equal(qty(1000.5, 'each'), '1000.5');
+});
+
+test('check-out helpers: recent people, person match, body, due dates', () => {
+  let r = [];
+  for (let i = 0; i < 8; i++) r = addRecent(r, { id: 'pe-' + i, name: 'P' + i });
+  assert.equal(r.length, RECENT_PEOPLE_MAX);
+  assert.equal(r[0].id, 'pe-7');
+  r = addRecent(r, { id: 'pe-4', name: 'P4' });
+  assert.deepEqual(r.slice(0, 2).map((p) => p.id), ['pe-4', 'pe-7']);
+  assert.equal(r.filter((p) => p.id === 'pe-4').length, 1);
+  assert.deepEqual(addRecent(r, {}), r);
+  const people = [{ id: 'pe-a', name: 'Sam Borrower' }, { id: 'pe-b', name: 'Old Name', archived: true }];
+  assert.equal(matchPerson(people, '  sam borrower ').id, 'pe-a');
+  assert.equal(matchPerson(people, 'Old Name'), null);
+  assert.deepEqual(checkoutBody(people, 'Sam Borrower', '2027-01-08', ''), { person: 'pe-a', due: '2027-01-08' });
+  assert.deepEqual(checkoutBody(people, 'Front desk', '', ' spare '), { to: 'Front desk', due: '', note: 'spare' });
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  assert.equal(addDays('nope', 1), '');
+  assert.equal(parseHash('#/me').view, 'me');
 });
