@@ -1,0 +1,71 @@
+{
+  "about": "Look up a new model (FR-LIB-11): the template id slug (model_lookup.template_id / model-lookup-core slugId) and the reviewed form -> saved template shape (templateFromForm), checked by tests/test_model_lookup.py and tests/js/model-lookup-core.test.mjs. Every template must pass library.validate_template and model_lookup.prepare_save.",
+  "slugs": [
+    {"manufacturer": "Allen & Heath", "model": "dLive S7000", "id": "allen-heath-dlive-s7000"},
+    {"manufacturer": "  Shure ", "model": "ULXD4Q  (G50)", "id": "shure-ulxd4q-g50"},
+    {"manufacturer": "Façade", "model": "X/1", "id": "fa-ade-x-1"},
+    {"manufacturer": "", "model": "Q", "id": "model-q"},
+    {"manufacturer": "!!!", "model": "???", "id": "model"},
+    {"manufacturer": "Blackmagic Design", "model": "ATEM Television Studio HD8 ISO with a very long descriptive model name that goes on", "id": "blackmagic-design-atem-television-studio-hd8-iso-with-a-very-long-descri"}
+  ],
+  "forms": [
+    {
+      "name": "console with ports, specs and rack size",
+      "form": {
+        "id": "digico-quantum-225", "manufacturer": " DiGiCo ", "model": "Quantum 225", "name": "Quantum 225 Surface", "kind": "console",
+        "category": "av", "specs": {"firmware": " 2.0 ", "power_w": 450}, "ru": "", "width": "", "depth_mm": "730", "weight_kg": "62.5", "power_w": "",
+        "dante": false, "dmx_footprint": "", "part_number": "X-Q225", "source_url": " https://digico.biz/quantum-225 ", "notes": "Check the I/O cards.",
+        "ports": [
+          {"group": "Local Mic In", "dir": "in", "medium": "analog", "connector": "XLR3F", "count": "8", "channels": ""},
+          {"group": "gigaACE", "dir": "io", "medium": "snake", "connector": "etherCON", "count": "1", "channels": "128"},
+          {"group": " Network ", "dir": "io", "medium": "network", "connector": "", "count": "2", "channels": "1"}
+        ],
+        "tags": ["ai-suggested", "console"], "ai_suggested": {"provider": "openai", "model": "gpt-4o", "host": "api.openai.com", "at": "2026-12-16"}
+      },
+      "template": {
+        "id": "digico-quantum-225", "manufacturer": "DiGiCo", "model": "Quantum 225", "kind": "console", "name": "Quantum 225 Surface",
+        "category": "av", "specs": {"firmware": "2.0", "power_w": 450}, "depth_mm": 730, "weight_kg": 62.5, "part_number": "X-Q225",
+        "source_url": "https://digico.biz/quantum-225", "notes": "Check the I/O cards.",
+        "ports": [
+          {"group": "Local Mic In", "dir": "in", "medium": "analog", "connector": "XLR3F", "count": 8},
+          {"group": "gigaACE", "dir": "io", "medium": "snake", "connector": "etherCON", "channels": 128},
+          {"group": "Network", "dir": "io", "medium": "network", "count": 2}
+        ],
+        "tags": ["ai-suggested", "console"], "ai_suggested": {"provider": "openai", "model": "gpt-4o", "host": "api.openai.com", "at": "2026-12-16"}
+      }
+    },
+    {
+      "name": "racked network switch, empty optional fields dropped",
+      "form": {
+        "id": "netgear-m4250-26g4f-poe-lab", "manufacturer": "NETGEAR", "model": "M4250-26G4F-PoE+", "name": "", "kind": "switch", "category": "network",
+        "specs": {"device_role": "switch", "port_count": 30, "poe_budget_w": "", "firmware": ""}, "ru": "1", "width": "full", "depth_mm": "", "weight_kg": "",
+        "power_w": "480", "dante": false, "dmx_footprint": "", "part_number": "", "source_url": "", "notes": "",
+        "ports": [{"group": "1G PoE+", "dir": "io", "medium": "network", "connector": "RJ45", "count": "24", "channels": ""}],
+        "tags": [], "ai_suggested": {}
+      },
+      "template": {
+        "id": "netgear-m4250-26g4f-poe-lab", "manufacturer": "NETGEAR", "model": "M4250-26G4F-PoE+", "kind": "switch", "category": "network",
+        "specs": {"device_role": "switch", "port_count": 30}, "ru": 1, "width": "full", "power_w": 480,
+        "ports": [{"group": "1G PoE+", "dir": "io", "medium": "network", "connector": "RJ45", "count": 24}],
+        "tags": ["ai-suggested"], "ai_suggested": {}
+      }
+    },
+    {
+      "name": "lighting fixture with DMX and Dante off",
+      "form": {
+        "id": "chauvet-maverick-mk3-profile", "manufacturer": "Chauvet Professional", "model": "Maverick MK3 Profile", "name": "", "kind": "fixture", "category": "lighting",
+        "specs": {"dmx_footprint": 46}, "ru": "", "width": "", "depth_mm": "", "weight_kg": "38", "power_w": "1000", "dante": false, "dmx_footprint": "46",
+        "part_number": "", "source_url": "", "notes": "",
+        "ports": [{"group": "DMX In", "dir": "in", "medium": "dmx", "connector": "XLR5M", "count": "1", "channels": ""},
+                  {"group": "DMX Out", "dir": "out", "medium": "dmx", "connector": "XLR5F", "count": "1", "channels": ""}],
+        "tags": ["ai-suggested"], "ai_suggested": {"provider": "anthropic", "model": "claude-sonnet-4-5", "host": "api.anthropic.com", "at": "2026-12-16"}
+      },
+      "template": {
+        "id": "chauvet-maverick-mk3-profile", "manufacturer": "Chauvet Professional", "model": "Maverick MK3 Profile", "kind": "fixture", "category": "lighting",
+        "specs": {"dmx_footprint": 46}, "weight_kg": 38, "power_w": 1000, "dmx_footprint": 46,
+        "ports": [{"group": "DMX In", "dir": "in", "medium": "dmx", "connector": "XLR5M"}, {"group": "DMX Out", "dir": "out", "medium": "dmx", "connector": "XLR5F"}],
+        "tags": ["ai-suggested"], "ai_suggested": {"provider": "anthropic", "model": "claude-sonnet-4-5", "host": "api.anthropic.com", "at": "2026-12-16"}
+      }
+    }
+  ]
+}

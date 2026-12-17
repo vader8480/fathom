@@ -157,6 +157,11 @@ def _components() -> Dict[str, Any]:
                                        "host": {"type": "string"},
                                        "plain_text": {"type": "boolean", "description": "the user chose to send again without tool calls after 422 tools_unsupported"}}},
             "hint": {"type": "string"}, "room": {"type": "string"}}},
+        "ModelLookup": {"type": "object", "required": ["manufacturer", "model"], "properties": {
+            "manufacturer": {"type": "string", "maxLength": 120}, "model": {"type": "string", "maxLength": 120},
+            "note": {"type": "string", "maxLength": 500, "description": "optional hint sent with the names, e.g. 'the S7000 surface, not the MixRack'"},
+            "force": {"type": "boolean", "description": "ask even when the library already has a matching model (409 exists_in_library otherwise)"},
+            "plain_text": {"type": "boolean", "description": "ask without tool calls after 422 tools_unsupported"}}},
         "PhotoImportApply": {"type": "object", "required": ["items"], "properties": {
             "items": {"type": "array", "items": obj, "description": "reviewed items as returned (name, quantity, serials, asset_tags, …)"},
             "room": {"type": "string"}, "status": {"type": "string"}, "base_revision": {"type": "integer"}}},

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from . import secrets as _secrets
+from .http import blocked_host
 
 SETTINGS_FILE = "llm.json"
 APIS = ("chat", "responses")
@@ -200,6 +201,8 @@ def _check_url(url: str) -> str:
         raise ConfigError("base_url must be an http(s) URL", "bad_url") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ConfigError("base_url must be an http(s) URL", "bad_url")
+    if blocked_host(parts.hostname):
+        raise ConfigError("base_url must not point at a link-local or cloud metadata address", "bad_url")
     return url.rstrip("/")
 
 
@@ -289,10 +292,15 @@ def probe_config(body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
     An empty ``api_key`` means "use the stored one"; when the provider changes
     and no key is typed, a stored key for another provider is not reused.
+    A field pinned by a ``FATHOM_LLM_*`` variable is never overlaid, and a key
+    from ``FATHOM_LLM_API_KEY`` is dropped when the form points elsewhere: an
+    admin cannot read that key, so it must only travel to the configured host.
     """
     cfg = effective()
     body = body if isinstance(body, dict) else {}
-    fields = validate({k: body[k] for k in ("provider", "base_url", "model", "api") if k in body})
+    pinned = {k for k, v in (cfg.get("source") or {}).items() if v == "env"}
+    home = resolved_base_url(cfg)
+    fields = validate({k: body[k] for k in ("provider", "base_url", "model", "api") if k in body and k not in pinned})
     if "provider" in fields and fields["provider"] and fields["provider"] != cfg.get("provider"):
         if "base_url" not in fields:
             cfg["base_url"] = ""  # the old provider's URL does not apply
@@ -304,6 +312,8 @@ def probe_config(body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     key = body.get("api_key")
     if isinstance(key, str) and key.strip():
         cfg["api_key"] = key.strip()
+    elif "api_key" in pinned and resolved_base_url(cfg) != home:
+        cfg["api_key"] = ""
     if body.get("timeout") is not None:
         try:
             cfg["timeout"] = min(120.0, max(1.0, float(body["timeout"])))

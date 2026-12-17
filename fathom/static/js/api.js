@@ -226,6 +226,9 @@ export function createApi(opts) {
       try { return new URL(path, location.href).href; } catch (e) { return path; }
     },
     suggestModels: function (q) { return get('api/v2/library/suggest', q || {}); },
+    modelLookupStatus: function () { return get('api/v2/library/lookup'); },
+    modelLookup: function (body) { return send('POST', 'api/v2/library/lookup', body || {}); },
+    modelLookupSave: function (t) { return send('POST', 'api/v2/library/lookup/save', t); },
     template: function (id, project) { return get('api/v2/library/' + enc(id), { project: project }); },
     saveTemplate: function (t, override) { return send('POST', 'api/v2/library', t, { override: override ? 1 : '' }); },
     deleteTemplate: function (id) { return send('DELETE', 'api/v2/library/' + enc(id)); },

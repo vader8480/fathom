@@ -561,7 +561,15 @@ function makePickTemplate(getCtx) {
       step: function (s) { if (createBtn) createBtn.hidden = s !== 'form'; },
       create: function () { if (dlg && createBtn && !createBtn.hidden) createBtn.click(); },
     }) : null;
-    const libraryPanel = h('div', { class: 'pf-panel' }, [input, chips, list, status]);
+    // A model the library lacks can be looked up with the language model (model-lookup.js); the saved template
+    // comes back to the caller as if it had been picked.
+    const canLookup = !!(ctx.api && ctx.api.modelLookup) && opts.lookup !== false;
+    if (canLookup) ensureCss('model-lookup.css');
+    const lookupRow = canLookup ? h('div', { class: 'ml-entry', id: 'pick-lookup-row' }, [
+      h('span', { class: 'muted' }, 'Not in the library?'),
+      h('button', { type: 'button', class: 'small', id: 'pick-lookup', onclick: function () { if (dlg) dlg.close({ lookup: input.value.trim() }); } }, 'Look it up with AI\u2026'),
+    ]) : null;
+    const libraryPanel = h('div', { class: 'pf-panel' }, [input, chips, list, status, lookupRow]);
     const tabs = h('div', { class: 'pf-tabs', role: 'tablist' });
     function renderTabs() {
       tabs.innerHTML = '';
@@ -601,7 +609,8 @@ function makePickTemplate(getCtx) {
         byId[t.id] = t;
         list.appendChild(h('li', { 'data-pick': t.id, role: 'option' }, [
           h('div', null, [h('div', null, (t.manufacturer ? t.manufacturer + ' ' : '') + (t.model || t.name || t.id)), h('div', { class: 'muted', style: { fontSize: '11.5px' } }, t.ports_summary || '')]),
-          h('span', { class: 'sub' }, [t.kind || '', t.source && t.source !== 'builtin' ? ' \u00b7 ' + t.source : '']),
+          h('span', { class: 'sub' }, [t.kind || '', t.source && t.source !== 'builtin' ? ' \u00b7 ' + t.source : '',
+            t.ai_suggested ? h('span', { class: 'pick-ai', title: 'Described by a language model; check it against the datasheet' }, ' \u00b7 AI-suggested, verify') : null]),
         ]));
       });
       status.textContent = templates.length ? templates.length + ' templates' + (source ? ' (' + source + ')' : '') : 'No templates match.';
@@ -648,6 +657,11 @@ function makePickTemplate(getCtx) {
           if (dev && typeof ctx.select === 'function') ctx.select({ type: 'device', id: dev });
           return null;
         });
+      }
+      if (typeof id === 'object' && id.lookup !== undefined) {
+        return import('./model-lookup.js').then(function (m) { return m.openModelLookup(ctx, { query: id.lookup }); }).then(function (saved) {
+          return saved ? deepClone(saved) : null;
+        }, function (e) { toast(errMsg(e), 'err'); return null; });
       }
       if (typeof id === 'object') return id.preset ? deepClone(id.preset) : null;
       const t = byId[id];

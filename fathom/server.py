@@ -98,6 +98,7 @@ SHELL_ASSETS = [
     "static/js/photo-import.js", "static/js/photo-import-core.js", "static/css/photo-import.css",
     "static/js/doc-import.js", "static/js/doc-import-core.js", "static/css/doc-import.css",
     "static/js/image-consent.js", "static/js/image-consent-core.js",
+    "static/js/model-lookup.js", "static/js/model-lookup-core.js", "static/css/model-lookup.css",
 ]
 SCHEDULE_KINDS = ("patch", "cables", "ip", "dmx", "bom", "inventory", "racks", "labels")
 _STATUS_TEXT = {
@@ -1176,7 +1177,7 @@ def _template_summary(t: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _SUMMARY_EXTRA = ("tags", "brand", "full_depth", "airflow", "rack_category", "image_front", "image_rear", "weight_kg", "power_w",
-                  "width", "depth_mm", "part_number")
+                  "width", "depth_mm", "part_number", "category", "ai_suggested")
 
 
 def _doc_for_query(req: Request) -> Optional[Dict[str, Any]]:
@@ -1212,6 +1213,43 @@ def r_library_suggest(req: Request) -> Response:
     q = {k: str(req.query.get(k) or "")[:200] for k in ("manufacturer", "model", "text", "kind")}
     out = suggest_models(q["manufacturer"], q["model"], q["text"], kind=q["kind"], doc=_doc_for_query(req), limit=max(1, min(limit, 20)))
     return Response.json({"query": q, "suggestions": out})
+
+
+@route("GET", "/api/v2/library/lookup", role="viewer", summary="Whether new models can be looked up with the language model, and where the request would go",
+       tags=["library"])
+def r_library_lookup_status(req: Request) -> Response:
+    from .model_lookup import status
+
+    return Response.json(status(req.role_for("")))
+
+
+@route("POST", "/api/v2/library/lookup", role="editor",
+       summary="Ask the configured language model to describe a manufacturer + model (one request; nothing is saved)", tags=["library"],
+       body="ModelLookup")
+def r_library_lookup(req: Request) -> Response:
+    from .model_lookup import SendError, lookup
+
+    body = req.json()
+    try:
+        res = lookup(body.get("manufacturer"), body.get("model"), role=req.role_for(""), note=body.get("note") or "",
+                     force=body.get("force") is True, plain_text=body.get("plain_text") is True)
+    except SendError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    return Response.json(res)
+
+
+@route("POST", "/api/v2/library/lookup/save", role="editor",
+       summary="Save a reviewed AI-suggested model as a global custom template (marked ai_suggested)", tags=["library"], body="Template")
+def r_library_lookup_save(req: Request) -> Response:
+    from .library import save_custom_template
+    from .model_lookup import SendError, prepare_save
+
+    try:
+        t = prepare_save(req.json(), by=req.username)
+    except SendError as exc:
+        raise ApiError(exc.status, str(exc), exc.code, exc.details)
+    save_custom_template(t)
+    return Response.json(t, 201)
 
 
 @route("GET", r"/api/v2/library/(?P<tid>[A-Za-z0-9][A-Za-z0-9._-]{0,127})", role="viewer", summary="Get a template", tags=["library"])
@@ -4650,9 +4688,8 @@ def r_llm_models(req: Request) -> Response:
 @route("POST", r"/api/v2/llm/test", role="admin", summary="Test the LLM connection with a short (16-token) chat (502 with detail on upstream failure)",
        tags=["assistant"], body="LlmProbe")
 def r_llm_test(req: Request) -> Response:
-    prov, cfg, body = _llm_probe(req)
-    model = str(body.get("model") or cfg.get("model") or "")
-    result = prov.test_connection(model=model, timeout=cfg.get("timeout"))
+    prov, cfg, _ = _llm_probe(req)
+    result = prov.test_connection(model=str(cfg.get("model") or ""), timeout=cfg.get("timeout"))
     result["provider"] = prov.id
     if not result.get("ok"):
         return _llm_upstream(str(result.get("detail") or "connection failed"), result)
