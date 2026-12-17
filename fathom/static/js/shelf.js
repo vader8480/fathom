@@ -55,6 +55,7 @@ export function mount(el, ctx) {
     h('div', {class: 'shf-head'}, [
       h('h1', {class: 'shf-title'}, 'Equipment shelf'),
       h('p', {class: 'shf-sub', id: 'shf-help'}, 'Gear the whole organisation shares, outside any one project. ' + STATE_HELP),
+      h('a', {class: 'shf-assets-link', id: 'shf-assets', href: 'assets'}, 'Open the asset inventory \u203A'),
     ]),
     summary, tableHost,
   ]);

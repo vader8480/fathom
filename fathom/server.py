@@ -642,7 +642,15 @@ def _html_table(title: str, columns: List[Dict[str, Any]], rows: List[Dict[str, 
 
 @route("GET", "/", role="viewer", summary="Editor (single-page app)", tags=["app"], page="app")
 def r_index(req: Request) -> Response:
+    if req.user is not None and req.role_for("") == "none":
+        return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{req.script_root}/assets"})
     html = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
+    return Response.text(html, "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
+
+@route("GET", "/assets", role="viewer", summary="Asset inventory (org-wide single-page app)", tags=["app"], page="app")
+def r_assets_page(req: Request) -> Response:
+    html = (STATIC_DIR / "assets.html").read_text(encoding="utf-8")
     return Response.text(html, "text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
@@ -1435,6 +1443,20 @@ def r_shelf(req: Request) -> Response:
     return _gzip(req, Response.json(out))
 
 
+@route("GET", "/api/v2/shelf/dashboard", role="inv:view", summary="Inventory dashboard: counts, overdue loans, locations and your inventory role",
+       tags=["shelf"])
+def r_shelf_dashboard(req: Request) -> Response:
+    from . import inventory_catalog
+    from .inventory_access import INV_ROLE_LABELS, caps
+    from .shelf import dashboard, snapshot
+
+    out = dashboard()
+    out.update({"locations": snapshot()["locations"], "inventory_role": req.inv_role, "inventory_role_label": INV_ROLE_LABELS.get(req.inv_role, req.inv_role),
+                "inventory_caps": sorted(caps(req.inv_role)), "projects": req.role_for("") != "none", "username": req.username,
+                "currency": inventory_catalog.settings().get("currency") or "USD"})
+    return Response.json(out)
+
+
 @route("POST", "/api/v2/shelf/items", role="inv:edit", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
 def r_shelf_create(req: Request) -> Response:
     from .shelf import create_item, item_view
@@ -1791,17 +1813,13 @@ def r_shelf_unassign(req: Request) -> Response:
                           "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
 
 
-@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the app", tags=["shelf"], page="app")
+@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the asset inventory", tags=["shelf"], page="app")
 def r_shelf_link(req: Request) -> Response:
     from . import shelf
 
     if shelf.get_item(req.params["item"]) is None:
         return _not_found_page(req, "No shelf item has that link", "It may have been deleted, or the link belongs to another Fathom server.")
-    root = req.script_root or ""
-    names = shelf.visible_projects(req.role_for)
-    if not names:
-        return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{root}/"})
-    target = f"{root}/#/{quote(names[0], safe='')}/*/shelf/{req.params['item']}"
+    target = f"{req.script_root or ''}/assets#/assets/{req.params['item']}"
     return Response(b"", 302, "text/plain; charset=utf-8", {"Location": target})
 
 

@@ -106,6 +106,12 @@ components) and §6.14 (storage keys).
  the viewer threshold; the module does not call `effective_role`. Frontend:
  `shelf.js` (+ `shelf-core.js`, `shelf-place.js`, `shf-` in `shelf.css`);
  UI suite `test_ui_shelf`, API suite `test_shelf`.
+- **Asset inventory page** (SPEC FR-AIM-81, §6.18): `/assets` serves
+ `assets.html`, a standalone page (no project or shell store) built from
+ `assets-app.js` + `assets-core.js` (`as-` in `assets.css`); its asset
+ list is a `remote` DataTable over `GET /api/v2/shelf/items`. Controls
+ follow `inventory_caps` from `GET /api/v2/shelf/dashboard`; accounts with
+ global role `none` land here. UI suite `test_ui_assets`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via

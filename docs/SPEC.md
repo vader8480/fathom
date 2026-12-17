@@ -634,7 +634,8 @@ project placement and the per-project inventory keep their meaning.
 | FR-AIM-07 | P1 | **People** (`fathom/people.py`, §4.16): borrowers and assignees with or without a login: `name`, `email`, `phone`, `department` (a catalog department), `username` (at most one live person per login), `notes`. People are archived, never deleted, and each write logs an event with `entity: "person"`. Volunteers may add people at the desk; editing needs `edit`. | A second person with the same `username` → 409 `exists`. |
 | FR-AIM-08 | P1 | **Asset register** (§4.14 register fields): asset tags from never-reused per-prefix sequences; create from a model (`template`: manufacturer, model, kind, category and specs the request leaves out come from the library template); bulk create of up to 500 units in one write (`count`, or one unit per `serials` entry; a clash names the unit, `details.index`, and saves nothing); clone without identifiers, check-out, disposal or owner; batch changes to up to 5000 items in one write (`location`, `department`, `assigned_person`, `lifecycle`, `condition`, `owner`, `archived`, `assign_tags`), logged as `moved` when only the location changes. | Three units in bulk get consecutive tags; a typed `AV-00041` makes the next tag `AV-00042`. |
 | FR-AIM-09 | P1 | **Disposal and damage**: `edit` requests a disposal with a `disposal_method` and a reason; `manage` approves (lifecycle `disposed`, disposal date; 409 `in_use` while a live project places the item) or rejects. Setting lifecycle `disposed` directly needs `manage` (403 otherwise). Anyone with `circulate` reports damage: condition `broken` (Damaged), lifecycle `in_repair` (retired and disposed stay), event `damage_reported` with the note. | A technician's approval → 403; a manager's → `disposed`. |
-| FR-AIM-80 | P1 | **Server-side list** `GET /api/v2/shelf/items`: words in `q` must all match tag, serial, name, manufacturer, model, hostname, IP, MAC, spec values, owner, borrower or notes (never financial fields); filters `f.category` and `f.location` include descendants, `f.status` ∈ `checked_out, overdue, disposal_requested` or a lifecycle, plus `f.lifecycle`, `f.condition`, `f.department`, `f.assigned_person`, `f.manufacturer`, `f.vendor_id`; `archived` = `0` (default), `1`, `only`; `sort` (`-key` descending; missing values last; cost only with `financial`); `page`, `size` ≤ 500; gzip when accepted. NFR-2: a cold page at 25 000 assets answers in under 1 s (`tests/test_shelf_scale.py`). | `f.category=av` returns audio and video items. |
+| FR-AIM-80 | P1 | **Server-side list** `GET /api/v2/shelf/items`: words in `q` must all match tag, serial, name, manufacturer, model, hostname, IP, MAC, spec values, owner, borrower or notes (never financial fields); filters (`a|b` matches either value) `f.category` and `f.location` include descendants, `f.status` ∈ `checked_out, overdue, disposal_requested, warranty_expiring` (warranty ends within 90 days) or a lifecycle, plus `f.lifecycle`, `f.condition`, `f.department`, `f.assigned_person`, `f.manufacturer`, `f.vendor_id`; `archived` = `0` (default), `1`, `only`; `sort` (`-key` descending; missing values last; cost only with `financial`); `page`, `size` ≤ 500; gzip when accepted. NFR-2: a cold page at 25 000 assets answers in under 1 s (`tests/test_shelf_scale.py`). | `f.category=av` returns audio and video items. |
+| FR-AIM-81 | P1 | **Asset inventory page** `/assets` (§6.18): dashboard counts with links to filtered lists, the server-paged asset list with search, filters, sort and bulk move / archive, an asset page with check-out / in, damage, disposal, duplicate and history, people and catalog lists. It needs no project and is where accounts with global role `none` land; controls follow the inventory capabilities. | A volunteer opens `/`, lands on `/assets`, checks an item out and sees no Edit button. |
 
 ---
 
@@ -2038,7 +2039,8 @@ Shelf routes need an inventory capability (FR-AIM-05; `inv:<cap>` in the Role co
 | POST | `/api/v2/shelf/items/{item}/checkin` | inv:circulate | `{location?, condition?, note?}` → the item. |
 | GET | `/api/v2/shelf/items/{item}/history` | inv:view | `{item, events}` newest first, `?limit=` 1–500 (default 200), redacted per FR-SHELF-12. |
 | PUT | `/api/v2/shelf/locations` | inv:edit | `{locations: [Location]}` replaces the tree. |
-| GET | `/api/v2/shelf/items` | inv:view | FR-AIM-80 query → `{items, total, page, size, pages, sort}`; items as in `GET /api/v2/shelf` (redacted without `financial`). |
+| GET | `/api/v2/shelf/items` | inv:view | FR-AIM-80 query → `{items, total, all, page, size, pages, sort}` (`total` matches the filters, `all` counts the archived scope before filters); items as in `GET /api/v2/shelf` (redacted without `financial`); ties sort by name, then tag. |
+| GET | `/api/v2/shelf/dashboard` | inv:view | FR-AIM-81 `{counts: {assets, units, checked_out, overdue, disposal_requested, warranty_expiring, damaged, archived}, lifecycles: {id: n}, overdue: [{id, name, asset_tag, to, due}] (10 most overdue), today, locations, inventory_role, inventory_role_label, inventory_caps, projects (false for global role none), username, currency}` over live items. |
 | POST | `/api/v2/shelf/items/bulk` | inv:edit | `ShelfBulk` `{item, count \| serials}` → 201 `{items}`; events carry one `batch` id. |
 | POST | `/api/v2/shelf/items/batch` | inv:edit | `ShelfBatch` `{ids, set, assign_tags?}` → `{updated, items}`; 400 `bad_ref` with `details.items` for unknown ids. |
 | POST | `/api/v2/shelf/items/{item}/clone` | inv:edit | `{count?}` → 201 `{items}`; events carry `source`. |
@@ -2047,7 +2049,8 @@ Shelf routes need an inventory capability (FR-AIM-05; `inv:<cap>` in the Role co
 | POST | `/api/v2/shelf/items/{item}/damage` | inv:circulate | `{note?}` → the item. |
 | POST | `/api/v2/projects/{name}/shelf/place` | editor on the project + inventory `view` | `{item, count?, room?, name?, status? (planned \| spare \| installed, default planned), force?}` → 201 `{device, value, revision, mode, allocation}` with `ETag`. One `/changes`-style revision (source `shelf`, summary "Placed X from the shelf"); 423 while the project is locked. |
 | POST | `/api/v2/projects/{name}/shelf/unassign` | editor on the project + inventory `view` | `{device, mode?: unlink \| remove}` → `{device, item, mode, value (null after remove), revision, allocation}` with `ETag`. 404 unknown device, 409 `not_linked` (no `inventory.item`), 409 `device_in_use` (`details: {cables, markers, racked, contents, cards}`) for `remove`; 423 while locked. |
-| GET | `/shelf/{item}` | viewer | 302 to `#/<first visible project>/*/shelf/<item>` (to `/` without a visible project); 404 page for an unknown item. |
+| GET | `/shelf/{item}` | viewer | 302 to `/assets#/assets/<item>` (§6.18); 404 page for an unknown item. |
+| GET | `/assets` | viewer (role `none` too) | The asset inventory page (§6.18). `GET /` sends a signed-in account with global role `none` here (302). |
 
 
 ### 5.20 Inventory catalog (FR-AIM-01..04)
@@ -2897,12 +2900,15 @@ export function createTable(host, opts) {} // -> handle
 //   ids: {root, table, search, csv, columns, selectAll, filters: {colKey: id}}, url: {get() -> query, set(patch, {replace})},
 //   urlFilters: 'authoritative', pageSizes, pageSize, sticky, density, empty: {title, text, action}, csvName, highlight,
 //   storage, persist (false = no localStorage), noun: {one, many}, bulkNoun: {one, many}, readOnly (bool | fn),
-//   tableClass, cards (card layout at sm, opt-in), search: false, csv: false, searchPlaceholder
+//   tableClass, cards (card layout at sm, opt-in), search: false, csv: false, searchPlaceholder,
+//   remote: (state) -> Promise<{rows, total, all?}> (server paging: asks again when q, sort, filters, page or page
+//   size change, 250 ms after typing; shows rows as returned, no client sort/search/filter; a newer request drops an
+//   older answer; the CSV link is hidden; selection covers the page on screen; errors show Retry)
 // column: {key, header, value(row), cell(row) -> Node|string, csv: fn | false, sortable, filterable, searchable,
-//   hideOnMobile, hidden, align: 'right'|'center', width, sticky}
+//   hideOnMobile, hidden, align: 'right'|'center', width, sticky, options: [value | {value, label}] (remote filter choices)}
 // handle: {root, setRows(rows), setLoading(bool), setError(err, retry), setHighlight(id, {scroll}), setCsvName(name),
 //   getState(), setState(partial), readUrl(), info() -> {total, filtered, page, pages, pageSize},
-//   getSelection(), clearSelection(), refresh(), destroy()}
+//   getSelection(), clearSelection(), refresh(), reload() (remote: ask the server again), destroy()}
 // events on root: 'dt:state' (state snapshot), 'dt:select' ({ids}), 'dt:row' ({id, row}; Enter or click, not from controls)
 export function openTableDialog(ctx, opts) {} // {title, columns, rows, onRow, key, rowId, noun, empty, csvName, pageSize,
 //   storage, rowAttrs, rowClass, tableClass, actions: [Node], onOpen({table, close, box}) -> cleanup?};
@@ -3095,7 +3101,27 @@ A slim bar (`#app-scenes`, 36 px; 44 px under `(pointer: coarse)`) under the sub
 
 **Add gear tab.** `ctx.pickTemplate()` shows a third tab **Equipment shelf** (`#shf-pick-q`, `#shf-pick-list`, conflicts flagged `.sub.warn`) when the API has the shelf routes and `opts.shelf !== false`; picking an item runs the place dialog and selects the new device, and `pickTemplate` resolves `null` so callers add nothing themselves. The tab choice is remembered in `fathom.addgear.tab`.
 
+**Asset inventory.** The header links to `/assets` (`#shf-assets`); the user menu has **Asset inventory** (`#app-menu-assets`).
+
 **Pure helpers** (`shelf-core.js`, Node-importable, `tests/js/shelf-core.test.mjs`): `shelfStatus`, `availabilityText`, `deploymentLines`, `placedIn`, `shelfRows`, `shelfTotals`, `filterShelf`, `placeCheck`, `locationOptions`, `slugId`, `itemPayload`, `shelfHash`, `deviceHash`, `roleAtLeast`, `isSerialized`, `lifecycleOf`, `labelOf`, `assigneeOf`, `isOverdue`, `macsFromText`, `specPayload`, `specLines`, `historyLines` (`tests/js/shelf-assets-core.test.mjs`).
+
+### 6.18 Asset inventory page (`assets.html`, `js/assets-app.js`, `js/assets-core.js`, `css/assets.css`, prefix `as-`, FR-AIM-81)
+
+**Page.** `GET /assets` serves `assets.html`, a standalone page (no project, no shell store) so inventory-only accounts (global role `none`, FR-AIM-06) can work; `/shelf/<item>` and `/` for those accounts land here. It loads `app.css` (tokens, dialog, toasts) and `datatable.css`; the theme follows `fathom.ui.theme`. Header: brand, section links `#as-nav a[data-view]`, **Projects** `#as-projects` (hidden when `dashboard.projects` is false), the user and inventory role `#as-who`, **Sign out** `#as-signout` (with login on). Without inventory `view` the page shows `#as-noaccess`. It answers `?smoke=1` like the app (`data-smoke` on `<html>`).
+
+**Routes** (`assets-core.parseHash` / `buildHash`): `#/dashboard` (default), `#/assets[?q=&f.<col>=a|b&sort=&pg=&archived=1]`, `#/assets/<item>[/history]` (tabs `overview`, `history`), `#/people`, `#/catalog[?t=categories|departments|vendors|manufacturers]`. Table state is written back with `history.replaceState` (no new history entry).
+
+**Dashboard.** Tiles `#as-tiles a.as-tile[data-k]` from `assets-core.tiles(dashboard)`: assets, checked out, overdue, in repair, damaged, missing, disposal requests, warranty ending in 90 days; each links to the asset list with its filter, and a non-zero warning tile has class `warn`. **New asset** `#as-new` with `edit`. The overdue list is a DataTable `#as-overdue`.
+
+**Asset list.** One remote DataTable `#as-table` (§6.13.4 `remote`) over `GET /api/v2/shelf/items` (`assets-core.itemsQuery` maps the state: column keys to `SORTS`, filters in `FILTERS` joined with `|`). Columns tag, name (link), category, manufacturer, model, serial (hidden), location, status chip `.as-chip` (`statusOf`: out / overdue / disposal requested / lifecycle), condition, department (hidden), warranty, updated, and cost (hidden; only with `financial`). Filters category, location, status (`statusOptions`), condition, department list their choices from the catalog and dashboard. **Archived too** `#as-archived`. With `edit`: row selection and bulk **Move to…** (`#as-move-loc`, `POST /items/batch`) and **Archive**.
+
+**Asset page** `#as-asset[data-item]`: tag, name, status `#as-status`; actions by `assets-core.itemActions(item, caps)`: **Check out** `#as-checkout` (to with a people datalist, due defaulting to `settings.checkout_days`, note; a double-booking 409 asks before `force`), **Check in** `#as-checkin` (location, condition, note), **Edit** `#as-edit`, **Report damage** `#as-damage`, **Request disposal** `#as-dispose` (method from `disposal_method`, reason), **Decide disposal** `#as-decide` (`manage`: approve / reject with a note), **Duplicate** `#as-clone`, **Archive** / **Restore**, **Copy link** (`/shelf/<item>`). Overview cards: details (`.as-dl dd[data-k]`), dates and money (financial values only when the API sent them), the check-out, the disposal, specifications labelled from the category fields, and project placements (hidden ones counted). History is a DataTable `#as-history` of `assets-core.eventLine` rows.
+
+**Asset form** (`#as-new-dlg`, `#as-edit-dlg`, inputs `#as-f-<key>`): `assets-core.FORM_FIELDS`, financial fields only with `financial`; `formPatch` sends only changed values (`null` clears) and refuses an empty name or a non-number. Lifecycle **Disposed** is offered only with `manage`. New asset also takes **How many units** (`> 1` uses `POST /items/bulk`).
+
+**People** (`#as-people`, add `#as-add-person` with `circulate`, edit / archive with `edit` in `#as-person-dlg`) and **Catalog** (`#as-categories` read-only; departments, vendors, manufacturers `#as-records` with **Add** `#as-add-record` for `edit`).
+
+**Tests.** `tests/js/assets-core.test.mjs` (routes, query mapping, tiles, status, form patch, history lines, actions, remote view) and `tests/test_ui_assets.py`.
 
 ---
 

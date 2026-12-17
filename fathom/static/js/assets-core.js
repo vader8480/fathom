@@ -1,0 +1,269 @@
+// Pure core of the asset inventory page (/assets, SPEC §6.18): hash routes,
+// DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
+// and the edit form's patch. No DOM; imports in Node.
+//
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | people | catalog
+
+export const VIEWS = [
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'assets', label: 'Assets' },
+  { key: 'people', label: 'People' },
+  { key: 'catalog', label: 'Catalog' },
+];
+export const DEFAULT_VIEW = 'dashboard';
+export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'history', label: 'History' }];
+
+function own(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+function str(v) { return v === undefined || v === null ? '' : String(v); }
+function dec(p) { try { return decodeURIComponent(p); } catch (e) { return p; } }
+
+export function parseHash(hash) {
+  let s = str(hash).replace(/^#?\/?/, '');
+  let qs = '';
+  const qi = s.indexOf('?');
+  if (qi >= 0) { qs = s.slice(qi + 1); s = s.slice(0, qi); }
+  const parts = s ? s.split('/').map(dec) : [];
+  let view = parts[0] || DEFAULT_VIEW;
+  if (!VIEWS.some(function (v) { return v.key === view; })) view = DEFAULT_VIEW;
+  const route = { view: view, id: '', tab: '', query: {} };
+  if (view === 'assets') {
+    route.id = /^it-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
+    if (route.id) route.tab = ASSET_TABS.some(function (t) { return t.key === parts[2]; }) ? parts[2] : 'overview';
+  }
+  if (qs) {
+    new URLSearchParams(qs).forEach(function (v, k) {
+      if (k !== '__proto__' && !own(route.query, k)) route.query[k] = v;
+    });
+  }
+  return route;
+}
+
+export function buildHash(route) {
+  const r = route || {};
+  const segs = [encodeURIComponent(str(r.view) || DEFAULT_VIEW)];
+  if (r.view === 'assets' && r.id) {
+    segs.push(encodeURIComponent(r.id));
+    if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
+  }
+  let s = '#/' + segs.join('/');
+  const q = [];
+  Object.keys(r.query || {}).forEach(function (k) {
+    const v = r.query[k];
+    if (v === undefined || v === null || v === '') return;
+    q.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)).replace(/%7C/g, '|'));
+  });
+  if (q.length) s += '?' + q.join('&');
+  return s;
+}
+
+// Column key → server sort key; columns not listed here are not sortable.
+export const SORTS = {
+  asset_tag: 'asset_tag', name: 'name', category: 'category', manufacturer: 'manufacturer', model: 'model', serial: 'serial',
+  location: 'location', status: 'status', condition: 'condition', cost: 'cost', updated: 'updated', warranty_until: 'warranty_until',
+};
+export const FILTERS = ['category', 'location', 'status', 'condition', 'department', 'manufacturer'];
+
+// DataTable state → query parameters of GET /api/v2/shelf/items.
+export function itemsQuery(state, extra) {
+  const s = state || {};
+  const out = {};
+  const q = str(s.q).trim();
+  if (q) out.q = q;
+  if (s.sort && own(SORTS, s.sort.col)) out.sort = (s.sort.dir < 0 ? '-' : '') + SORTS[s.sort.col];
+  Object.keys(s.filters || {}).forEach(function (k) {
+    const vals = (s.filters[k] || []).filter(function (v) { return v !== ''; });
+    if (FILTERS.indexOf(k) >= 0 && vals.length) out['f.' + k] = vals.join('|');
+  });
+  out.page = Math.max(1, parseInt(s.page, 10) || 1);
+  out.size = Math.max(1, parseInt(s.pageSize, 10) || 50);
+  Object.keys(extra || {}).forEach(function (k) { if (extra[k] !== '' && extra[k] != null) out[k] = String(extra[k]); });
+  return out;
+}
+
+// Dashboard tiles: count key, label, the asset list filter it opens, and whether
+// a non-zero count needs attention.
+export const TILES = [
+  { key: 'assets', label: 'Assets', query: {} },
+  { key: 'checked_out', label: 'Checked out', query: { 'f.status': 'checked_out' } },
+  { key: 'overdue', label: 'Overdue', query: { 'f.status': 'overdue' }, warn: true },
+  { key: 'in_repair', label: 'In repair', query: { 'f.status': 'in_repair' }, lifecycle: true },
+  { key: 'damaged', label: 'Damaged', query: { 'f.condition': 'broken' }, warn: true },
+  { key: 'lost', label: 'Missing', query: { 'f.status': 'lost' }, lifecycle: true, warn: true },
+  { key: 'disposal_requested', label: 'Disposal requests', query: { 'f.status': 'disposal_requested' }, warn: true },
+  { key: 'warranty_expiring', label: 'Warranty ends in 90 days', query: { 'f.status': 'warranty_expiring', sort: 'warranty_until' } },
+];
+
+export function tiles(dash) {
+  const d = dash || {};
+  const counts = d.counts || {};
+  const lcs = d.lifecycles || {};
+  return TILES.map(function (t) {
+    const n = Number(t.lifecycle ? lcs[t.key] : counts[t.key]) || 0;
+    return { key: t.key, label: t.label, n: n, warn: !!t.warn && n > 0, href: buildHash({ view: 'assets', query: t.query }) };
+  });
+}
+
+export const STATUS_EXTRA = [
+  { id: 'checked_out', label: 'Checked out' },
+  { id: 'overdue', label: 'Overdue' },
+  { id: 'disposal_requested', label: 'Disposal requested' },
+  { id: 'warranty_expiring', label: 'Warranty ending' },
+];
+
+// Status filter choices: check-out states first, then the lifecycle picklist.
+export function statusOptions(lifecycles) {
+  return STATUS_EXTRA.concat((lifecycles || []).filter(function (l) { return !l.retired; }))
+    .map(function (l) { return { value: l.id, label: l.label }; });
+}
+
+export function labelMap(list, idKey, labelKey) {
+  const m = {};
+  (list || []).forEach(function (x) { if (x && x[idKey || 'id'] != null) m[x[idKey || 'id']] = str(x[labelKey || 'label'] || x[idKey || 'id']); });
+  return m;
+}
+
+export function isOverdue(item, today) {
+  const due = str(item && item.assignment && item.assignment.due);
+  return !!due && due < str(today);
+}
+
+// {text, tone} for the status chip: tone is out | warn | ok | muted | ''.
+export function statusOf(item, lifecycleLabels, today) {
+  const it = item || {};
+  if (it.assignment) {
+    const late = isOverdue(it, today);
+    return { text: (late ? 'Overdue: ' : 'Out: ') + str(it.assignment.to), tone: late ? 'warn' : 'out' };
+  }
+  if (it.disposal && it.disposal.state === 'requested') return { text: 'Disposal requested', tone: 'warn' };
+  const lc = str(it.lifecycle) || 'in_stock';
+  const text = (lifecycleLabels && lifecycleLabels[lc]) || lc;
+  if (lc === 'in_stock') return { text: text, tone: 'ok' };
+  if (lc === 'in_repair' || lc === 'lost') return { text: text, tone: 'warn' };
+  if (lc === 'retired' || lc === 'disposed') return { text: text, tone: 'muted' };
+  return { text: text, tone: '' };
+}
+
+export function money(v, currency) {
+  if (typeof v !== 'number' || !isFinite(v)) return '';
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(v);
+  } catch (e) {
+    return v.toFixed(2) + ' ' + str(currency);
+  }
+}
+
+// Fields of the asset form, in order. `cap` hides the field without that
+// inventory capability; `kind` picks the control.
+export const FORM_FIELDS = [
+  { key: 'name', label: 'Name', kind: 'text', required: true },
+  { key: 'category', label: 'Category', kind: 'category' },
+  { key: 'manufacturer', label: 'Manufacturer', kind: 'text' },
+  { key: 'model', label: 'Model', kind: 'text' },
+  { key: 'serial', label: 'Serial number', kind: 'text' },
+  { key: 'asset_tag', label: 'Asset tag', kind: 'text', hint: 'Left empty, a single unit gets the next tag for its category.' },
+  { key: 'quantity', label: 'Quantity', kind: 'int' },
+  { key: 'location', label: 'Location', kind: 'location' },
+  { key: 'department', label: 'Department', kind: 'department' },
+  { key: 'condition', label: 'Condition', kind: 'condition' },
+  { key: 'lifecycle', label: 'Lifecycle', kind: 'lifecycle' },
+  { key: 'owner', label: 'Owner', kind: 'text' },
+  { key: 'purchase_date', label: 'Purchase date', kind: 'date' },
+  { key: 'in_service_date', label: 'In service', kind: 'date' },
+  { key: 'warranty_until', label: 'Warranty until', kind: 'date' },
+  { key: 'eol_date', label: 'End of life', kind: 'date' },
+  { key: 'cost', label: 'Cost', kind: 'money', cap: 'financial' },
+  { key: 'replacement_cost', label: 'Replacement cost', kind: 'money', cap: 'financial' },
+  { key: 'vendor', label: 'Vendor', kind: 'text', cap: 'financial' },
+  { key: 'po', label: 'PO', kind: 'text', cap: 'financial' },
+  { key: 'invoice', label: 'Invoice', kind: 'text', cap: 'financial' },
+  { key: 'notes', label: 'Notes', kind: 'textarea' },
+];
+
+export function formFields(caps) {
+  const c = caps || [];
+  return FORM_FIELDS.filter(function (f) { return !f.cap || c.indexOf(f.cap) >= 0; });
+}
+
+// Form values (strings) → the value the API takes: '' clears to null, numbers parse.
+export function fieldValue(field, raw) {
+  const s = str(raw).trim();
+  if (field.kind === 'int' || field.kind === 'money') {
+    if (s === '') return null;
+    const n = Number(s.replace(/[$,\s]/g, ''));
+    if (!isFinite(n)) return undefined;
+    return field.kind === 'int' ? Math.round(n) : n;
+  }
+  return s === '' ? null : s;
+}
+
+// Values changed against `item` as a PATCH body (null clears a field); for a new
+// asset (no item) only the filled-in fields. {error: field} when a value is invalid.
+export function formPatch(fields, values, item) {
+  const out = {};
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    if (!own(values, f.key)) continue;
+    const v = fieldValue(f, values[f.key]);
+    if (v === undefined) return { error: f.key };
+    if (f.required && v === null) return { error: f.key };
+    const before = item && own(item, f.key) ? item[f.key] : null;
+    if (!item) { if (v !== null) out[f.key] = v; continue; }
+    if (f.kind === 'category' && v === null) continue;
+    if (f.kind === 'lifecycle' && v === 'in_stock' && !before) continue;
+    if ((before === null || before === undefined || before === '') && v === null) continue;
+    if (String(before) !== String(v)) out[f.key] = v;
+  }
+  return { patch: out };
+}
+
+const ACTIONS = {
+  created: 'Added', updated: 'Edited', moved: 'Moved', archived: 'Archived', restored: 'Restored', checked_out: 'Checked out',
+  checked_in: 'Checked in', placed: 'Placed in a project', removed: 'Removed from a project', disposal_requested: 'Disposal requested',
+  disposal_approved: 'Disposal approved', disposal_rejected: 'Disposal rejected', damage_reported: 'Damage reported', purged: 'Deleted',
+};
+
+// One history line: {when, title, detail}.
+export function eventLine(ev, labels) {
+  const e = ev || {};
+  const parts = [];
+  if (e.to) parts.push('to ' + e.to);
+  if (e.due) parts.push('due ' + e.due);
+  if (e.project) parts.push(e.project);
+  if (e.method) parts.push(e.method);
+  if (e.changes && typeof e.changes === 'object') {
+    Object.keys(e.changes).forEach(function (k) {
+      const pair = e.changes[k] || [];
+      const name = (labels && labels[k]) || k.replace(/_/g, ' ');
+      parts.push(name + ': ' + (pair[0] == null || pair[0] === '' ? '\u2014' : str(pair[0])) + ' \u2192 ' + (pair[1] == null || pair[1] === '' ? '\u2014' : str(pair[1])));
+    });
+  }
+  if (e.note) parts.push('\u201C' + e.note + '\u201D');
+  return {
+    when: str(e.at).replace('T', ' ').slice(0, 16),
+    title: (ACTIONS[e.action] || str(e.action).replace(/_/g, ' ')) + (e.by ? ' by ' + e.by : ''),
+    detail: parts.join(' \u00B7 '),
+  };
+}
+
+// Which item actions the caller may take, by inventory capability and state.
+export function itemActions(item, caps) {
+  const it = item || {};
+  const c = caps || [];
+  const has = function (k) { return c.indexOf(k) >= 0; };
+  const single = (Number(it.quantity) || 1) === 1;
+  const live = !it.archived;
+  const lc = str(it.lifecycle) || 'in_stock';
+  const pending = !!(it.disposal && it.disposal.state === 'requested');
+  const gone = lc === 'disposed' || lc === 'retired' || lc === 'lost';
+  return {
+    edit: has('edit') && live,
+    checkout: has('circulate') && live && single && !it.assignment && !gone,
+    checkin: has('circulate') && !!it.assignment,
+    damage: has('circulate') && live && it.condition !== 'broken',
+    dispose: has('edit') && live && !pending && lc !== 'disposed' && !it.assignment,
+    decide: has('manage') && pending,
+    clone: has('edit') && live,
+    archive: has('edit') && live && !it.assignment,
+    restore: has('edit') && !!it.archived,
+  };
+}

@@ -19,6 +19,14 @@
 //                            stored filters apply when the URL has no f.* (D8).
 //   persist, cards, search: false, csv: false, searchPlaceholder, groupOrder,
 //   pageSizes, selectable(fn) as merged in wave 1.
+//   remote: (state) => Promise<{rows, total, all?}>
+//                            server-side paging: the table asks for the page whenever
+//                            q, sort, filters, page or page size change and shows the
+//                            rows as returned (no client sort, search or filter).
+//                            total counts every match. A filterable column then lists
+//                            its choices in `options` ([value | {value, label}]);
+//                            selection and the CSV link cover the page on screen
+//                            (the CSV link is hidden). reload() asks again.
 // Filter buttons are shown only for visible columns (not hidden, not hideOnMobile
 // below 700px), re-checked on resize; a button whose filter is active stays.
 // Per-row controls: cell(row) may return the same Node on every call (cache it by
@@ -36,7 +44,7 @@ import { h, on } from './dom.js';
 import { layoutFor } from './router-core.js';
 import {
   normalizeColumns, applyState, createIndex, distinctValues, toCsv, textOf, mergeState,
-  paramsToState, urlPatch, loadState, saveState, defaultState, PAGE_SIZES, EMPTY,
+  paramsToState, urlPatch, loadState, saveState, defaultState, remoteView, remoteKey, PAGE_SIZES, EMPTY,
 } from './datatable-core.js';
 
 export { PAGE_SIZES, EMPTY };
@@ -103,6 +111,10 @@ export function createTable(host, opts) {
   const url = o.url && typeof o.url.get === 'function' && typeof o.url.set === 'function' ? o.url : null;
   const defaults = { pageSize: o.pageSize || 50, density: o.density || 'normal' };
 
+  const remote = typeof o.remote === 'function' ? o.remote : null;
+  let remoteRes = null;
+  let remoteSig = null;
+  let remoteSeq = 0;
   let rows = Array.isArray(o.rows) ? o.rows : [];
   let index = createIndex(rows, columns);
   let view = null;
@@ -286,7 +298,7 @@ export function createTable(host, opts) {
   if (o.sticky !== false) root.classList.add('dt-sticky-head');
   if (o.cards) root.classList.add('dt-cards');
   if (typeof o.onRow === 'function') root.classList.add('dt-clickable');
-  if (o.csv === false) csv.hidden = true;
+  if (o.csv === false || remote) csv.hidden = true;
   if (o.search === false) toolbar.querySelector('.dt-search-wrap').classList.add('dt-no-search');
   if (!actions.childNodes.length) actions.hidden = true;
   if (host) host.appendChild(root);
@@ -374,7 +386,7 @@ export function createTable(host, opts) {
   }
 
   function locateHighlight() {
-    if (highlight === null || !view) return;
+    if (highlight === null || !view || remote) return;
     for (let i = 0; i < view.rows.length; i++) {
       if (idOf(view.rows[i]) === highlight) {
         const page = Math.floor(i / view.pageSize) + 1;
@@ -388,7 +400,38 @@ export function createTable(host, opts) {
   }
 
   function compute() {
+    if (remote) return remoteView(remoteRes, state);
     return applyState(rows, columns, state, { index: index, groupBy: o.groupBy, groupOrder: o.groupOrder });
+  }
+
+  // Starts a request when the state asks for another page than the one on screen;
+  // an answer that a newer request overtook is dropped.
+  function fetchRemote() {
+    const sig = remoteKey(state);
+    if (sig === remoteSig) return;
+    remoteSig = sig;
+    remoteSeq += 1;
+    const seq = remoteSeq;
+    loading = true;
+    error = null;
+    const ask = mergeState(state, {}, columns);
+    Promise.resolve().then(function () { return remote(ask); }).then(function (res) {
+      if (destroyed || seq !== remoteSeq) return;
+      remoteRes = res;
+      loading = false;
+      render();
+      emit('dt:loaded', { total: view ? view.filtered : 0 });
+    }, function (err) {
+      if (destroyed || seq !== remoteSeq) return;
+      loading = false;
+      error = { err: err, retry: reload };
+      render();
+    });
+  }
+
+  function reload() {
+    remoteSig = null;
+    render();
   }
 
   function renderBody() {
@@ -570,6 +613,7 @@ export function createTable(host, opts) {
     root.classList.toggle('dt-readonly', ro);
     let dropped = false;
     if (!selectable && selected.size) { selected.clear(); dropped = true; }
+    if (remote) fetchRemote();
     view = compute();
     locateHighlight();
     const pruned = (loading ? false : pruneSelection()) || dropped;
@@ -690,9 +734,19 @@ export function createTable(host, opts) {
     closePop(false);
     colsBox.open = false;
     if (was) return;
-    const values = distinctValues(rows, col, index);
+    const labels = {};
     const counts = {};
-    index.filterValues(col.key).forEach(function (vs) { vs.forEach(function (v) { counts[v] = (counts[v] || 0) + 1; }); });
+    let values;
+    if (remote) {
+      values = (Array.isArray(col.options) ? col.options : []).map(function (x) {
+        const v = x && typeof x === 'object' ? String(x.value) : String(x);
+        labels[v] = x && typeof x === 'object' && x.label != null ? String(x.label) : v;
+        return v;
+      });
+    } else {
+      values = distinctValues(rows, col, index);
+      index.filterValues(col.key).forEach(function (vs) { vs.forEach(function (v) { counts[v] = (counts[v] || 0) + 1; }); });
+    }
     const popId = uid('pop');
     const list = h('ul', { class: 'dt-pop-list', role: 'group', 'aria-label': col.header + ' values' });
     const note = h('p', { class: 'dt-pop-note', hidden: true });
@@ -706,14 +760,14 @@ export function createTable(host, opts) {
       let matched = 0;
       for (let i = 0; i < values.length; i++) {
         const v = values[i];
-        if (qq && v.toLowerCase().indexOf(qq) < 0) continue;
+        if (qq && (labels[v] || v).toLowerCase().indexOf(qq) < 0) continue;
         matched++;
         if (shown >= POP_MAX_VALUES) continue;
         shown++;
         list.appendChild(h('li', null, h('label', { class: 'dt-opt' }, [
           h('input', { type: 'checkbox', value: v, checked: chosen.indexOf(v) >= 0 }),
-          h('span', { class: 'dt-pop-val' + (v === EMPTY ? ' dt-pop-empty' : ''), text: v }),
-          h('span', { class: 'dt-pop-n', text: fmt(counts[v] || 0) }),
+          h('span', { class: 'dt-pop-val' + (v === EMPTY ? ' dt-pop-empty' : ''), text: labels[v] || v }),
+          remote ? null : h('span', { class: 'dt-pop-n', text: fmt(counts[v] || 0) }),
         ])));
       }
       note.hidden = matched <= shown;
@@ -780,7 +834,9 @@ export function createTable(host, opts) {
   offs.push(on(search, 'input', function () {
     if (searchTimer) clearTimeout(searchTimer);
     const run = function () { searchTimer = 0; commit({ q: search.value }); };
-    if (rows.length > DEBOUNCE_ROWS) searchTimer = setTimeout(run, 150); else run();
+    if (remote) searchTimer = setTimeout(run, 250);
+    else if (rows.length > DEBOUNCE_ROWS) searchTimer = setTimeout(run, 150);
+    else run();
   }));
   offs.push(on(search, 'keydown', function (e) {
     if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; commit({ q: '' }); }
@@ -956,6 +1012,7 @@ export function createTable(host, opts) {
     getSelection: selectionIds,
     clearSelection: function () { if (selected.size) selectAll(false); },
     refresh: function () { index = createIndex(rows, columns); render(); },
+    reload: reload,
     destroy: function () {
       if (destroyed) return;
       destroyed = true;

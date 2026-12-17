@@ -1,0 +1,114 @@
+// Asset inventory page core (assets-core.js) and the DataTable remote helpers (SPEC §6.18, §6.13).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
+} from '../../fathom/static/js/assets-core.js';
+import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
+
+test('hash routes round-trip and fall back to the dashboard', () => {
+  assert.deepEqual(parseHash(''), { view: 'dashboard', id: '', tab: '', query: {} });
+  assert.deepEqual(parseHash('#/nope'), { view: 'dashboard', id: '', tab: '', query: {} });
+  assert.deepEqual(parseHash('#/assets/it-abcd1234'), { view: 'assets', id: 'it-abcd1234', tab: 'overview', query: {} });
+  assert.deepEqual(parseHash('#/assets/it-abcd1234/history'), { view: 'assets', id: 'it-abcd1234', tab: 'history', query: {} });
+  assert.equal(parseHash('#/assets/it-abcd1234/bogus').tab, 'overview');
+  assert.equal(parseHash('#/assets/../x').id, '');
+  const r = parseHash('#/assets?f.status=overdue|checked_out&q=sm58');
+  assert.deepEqual(r.query, { 'f.status': 'overdue|checked_out', q: 'sm58' });
+  assert.equal(buildHash(r), '#/assets?f.status=overdue|checked_out&q=sm58');
+  assert.equal(buildHash({ view: 'assets', id: 'it-abcd1234', tab: 'overview' }), '#/assets/it-abcd1234');
+  assert.equal(buildHash({ view: 'assets', id: 'it-abcd1234', tab: 'history' }), '#/assets/it-abcd1234/history');
+  assert.equal(buildHash({ view: 'people', id: 'it-abcd1234' }), '#/people');
+});
+
+test('table state maps to the items query: sort keys, | filters, paging', () => {
+  const q = itemsQuery({ q: ' sm58 ', sort: { col: 'location', dir: -1 }, filters: { status: ['overdue', 'in_repair'], bogus: ['x'], category: [] }, page: 3, pageSize: 25 },
+    { archived: '1', empty: '' });
+  assert.deepEqual(q, { q: 'sm58', sort: '-location', 'f.status': 'overdue|in_repair', page: 3, size: 25, archived: '1' });
+  assert.deepEqual(itemsQuery({ sort: { col: 'department', dir: 1 } }), { page: 1, size: 50 }, 'unsortable columns send no sort');
+});
+
+test('dashboard tiles carry counts, warnings and list links', () => {
+  const t = tiles({ counts: { assets: 12, overdue: 2, checked_out: 3, damaged: 0 }, lifecycles: { in_repair: 1 } });
+  const by = {};
+  t.forEach((x) => { by[x.key] = x; });
+  assert.equal(by.assets.n, 12);
+  assert.equal(by.assets.href, '#/assets');
+  assert.equal(by.overdue.warn, true);
+  assert.equal(by.damaged.warn, false);
+  assert.equal(by.in_repair.n, 1);
+  assert.equal(by.overdue.href, '#/assets?f.status=overdue');
+  assert.equal(by.damaged.href, '#/assets?f.condition=broken');
+  assert.equal(by.lost.n, 0);
+});
+
+test('status chip and filter choices', () => {
+  const labels = { in_stock: 'Available', in_repair: 'In repair', disposed: 'Disposed' };
+  assert.deepEqual(statusOf({ assignment: { to: 'Ann', due: '2026-01-01' } }, labels, '2026-02-01'), { text: 'Overdue: Ann', tone: 'warn' });
+  assert.deepEqual(statusOf({ assignment: { to: 'Ann', due: '2026-03-01' } }, labels, '2026-02-01'), { text: 'Out: Ann', tone: 'out' });
+  assert.deepEqual(statusOf({}, labels), { text: 'Available', tone: 'ok' });
+  assert.deepEqual(statusOf({ lifecycle: 'in_repair' }, labels), { text: 'In repair', tone: 'warn' });
+  assert.deepEqual(statusOf({ lifecycle: 'disposed' }, labels), { text: 'Disposed', tone: 'muted' });
+  assert.deepEqual(statusOf({ disposal: { state: 'requested' } }, labels), { text: 'Disposal requested', tone: 'warn' });
+  const opts = statusOptions([{ id: 'in_stock', label: 'Available' }, { id: 'old', label: 'Old', retired: true }]);
+  assert.deepEqual(opts.map((o) => o.value), ['checked_out', 'overdue', 'disposal_requested', 'warranty_expiring', 'in_stock']);
+});
+
+test('the form hides financial fields without the capability and patches only changes', () => {
+  assert.ok(!formFields(['view', 'edit']).some((f) => f.key === 'cost'));
+  assert.ok(formFields(['view', 'edit', 'financial']).some((f) => f.key === 'cost'));
+  const fields = formFields(['financial']);
+  assert.equal(fieldValue({ kind: 'money' }, '$1,250.50'), 1250.5);
+  assert.equal(fieldValue({ kind: 'int' }, 'x'), undefined);
+  assert.deepEqual(formPatch(fields, { name: 'Mic', serial: '', cost: '12' }, null), { patch: { name: 'Mic', cost: 12 } });
+  assert.deepEqual(formPatch(fields, { name: '' }, null), { error: 'name' });
+  assert.deepEqual(formPatch(fields, { quantity: 'many' }, null), { error: 'quantity' });
+  const item = { name: 'Mic', serial: 'A1', cost: 12, category: 'audio' };
+  assert.deepEqual(formPatch(fields, { name: 'Mic', serial: '', cost: '12', notes: '', category: '' }, item), { patch: { serial: null } });
+  assert.deepEqual(formPatch(fields, { name: 'Mic 2', cost: '15' }, item), { patch: { name: 'Mic 2', cost: 15 } });
+});
+
+test('history lines name the action, the changes and the note', () => {
+  const l = eventLine({ at: '2026-12-01T10:20:30Z', action: 'moved', by: 'ann', changes: { location: ['a', 'b'] }, note: 'shelf 2' }, { location: 'Location' });
+  assert.equal(l.when, '2026-12-01 10:20');
+  assert.equal(l.title, 'Moved by ann');
+  assert.equal(l.detail, 'Location: a \u2192 b \u00B7 \u201Cshelf 2\u201D');
+  assert.equal(eventLine({ action: 'checked_out', to: 'Bo', due: '2026-12-08' }).detail, 'to Bo \u00B7 due 2026-12-08');
+  assert.equal(eventLine({ action: 'something_new' }).title, 'something new');
+});
+
+test('item actions follow capabilities and state', () => {
+  const vol = ['view', 'circulate'];
+  const tech = ['view', 'financial', 'circulate', 'edit'];
+  const mgr = tech.concat(['manage']);
+  assert.deepEqual(Object.keys(itemActions({}, vol)).filter((k) => itemActions({}, vol)[k]), ['checkout', 'damage']);
+  assert.equal(itemActions({ quantity: 4 }, tech).checkout, false, 'pools are not checked out');
+  assert.equal(itemActions({ assignment: { to: 'x' } }, vol).checkin, true);
+  assert.equal(itemActions({ assignment: { to: 'x' } }, tech).dispose, false);
+  assert.equal(itemActions({ disposal: { state: 'requested' } }, tech).decide, false);
+  assert.equal(itemActions({ disposal: { state: 'requested' } }, mgr).decide, true);
+  assert.equal(itemActions({ lifecycle: 'disposed' }, tech).checkout, false);
+  assert.equal(itemActions({ archived: true }, tech).restore, true);
+  assert.equal(itemActions({ archived: true }, tech).edit, false);
+});
+
+test('money formats numbers only', () => {
+  assert.equal(money(1234.5, 'USD'), '$1,234.50');
+  assert.equal(money(null, 'USD'), '');
+  assert.equal(money('12', 'USD'), '');
+});
+
+test('DataTable remote view clamps the page to the server total', () => {
+  const v = remoteView({ rows: [{ id: 1 }, { id: 2 }], total: 52, all: 60 }, { page: 2, pageSize: 50 });
+  assert.deepEqual([v.total, v.filtered, v.pages, v.page, v.start, v.pageRows.length], [60, 52, 2, 2, 50, 2]);
+  const e = remoteView(null, { page: 4, pageSize: 25 });
+  assert.deepEqual([e.total, e.filtered, e.pages, e.page, e.rows.length], [0, 0, 1, 1, 0]);
+  assert.equal(remoteView({ rows: [], total: 5 }, { pageSize: 50 }).total, 5, 'without all, total is the match count');
+});
+
+test('DataTable remote key ignores order of filter values and empty filters', () => {
+  const a = remoteKey({ q: 'x ', sort: { col: 'name', dir: 1 }, filters: { s: ['b', 'a'], e: [] }, page: 1, pageSize: 50 });
+  const b = remoteKey({ q: 'x', sort: { col: 'name', dir: 1 }, filters: { s: ['a', 'b'] }, page: 1, pageSize: 50 });
+  assert.equal(a, b);
+  assert.notEqual(a, remoteKey({ q: 'x', sort: { col: 'name', dir: 1 }, filters: { s: ['a', 'b'] }, page: 2, pageSize: 50 }));
+});

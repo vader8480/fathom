@@ -362,6 +362,15 @@ shows what changes.
   damage (Damaged, In repair). `GET /api/v2/shelf/items` searches, filters,
   sorts and pages on the server; a page answers in well under a second at
   25 000 assets.
+- **Asset inventory page** (`/assets`, also *Asset inventory* in the user
+  menu): a dashboard (checked out, overdue, in repair, damaged, missing,
+  disposal requests, warranties ending) whose tiles open the matching
+  list; the server-paged asset list with search, filters and bulk move or
+  archive; each asset's page with check-out and check-in, damage reports,
+  disposal requests and decisions, duplicate and history; people and the
+  catalog. It needs no project, so a volunteer account (global role
+  `none`) lands there after signing in, and `/shelf/<item-id>` links open
+  the asset's page.
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured
@@ -646,6 +655,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/ledwall.js`, `js/ledwall-core.js`, `css/ledwall.css` | LED wall form, grid / resolution preview, pixel map export (prefix `lw-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css` | equipment shelf view, item and location dialogs, place-from-shelf dialog (prefix `shf-`) |
+| `assets.html`, `js/assets-app.js`, `js/assets-core.js`, `css/assets.css` | asset inventory page `/assets`: dashboard, server-paged asset list, asset page, people, catalog (prefix `as-`) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Rooms › Locations and Systems, Discovery, SOPs |
 | `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |

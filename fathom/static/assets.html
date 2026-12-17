@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fathom Assets">
+<title>Assets · Fathom</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="static/css/app.css">
+<link rel="stylesheet" href="static/css/datatable.css">
+<link rel="stylesheet" href="static/css/assets.css">
+</head>
+<body data-fathom-assets>
+<div id="as-app" class="as-app">
+  <header class="as-top">
+    <a class="as-brand" href="#/dashboard">Fathom <span class="as-brand-sub">Assets</span></a>
+    <nav id="as-nav" class="as-nav" aria-label="Inventory sections"></nav>
+    <span class="as-spacer"></span>
+    <a id="as-projects" class="as-link" href="./" hidden>Projects</a>
+    <span id="as-who" class="as-who"></span>
+    <button id="as-signout" class="ghost" type="button" hidden>Sign out</button>
+  </header>
+  <main id="as-main" class="as-main" tabindex="-1"><div class="as-loading">Loading…</div></main>
+</div>
+<div id="app-toasts" class="app-toasts" aria-live="polite"></div>
+<div id="app-dialog"></div>
+<script type="module" src="static/js/assets-app.js"></script>
+</body>
+</html>

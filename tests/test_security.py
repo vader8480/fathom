@@ -131,7 +131,7 @@ SPEC_ROLES = {
     ("POST", "/api/projects/{}/imports"): "editor", ("DELETE", "/api/projects/{}/imports"): "editor",
     ("GET", "/api/projects/{}/inspect"): "viewer", ("GET", "/api/projects/{}/trace"): "viewer", ("POST", "/api/projects/{}/build"): "editor",
     ("GET", "/api/projects/{}/builds"): "viewer", ("DELETE", "/api/projects/{}/builds/{}"): "editor",
-    ("GET", "/"): "viewer", ("GET", "/p/{}"): "viewer", ("GET", "/p/{}/{}"): "viewer", ("GET", "/p/{}/rooms"): "viewer",
+    ("GET", "/"): "viewer", ("GET", "/assets"): "viewer", ("GET", "/p/{}"): "viewer", ("GET", "/p/{}/{}"): "viewer", ("GET", "/p/{}/rooms"): "viewer",
     ("GET", "/p/{}/r/{}"): "viewer", ("GET", "/p/{}/r/{}/diagram.svg"): "viewer", ("GET", "/p/{}/r/{}/patch"): "viewer",
     ("GET", "/p/{}/d/{}"): "viewer", ("GET", "/p/{}/sop"): "viewer", ("GET", "/p/{}/sop/{}"): "viewer",
     ("POST", "/p/{}/problems"): "viewer", ("POST", "/s/{}/problems"): "public",
@@ -152,7 +152,7 @@ SPEC_ROLES = {
     ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
     ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
     # asset register (FR-AIM-08..09, 80)
-    ("GET", "/api/v2/shelf/items"): "inv:view", ("POST", "/api/v2/shelf/items/bulk"): "inv:edit",
+    ("GET", "/api/v2/shelf/items"): "inv:view", ("GET", "/api/v2/shelf/dashboard"): "inv:view", ("POST", "/api/v2/shelf/items/bulk"): "inv:edit",
     ("POST", "/api/v2/shelf/items/batch"): "inv:edit", ("POST", "/api/v2/shelf/items/{}/clone"): "inv:edit",
     ("POST", "/api/v2/shelf/items/{}/dispose"): "inv:edit", ("POST", "/api/v2/shelf/items/{}/dispose/decision"): "inv:manage",
     ("POST", "/api/v2/shelf/items/{}/damage"): "inv:circulate",
