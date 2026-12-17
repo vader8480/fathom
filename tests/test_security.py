@@ -170,6 +170,11 @@ SPEC_ROLES = {
     ("POST", "/api/v2/shelf/people/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/models/{}/files"): "inv:view",
     ("POST", "/api/v2/shelf/models/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/files/{}/{}"): "inv:view",
     ("DELETE", "/api/v2/shelf/files/{}"): "inv:edit",
+    # stock (FR-AIM-40..45)
+    ("GET", "/api/v2/shelf/stock"): "inv:view", ("POST", "/api/v2/shelf/stock"): "inv:edit",
+    ("GET", "/api/v2/shelf/stock/reorder"): "inv:financial", ("GET", "/api/v2/shelf/stock/{}"): "inv:view",
+    ("PATCH", "/api/v2/shelf/stock/{}"): "inv:edit", ("DELETE", "/api/v2/shelf/stock/{}"): "inv:configure",
+    ("POST", "/api/v2/shelf/stock/{}/tx"): "inv:edit", ("GET", "/api/v2/shelf/stock/{}/ledger"): "inv:view",
 }
 RANK = {"viewer": 1, "editor": 2, "admin": 3}
 SAMPLES = ["proj", "main", "atem-mini", "rk-foh", "cables", "1", "nobody", "imp-0001", "att-000000000000", "sh-abc123", "fp-none",
@@ -185,7 +190,7 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "fid": "f-00000000",  # gallery folders
                "item": "it-00000000",  # equipment shelf
                "cat": "audio", "pick": "funding_source", "rec_kind": "vendors", "rec_id": "vn-00000000",  # inventory catalog
-               "person": "pe-00000000"}  # people
+               "person": "pe-00000000", "stock": "sk-00000000"}  # people
 DISCOVERY_FIXTURES = str(Path(__file__).parent / "fixtures" / "discovery")
 
 

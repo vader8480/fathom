@@ -114,7 +114,11 @@ components) and §6.14 (storage keys).
  global role `none` land here. UI suite `test_ui_assets`. Documents and
  photos on assets, people and models live in `fathom/inventory_files.py`
  (`<data>/inventory/files/`, index `files.json`; API suite
- `test_inventory_files`); invoices and receipts need `financial`.
+ `test_inventory_files`); invoices and receipts need `financial`. Stock
+ (FR-AIM-40..45) is `fathom/stock.py`: `stock.json` plus the append-only
+ `stock-ledger.jsonl`; levels are always the ledger replayed (never
+ store or edit them) and fixes are reversing lines. UI in
+ `assets-stock.js`; API suite `test_stock`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via

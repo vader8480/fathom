@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
-  uploadKinds, fileSize, isImage,
+  uploadKinds, fileSize, isImage, txEffects, txLine, lowOnly, qty,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -131,4 +131,25 @@ test('file sizes and image detection', () => {
   assert.equal(isImage({ mime: 'image/png' }), true);
   assert.equal(isImage({ mime: 'image/heic' }), false, 'HEIC downloads; browsers cannot show it inline');
   assert.equal(isImage(null), false);
+});
+
+test('stock routes, the low-stock tile and the ledger lines', () => {
+  assert.deepEqual(parseHash('#/stock/sk-abcd1234'), { view: 'stock', id: 'sk-abcd1234', tab: '', query: {} });
+  assert.equal(parseHash('#/stock/it-abcd1234').id, '');
+  assert.equal(buildHash({ view: 'stock', id: 'sk-abcd1234' }), '#/stock/sk-abcd1234');
+  const low = tiles({ counts: { low_stock: 2 } }).filter((t) => t.key === 'low_stock')[0];
+  assert.deepEqual([low.n, low.warn, low.href], [2, true, '#/stock?low=1']);
+  assert.deepEqual(txEffects({ type: 'transfer', qty: 10, from: 'a', to: 'b' }), [['a', -10], ['b', 10]]);
+  assert.deepEqual(txEffects({ type: 'write_off', qty: 3, from: 'a', reverses: 'tx-1' }), [['a', 3]]);
+  assert.deepEqual(txEffects({ type: 'adjust', location: 'a', delta: -2.5 }), [['a', -2.5]]);
+  const labels = { a: 'Store A', b: 'Store B' };
+  const tr = txLine({ id: 'tx-1', at: '2026-12-17T18:00:00Z', by: 'tom', type: 'transfer', qty: 10, from: 'a', to: 'b' }, labels, 'each');
+  assert.deepEqual([tr.what, tr.change, tr.where, tr.reversible], ['Transferred by tom', '10', 'Store A \u2192 Store B', true]);
+  const iss = txLine({ id: 'tx-2', type: 'issue', qty: 12, from: 'a', issued_to: { text: 'Youth' }, reversed_by: 'tx-3' }, labels, 'ft');
+  assert.deepEqual([iss.change, iss.detail, iss.reversible], ['-12 ft', 'to Youth \u00B7 reversed', false]);
+  const rev = txLine({ id: 'tx-3', type: 'issue', qty: 12, from: 'a', reverses: 'tx-2' }, labels, 'each');
+  assert.deepEqual([rev.what, rev.change, rev.reversible], ['Reversed: Issued', '+12', false]);
+  assert.equal(txLine({ type: 'adjust', location: 'a', delta: -10.5, counted: 990, reason: 'count' }, labels, 'ft').detail, 'counted 990 ft \u00B7 \u201Ccount\u201D');
+  assert.deepEqual(lowOnly([{ low: true, id: 1 }, { low: false, id: 2 }], true).map((x) => x.id), [1]);
+  assert.equal(qty(1000.5, 'each'), '1000.5');
 });

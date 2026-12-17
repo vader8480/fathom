@@ -6,7 +6,9 @@ asset page checks out and in, reports damage, requests and approves disposal and
 to moves selected rows; People and Catalog add records; a volunteer (dashboard answered with the view and
 circulate capabilities) sees no edit controls, and at m the page has no horizontal scroll. The Files tab
 uploads photos (the first becomes the header photo), switches the header photo and deletes a file; a
-volunteer may only add damage photos. Skips without Chrome (set ``FATHOM_CHROME``).
+volunteer may only add damage photos. Stock: receive 50, issue 12 and transfer 10 through the dialogs leave
+28 and 10, the ledger lists them and a reversal undoes one; the low-stock tile opens the low list. Skips
+without Chrome (set ``FATHOM_CHROME``).
 """
 from __future__ import annotations
 
@@ -188,6 +190,45 @@ class AssetsUi(UiCase):
             pg.click("#as-file-del-dlg [data-act=delete]")
             pg.wait_for("document.querySelectorAll('#as-files tr.dt-row').length === 1")
             self.assertTrue(pg.js("!!document.getElementById('as-photo')"), "the other photo stays the header photo")
+
+    def _tx(self, pg, act, values):
+        pg.click("#as-stk-" + act)
+        pg.wait_for("!!document.getElementById('as-tx-dlg')")
+        pg.js(";".join("document.getElementById(%s).value = %s" % (json.dumps(k), json.dumps(v)) for k, v in values.items()))
+        pg.click("#as-tx-dlg [data-act=tx]")
+        pg.wait_for("!document.getElementById('as-tx-dlg')")
+
+    def test_stock_receive_issue_transfer(self):
+        sk = self._api("POST", "/api/v2/shelf/stock", {"sku": "XLR-25", "description": "XLR cable 25 ft", "category": "cable_bulk",
+                                                       "default_location": "store", "reorder": {"point": 40, "qty": 50}})
+        with self.open("/assets#/stock", "d") as pg:
+            self._ok(pg)
+            pg.wait_for("!!document.querySelector('#as-stock tr[data-stock=%s]')" % sk["id"])
+            pg.click("#as-stock tr[data-stock=%s] a" % sk["id"])
+            pg.wait_for("!!document.getElementById('as-stock-item')")
+            self._tx(pg, "receive", {"as-tx-qty": "50", "as-tx-po": "PO-7"})
+            pg.wait_for("document.getElementById('as-stk-onhand') && document.getElementById('as-stk-onhand').textContent.indexOf('50 on hand') === 0")
+            self._tx(pg, "issue", {"as-tx-qty": "12", "as-tx-who": "Youth night"})
+            pg.wait_for("document.getElementById('as-stk-onhand') && document.getElementById('as-stk-onhand').textContent.indexOf('38 on hand') === 0")
+            self._tx(pg, "transfer", {"as-tx-qty": "10", "as-tx-to": "van"})
+            pg.wait_for("document.querySelectorAll('#as-ledger tr.dt-row').length === 3")
+            levels = pg.js("Array.prototype.map.call(document.querySelectorAll('#as-levels dd'), function (d) { return d.getAttribute('data-k') + '=' + d.textContent; })")
+            self.assertEqual(sorted(levels), ["store=28", "van=10"])
+            self.assertIn("low", pg.js("document.getElementById('as-stk-onhand').textContent"), "38 on hand is at or below 40")
+            pg.shot("assets-stock-d")
+            issue = pg.js("document.querySelectorAll('#as-ledger tr.dt-row')[1].getAttribute('data-tx')")
+            pg.click("#as-ledger tr[data-tx=%s] [data-act=reverse]" % issue)
+            pg.wait_for("!!document.getElementById('as-rev-dlg')")
+            pg.click("#as-rev-dlg [data-act=reverse]")
+            pg.wait_for("document.querySelectorAll('#as-ledger tr.dt-row').length === 4")
+            self.assertEqual(self._api("GET", "/api/v2/shelf/stock/" + sk["id"])["levels"], {"store": 40, "van": 10})
+            self.assertNotIn("low", pg.js("document.getElementById('as-stk-onhand').textContent"))
+            self._api("POST", "/api/v2/shelf/stock/%s/tx" % sk["id"], {"type": "write_off", "qty": 15, "from": "store", "reason": "test"})
+            pg.goto("#/dashboard")
+            pg.wait_for("!!document.querySelector('#as-tiles [data-k=low_stock]')")
+            pg.click("#as-tiles [data-k=low_stock]")
+            pg.wait_for("location.hash === '#/stock?low=1' && document.querySelectorAll('#as-stock tr.dt-row').length === 1")
+            self.assertTrue(pg.js("document.getElementById('as-stock-low').checked"))
 
     def test_volunteer_sees_no_edit_controls(self):
         dash = self._api("GET", "/api/v2/shelf/dashboard")

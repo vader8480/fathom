@@ -566,6 +566,8 @@ def _record_users(kind: str, rec: Dict[str, Any]) -> int:
         n += sum(1 for it in _live_shelf_items() if str(it.get("manufacturer") or "").strip().lower() in names)
     elif kind == "vendors":
         n += sum(1 for it in _live_shelf_items() if it.get("vendor_id") == rec["id"])
+        stock = read_cached(shelf_dir() / "stock.json")
+        n += sum(1 for sk in (stock or {}).get("items") or [] if isinstance(sk, dict) and not sk.get("archived") and sk.get("vendor_id") == rec["id"])
     elif kind == "departments":
         n += sum(1 for it in _live_shelf_items() if it.get("department") == rec["id"])
         n += sum(1 for d in records("departments") if d.get("parent") == rec["id"])

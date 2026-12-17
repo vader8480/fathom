@@ -95,3 +95,9 @@
 .as-file-acts { display: inline-flex; gap: 4px; justify-content: flex-end; }
 .as-person-files { margin-top: 12px; }
 @media (max-width: 699px) { .as-photo { width: 56px; height: 56px; } }
+
+/* stock (FR-AIM-40..45) */
+.as-btn { display: inline-flex; align-items: center; min-height: 30px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: var(--text); text-decoration: none; }
+.as-btn:hover { border-color: var(--accent); }
+.as-section { margin: 18px 0 8px; }
+@media (pointer: coarse) { .as-btn { min-height: 44px; } }
