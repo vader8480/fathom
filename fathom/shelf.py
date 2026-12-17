@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import asset_types, inventory_catalog, library, people
 from .access import members_only
+from .inventory_access import FINANCIAL
 from .inventory_store import InventoryError, diff as _diff, events_path, lock, log_event, now as _now, read_cached, shelf_dir
 from .network import normalize_mac
 from .project import _atomic_write_json, find_project_file, list_projects, load_dict, projects_root
@@ -1248,7 +1249,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     category and location include their descendants; ``status`` is ``checked_out``, ``overdue``,
     ``disposal_requested``, ``warranty_expiring`` or a lifecycle), ``archived``
     (``0`` default, ``1`` all, ``only``), ``sort`` (``-key`` descending), ``page`` (1-based), ``size`` (≤ 500).
-    Without ``financial`` the cost sort is ignored."""
+    Without ``financial`` the cost sort and filters on financial keys (``vendor_id``) are ignored."""
     data = snapshot()
     items = data["items"]
     tree = inventory_catalog.tree()
@@ -1257,7 +1258,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     rows = [it for it in items if (arch == "1") or (arch == "only" and it.get("archived")) or (arch not in ("1", "only") and not it.get("archived"))]
     every = len(rows)
     filters = {k[2:]: [x for x in str(v).split("|") if x][:50] for k, v in params.items()
-               if k.startswith("f.") and k[2:] in FILTER_KEYS and str(v) != ""}
+               if k.startswith("f.") and k[2:] in FILTER_KEYS and str(v) != "" and (financial or k[2:] not in FINANCIAL)}
     if "category" in filters:
         cats = set().union(*(_descendants(tree, c, lambda n: str(n.get("parent") or "")) for c in filters["category"]))
         rows = [it for it in rows if asset_types.effective_category(it, tree) in cats]

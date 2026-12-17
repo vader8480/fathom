@@ -1925,7 +1925,7 @@ def r_shelf_unassign(req: Request) -> Response:
                           "allocation": allocation}, headers={"ETag": f'"r{res["revision"]}"'})
 
 
-@route("GET", "/shelf/" + _SHELF_ITEM, role="viewer", summary="Stable link to a shelf item: opens it in the asset inventory", tags=["shelf"], page="app")
+@route("GET", "/shelf/" + _SHELF_ITEM, role="inv:view", summary="Stable link to a shelf item: opens it in the asset inventory", tags=["shelf"], page="app")
 def r_shelf_link(req: Request) -> Response:
     from . import shelf
 
