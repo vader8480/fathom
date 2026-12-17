@@ -8,7 +8,7 @@ import { createTable } from './datatable.js';
 import {
   VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
-  RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays,
+  RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays, FIELD_TYPES, categoryBody, modelChoices,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
@@ -455,12 +455,35 @@ function assetForm(item) {
 function newAsset() {
   const form = assetForm(null);
   const count = h('input', { type: 'text', inputmode: 'numeric', id: 'as-f-count', value: '1', autocomplete: 'off' });
+  const models = h('datalist', { id: 'as-f-template-list' });
+  const model = h('input', { type: 'text', id: 'as-f-template', list: 'as-f-template-list', autocomplete: 'off', placeholder: 'Search the equipment library' });
+  let choices = [];
+  function chosen() {
+    const v = model.value.trim();
+    return choices.filter(function (c) { return c.label === v || c.id === v; })[0] || null;
+  }
+  model.addEventListener('change', function () {
+    const c = chosen();
+    const name = form.node.querySelector('[data-field="name"]');
+    if (c && name && !name.value.trim()) name.value = c.label.replace(/ \([^)]*\)$/, '');
+  });
+  S.api.library({ source: 'all' }).then(function (res) {
+    choices = modelChoices(res.templates);
+    choices.forEach(function (c) { models.appendChild(h('option', { value: c.label })); });
+  }, function () { model.disabled = true; model.placeholder = 'The library needs a project role'; });
+  const pick = h('div', { class: 'as-form' }, [field('From a model', h('span', null, [model, models]),
+    'Manufacturer, model, category and specs come from the library model; values you enter win.')]);
   const extra = h('div', { class: 'as-form' }, [field('How many units', count, 'More than one adds that many units, each with its own tag.')]);
   const d = dialog({
-    title: 'New asset', wide: true, id: 'as-new-dlg', body: h('div', null, [form.node, extra]),
+    title: 'New asset', wide: true, id: 'as-new-dlg', body: h('div', null, [pick, form.node, extra]),
     buttons: [{ label: 'Cancel' }, { label: 'Add', primary: true, act: 'add', run: function () {
       const res = formPatch(form.fields, readForm(d.box, form.fields), null);
       if (res.error) return Promise.reject(new Error('Check ' + res.error.replace(/_/g, ' ')));
+      if (model.value.trim()) {
+        const c = chosen();
+        if (!c) return Promise.reject(new Error('Pick a model from the list, or clear the model.'));
+        res.patch.template = c.id;
+      }
       const n = parseInt(count.value, 10) || 1;
       const call = n > 1 ? S.api.bulkShelfItems({ item: res.patch, count: n }) : S.api.createShelfItem(res.patch);
       return call.then(function (out) {
@@ -839,6 +862,8 @@ function personDialog(p, done) {
   const phone = h('input', { type: 'tel', id: 'as-p-phone', autocomplete: 'off' });
   const dept = select(blank().concat(recordOptions('departments')), p ? p.department : '', { id: 'as-p-dept' });
   const notes = h('textarea', { id: 'as-p-notes', rows: 2 });
+  const login = can('edit') ? h('input', { type: 'text', id: 'as-p-user', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Fathom username' }) : null;
+  if (login) login.value = (p && p.username) || '';
   name.value = (p && p.name) || '';
   email.value = (p && p.email) || '';
   phone.value = (p && p.phone) || '';
@@ -851,12 +876,14 @@ function personDialog(p, done) {
   }
   buttons.push({ label: p ? 'Save' : 'Add', primary: true, act: 'save', run: function () {
     const body = { name: name.value.trim(), email: email.value.trim(), phone: phone.value.trim(), department: dept.value, notes: notes.value.trim() };
+    if (login) body.username = login.value.trim();
     return (p ? S.api.updatePerson(p.id, body) : S.api.createPerson(body)).then(function () { toast('Saved', 'ok'); done(); });
   } });
   const files = p ? h('div', { class: 'as-person-files' }) : null;
   dialog({
     title: p ? p.name : 'Add a person', id: 'as-person-dlg', wide: !!p,
-    body: h('div', null, [h('div', { class: 'as-form' }, [field('Name *', name), field('Email', email), field('Phone', phone), field('Department', dept), field('Notes', notes)]), files]),
+    body: h('div', null, [h('div', { class: 'as-form' }, [field('Name *', name), field('Email', email), field('Phone', phone), field('Department', dept),
+      login ? field('Login', login, 'Their Fathom login, so Check out \u2192 To me and My items work for them.') : null, field('Notes', notes)]), files]),
     buttons: buttons,
   });
   if (files) filesPanel(files, 'people', p.id, { title: 'Files', hint: 'Signed agreements, waivers, training records.' });
@@ -946,9 +973,13 @@ function viewCatalog(main, r) {
     const host = h('div', { class: 'as-tablehost' });
     main.appendChild(host);
     if (tab === 'categories') {
+      const admin = can('configure');
       S.view = createTable(host, {
         key: 'as-categories', scope: 'org', caption: 'Categories', rows: list(cat.categories), noun: { one: 'category', many: 'categories' },
         ids: { table: 'as-categories' }, pageSize: 100,
+        actions: admin ? [h('button', { type: 'button', class: 'primary', id: 'as-add-cat', onclick: function () { categoryDialog(null); } }, 'Add category')] : [],
+        rowAttrs: function (c) { return { 'data-cat': c.id }; },
+        onRow: admin ? function (c) { categoryDialog(c); } : null,
         columns: [
           { key: 'path', header: 'Category' }, { key: 'tag_prefix', header: 'Tag prefix' }, { key: 'tracking', header: 'Tracking', filterable: true },
           { key: 'fields', header: 'Own fields', align: 'right', value: function (c) { return list(c.fields).length; } },
@@ -977,6 +1008,72 @@ function recordDialog(kind) {
     title: 'Add to ' + kind, id: 'as-rec-dlg', body: field('Name', name),
     buttons: [{ label: 'Cancel' }, { label: 'Add', primary: true, act: 'add', run: function () {
       return S.api.createCatalogRecord(kind, { name: name.value.trim() }).then(function () { toast('Added', 'ok'); onHash(); });
+    } }],
+  });
+}
+
+// A category and its fieldset (inventory admin). Existing fields keep their key and type; they are
+// retired, never removed, so stored values stay readable.
+function categoryDialog(cat) {
+  const label = h('input', { type: 'text', id: 'as-cat-label', autocomplete: 'off', required: true, value: cat ? cat.label : '' });
+  const parent = select(blank('Top level').concat(list(S.catalog && S.catalog.categories).filter(function (c) { return !c.retired; })
+    .map(function (c) { return { value: c.id, label: c.path }; })), cat ? cat.parent : '', { id: 'as-cat-parent', disabled: cat ? true : null });
+  const tracking = select([{ value: '', label: 'Like its parent' }, { value: 'serialized', label: 'Assets (each unit tagged)' },
+    { value: 'stock', label: 'Stock (counted)' }], cat ? cat.tracking_own || '' : '', { id: 'as-cat-tracking' });
+  const prefix = h('input', { type: 'text', id: 'as-cat-prefix', autocomplete: 'off', maxlength: 4, value: cat ? cat.tag_prefix_own || '' : '',
+    placeholder: cat && cat.tag_prefix ? cat.tag_prefix + ' (inherited)' : 'e.g. PJ' });
+  const prefixHint = h('span');
+  const syncPrefix = function () {
+    const top = cat ? !cat.parent : !parent.value;
+    prefix.disabled = !top;
+    tracking.options[0].textContent = top ? 'Assets (the default)' : 'Like its parent';
+    prefixHint.textContent = top ? 'New assets get tags like ' + (prefix.value.trim().toUpperCase() || (cat && cat.tag_prefix) || 'PJ') + '-00001.'
+      : 'Sub-categories use the tag prefix of their top-level category.';
+  };
+  parent.addEventListener('change', syncPrefix);
+  prefix.addEventListener('input', syncPrefix);
+  syncPrefix();
+  const rows = h('div', { class: 'as-cat-fields', id: 'as-cat-fields' });
+  function fieldRow(f) {
+    const old = !!(f && f.key);
+    const r = h('div', { class: 'as-cat-field', 'data-key': old ? f.key : null }, [
+      h('input', { type: 'text', 'data-f': 'label', 'aria-label': 'Field name', placeholder: 'Field name', autocomplete: 'off', value: old ? f.label : '' }),
+      select(FIELD_TYPES, old ? f.type : 'text', { 'data-f': 'type', 'aria-label': 'Field type', disabled: old ? true : null }),
+      h('input', { type: 'text', 'data-f': 'options', 'aria-label': 'Choices', placeholder: 'Choices, separated by commas', autocomplete: 'off',
+        value: old && f.options ? f.options.join(', ') : '' }),
+      h('input', { type: 'text', 'data-f': 'unit', 'aria-label': 'Unit', placeholder: 'Unit', autocomplete: 'off', maxlength: 12, value: old && f.unit ? f.unit : '' }),
+      old ? h('label', { class: 'as-toggle' }, [h('input', { type: 'checkbox', 'data-f': 'retired', checked: !!f.retired }), h('span', null, 'Retired')]) : h('span'),
+    ]);
+    const type = r.querySelector('[data-f=type]');
+    const opts = r.querySelector('[data-f=options]');
+    const sync = function () { opts.hidden = !/select/.test(type.value); };
+    type.addEventListener('change', sync);
+    sync();
+    rows.appendChild(r);
+    return r;
+  }
+  list(cat && cat.fields).forEach(fieldRow);
+  if (!cat) fieldRow(null);
+  const inherited = cat ? list(cat.all_fields).filter(function (f) { return !list(cat.fields).some(function (o) { return o.key === f.key; }); }) : [];
+  const add = h('button', { type: 'button', id: 'as-cat-addf', onclick: function () { fieldRow(null).querySelector('input').focus(); } }, 'Add a field');
+  dialog({
+    title: cat ? 'Edit ' + cat.path : 'Add a category', wide: true, id: 'as-cat-dlg',
+    body: h('div', null, [
+      h('div', { class: 'as-form' }, [field('Name', label), field('Inside', parent), field('Tracked as', tracking),
+        field('Tag prefix', prefix, prefixHint)]),
+      h('h3', { class: 'as-h2' }, 'Fields'),
+      inherited.length ? h('p', { class: 'as-sub' }, 'Also has, from above: ' + inherited.map(function (f) { return f.label; }).join(', ') + '.') : null,
+      rows, add,
+    ]),
+    buttons: [{ label: 'Cancel' }, { label: cat ? 'Save' : 'Add', primary: true, act: 'save', run: function () {
+      const fields = Array.prototype.map.call(rows.children, function (r) {
+        const get = function (k) { const el = r.querySelector('[data-f=' + k + ']'); return el ? (el.type === 'checkbox' ? el.checked : el.value) : ''; };
+        return { key: r.getAttribute('data-key') || '', label: get('label'), type: get('type'), options: get('options'), unit: get('unit'), retired: get('retired') };
+      });
+      const res = categoryBody({ label: label.value, parent: parent.value, tracking: tracking.value, tag_prefix: prefix.disabled ? '' : prefix.value, fields: fields }, cat);
+      if (res.error) return Promise.reject(new Error(res.error));
+      const call = cat ? S.api.updateCategory(cat.id, res.body) : S.api.createCategory(res.body);
+      return call.then(function () { toast(cat ? 'Saved' : 'Added ' + res.body.label, 'ok'); onHash(); });
     } }],
   });
 }

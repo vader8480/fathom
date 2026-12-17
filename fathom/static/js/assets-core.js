@@ -490,3 +490,68 @@ export function exportUrl(entity, ext, query) {
   const keys = Object.keys(q).filter(function (k) { return q[k] !== '' && q[k] != null; }).sort();
   return 'api/v2/shelf/export/' + entity + '.' + ext + (keys.length ? '?' + keys.map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(q[k]); }).join('&') : '');
 }
+
+// Catalog administration and create-from-model (FR-AIM-01, 08).
+export const FIELD_TYPES = [
+  { value: 'text', label: 'Text' }, { value: 'int', label: 'Whole number' }, { value: 'number', label: 'Number' },
+  { value: 'bool', label: 'Yes / no' }, { value: 'date', label: 'Date' }, { value: 'select', label: 'One of a list' },
+  { value: 'multi_select', label: 'Several of a list' }, { value: 'ip', label: 'IP address' }, { value: 'mac', label: 'MAC address' },
+];
+
+// A key the catalog accepts (lower-case letters, digits, _; starts with a letter) from a label.
+export function slugKey(label, max) {
+  let s = str(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (s && !/^[a-z]/.test(s)) s = 'f_' + s;
+  return s.slice(0, max || 40).replace(/_+$/, '');
+}
+
+// The POST / PATCH body for a category form; {error} names what to fix. `cur` is the category being
+// edited (its id, parent and existing field keys stay).
+export function categoryBody(values, cur) {
+  const v = values || {};
+  const label = str(v.label).trim();
+  if (!label) return { error: 'Give the category a name.' };
+  const prefix = str(v.tag_prefix).trim().toUpperCase();
+  if (prefix && !/^[A-Z]{2,4}$/.test(prefix)) return { error: 'A tag prefix is 2 to 4 letters.' };
+  const fields = [];
+  const keys = {};
+  const rows = v.fields || [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || {};
+    const flabel = str(r.label).trim();
+    if (!flabel && !r.key) continue;
+    const key = r.key || slugKey(flabel, 40);
+    if (!key) return { error: 'Field ' + (i + 1) + ' needs a name with letters or digits.' };
+    if (keys[key]) return { error: 'Two fields are called \u201C' + flabel + '\u201D.' };
+    keys[key] = true;
+    const f = { key: key, label: flabel || key, type: r.type || 'text' };
+    if (f.type === 'select' || f.type === 'multi_select') {
+      const opts = str(r.options).split(',').map(function (o) { return o.trim(); }).filter(Boolean);
+      if (!opts.length) return { error: '\u201C' + f.label + '\u201D needs its choices, separated by commas.' };
+      f.options = opts;
+    }
+    const unit = str(r.unit).trim();
+    if (unit) f.unit = unit;
+    if (r.retired) f.retired = true;
+    fields.push(f);
+  }
+  const body = { label: label, tag_prefix: prefix, fields: fields };
+  if (v.tracking !== undefined) body.tracking = v.tracking || '';
+  if (!cur) {
+    body.id = slugKey(v.id || label, 32);
+    if (body.id.length < 2) return { error: 'Give the category a longer name.' };
+    body.parent = str(v.parent);
+  }
+  return { body: body };
+}
+
+// Library templates as picker choices: "Manufacturer Model", made unique with the id when two read alike.
+export function modelChoices(templates) {
+  const rows = (templates || []).filter(function (t) { return t && t.id; }).map(function (t) {
+    return { id: t.id, label: [t.manufacturer, t.model].filter(Boolean).join(' ') || t.name || t.id };
+  });
+  const seen = {};
+  rows.forEach(function (r) { seen[r.label] = (seen[r.label] || 0) + 1; });
+  rows.forEach(function (r) { if (seen[r.label] > 1) r.label += ' (' + r.id + ')'; });
+  return rows.sort(function (a, b) { return a.label.localeCompare(b.label); });
+}

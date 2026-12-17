@@ -13,4 +13,4 @@ point and ``fathom.cli`` for the command line.
 
 from __future__ import annotations
 
-__version__ = "0.3.2"
+__version__ = "0.4.0"

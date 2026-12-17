@@ -153,9 +153,12 @@ class AssetsUi(UiCase):
             pg.wait_for("!!document.getElementById('as-add-person')")
             pg.click("#as-add-person")
             pg.wait_for("!!document.getElementById('as-person-dlg')")
-            pg.js("document.getElementById('as-p-name').value = 'Robin Volunteer'; document.getElementById('as-p-email').value = 'robin@example.org'")
+            pg.js("document.getElementById('as-p-name').value = 'Robin Volunteer'; document.getElementById('as-p-email').value = 'robin@example.org';"
+                  "document.getElementById('as-p-user').value = 'robin'")
             pg.click("#as-person-dlg [data-act=save]")
             pg.wait_for("document.getElementById('as-people').textContent.indexOf('Robin Volunteer') >= 0")
+            robin = [p for p in self._api("GET", "/api/v2/shelf/people")["people"] if p["name"] == "Robin Volunteer"][0]
+            self.assertEqual(robin["username"], "robin", "the Login field links the person to a login")
             pg.goto("#/catalog?t=departments")
             pg.wait_for("!!document.getElementById('as-add-record')")
             pg.click("#as-add-record")

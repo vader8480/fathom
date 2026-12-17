@@ -147,3 +147,12 @@
   .as-imp-samples { grid-column: 1 / -1; grid-row: 2; }
   .as-imp-map-head { display: none; }
 }
+
+/* Category dialog (catalog administration) */
+.as-cat-fields { display: grid; gap: 6px; margin: 6px 0 10px; }
+.as-cat-field { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(150px, 1fr) minmax(120px, 2fr) 72px auto; gap: 6px; align-items: center; }
+.as-cat-field input[hidden] { visibility: hidden; display: block; }
+@media (max-width: 699px) {
+  .as-cat-field { grid-template-columns: 1fr 1fr; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .as-cat-field input[hidden] { display: none; }
+}

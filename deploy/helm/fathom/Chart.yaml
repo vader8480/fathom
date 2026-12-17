@@ -7,8 +7,8 @@ type: application
 # version and appVersion both follow fathom.__version__ (fathom/__init__.py):
 # tests/test_helm_chart.py fails when they drift, and the publish workflow
 # refuses a v* tag that does not match.
-version: 0.3.2
-appVersion: "0.3.2"
+version: 0.4.0
+appVersion: "0.4.0"
 kubeVersion: ">=1.23.0-0"
 home: https://github.com/vader8480/fathom
 sources:

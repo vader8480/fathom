@@ -2,7 +2,7 @@
 
 Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work is listed at the top.
 
-## Unreleased
+## 0.4.0
 
 ### Asset and inventory management (Phase 1)
 
@@ -65,6 +65,16 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   categories, locations, people and picklist values are understood; re-importing a file changes
   nothing. **Export** on the asset (with its filters), stock and people lists downloads CSV or XLSX
   (stdlib writer) that imports back as updates; financial columns need financial access.
+- **Catalog admin and models in the UI**: Catalog › **Add category** (inventory admins) creates a
+  category with its tracking, tag prefix (top level only) and fields; clicking a category edits
+  its name, prefix and fields (retire, never delete). **New asset** gains *From a model*, which
+  picks a library model and fills manufacturer, model, category and specs. The person dialog gains
+  *Login* (technicians and up) to link a person to a Fathom login for **Me** and **My items**.
+- **Demo data and acceptance** (FR-AIM-92): `fathom inventory seed --demo` fills an empty inventory
+  with a church campus (locations, people, about 100 assets from two dozen models, stock with
+  reorder points, loans, a repair) so every dashboard tile has data. `tests/test_ui_aim_acceptance.py`
+  walks the nine Phase 1 acceptance criteria in headless Chrome, and `docs/inventory-admin.md` is
+  the admin guide.
 
 ## 0.3.2
 

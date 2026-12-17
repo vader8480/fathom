@@ -220,6 +220,8 @@ export function createApi(opts) {
     shelfItems: function (params) { return get('api/v2/shelf/items', params || {}); },
     shelfDashboard: function () { return get('api/v2/shelf/dashboard'); },
     shelfCatalog: function () { return get('api/v2/shelf/catalog'); },
+    createCategory: function (body) { return send('POST', 'api/v2/shelf/categories', body); },
+    updateCategory: function (id, body) { return send('PATCH', 'api/v2/shelf/categories/' + enc(id), body); },
     bulkShelfItems: function (body) { return send('POST', 'api/v2/shelf/items/bulk', body); },
     batchShelfItems: function (body) { return send('POST', 'api/v2/shelf/items/batch', body); },
     cloneShelfItem: function (id, body) { return send('POST', 'api/v2/shelf/items/' + enc(id) + '/clone', body || {}); },
