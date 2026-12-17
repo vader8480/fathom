@@ -11,7 +11,7 @@ export const VIEWS = [
   { key: 'catalog', label: 'Catalog' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
-export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'history', label: 'History' }];
+export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
 
 function own(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
 function str(v) { return v === undefined || v === null ? '' : String(v); }
@@ -267,3 +267,33 @@ export function itemActions(item, caps) {
     restore: has('edit') && !!it.archived,
   };
 }
+
+// Documents and photos (FR-AIM-15). Invoices and receipts need the financial
+// permission; anyone who may circulate may add a damage photo to an asset.
+export const FILE_KINDS = [
+  { value: 'photo', label: 'Photo' }, { value: 'manual', label: 'Manual' }, { value: 'invoice', label: 'Invoice' },
+  { value: 'receipt', label: 'Receipt' }, { value: 'warranty', label: 'Warranty' }, { value: 'damage', label: 'Damage photo' },
+  { value: 'document', label: 'Document' }, { value: 'other', label: 'Other' },
+];
+export const FILE_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.heic,.pdf,.txt,.csv,.md,.xlsx,.xls,.docx,.doc,.pptx,.zip';
+const FINANCIAL_KINDS = ['invoice', 'receipt'];
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
+export function uploadKinds(caps, entity) {
+  const c = caps || [];
+  const has = function (k) { return c.indexOf(k) >= 0; };
+  return FILE_KINDS.filter(function (k) {
+    if (k.value === 'damage') return entity === 'items' && (has('circulate') || has('edit'));
+    if (!has('edit')) return false;
+    return FINANCIAL_KINDS.indexOf(k.value) < 0 || has('financial');
+  });
+}
+
+export function fileSize(n) {
+  const b = Number(n) || 0;
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return Math.round(b / 102.4) / 10 + ' KB';
+  return Math.round(b / (1024 * 102.4)) / 10 + ' MB';
+}
+
+export function isImage(file) { return !!file && IMAGE_TYPES.indexOf(file.mime) >= 0; }

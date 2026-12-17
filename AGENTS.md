@@ -111,7 +111,10 @@ components) and §6.14 (storage keys).
  `assets-app.js` + `assets-core.js` (`as-` in `assets.css`); its asset
  list is a `remote` DataTable over `GET /api/v2/shelf/items`. Controls
  follow `inventory_caps` from `GET /api/v2/shelf/dashboard`; accounts with
- global role `none` land here. UI suite `test_ui_assets`.
+ global role `none` land here. UI suite `test_ui_assets`. Documents and
+ photos on assets, people and models live in `fathom/inventory_files.py`
+ (`<data>/inventory/files/`, index `files.json`; API suite
+ `test_inventory_files`); invoices and receipts need `financial`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via

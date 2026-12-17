@@ -83,9 +83,15 @@ def redact_item(item: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+FINANCIAL_FILE_KINDS: Tuple[str, ...] = ("invoice", "receipt")
+
+
 def redact_event(ev: Dict[str, Any]) -> Dict[str, Any]:
-    """A history event without financial changes or values."""
+    """A history event without financial changes or values (an invoice or receipt upload keeps no file name)."""
     out = _strip(ev, FINANCIAL)
+    if out.get("kind") in FINANCIAL_FILE_KINDS:
+        out.pop("name", None)
+        out.pop("att", None)
     ch = out.get("changes")
     if isinstance(ch, dict):
         out["changes"] = {k: v for k, v in ch.items() if k.split(".")[-1] not in FINANCIAL}

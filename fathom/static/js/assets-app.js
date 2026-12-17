@@ -7,7 +7,7 @@ import { createApi } from './api.js';
 import { createTable } from './datatable.js';
 import {
   VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
-  formFields, formPatch, eventLine, itemActions, isOverdue,
+  formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
 } from './assets-core.js';
 
 const THEME_KEY = 'fathom.ui.theme';
@@ -488,6 +488,8 @@ function viewAsset(main, r) {
 
     main.appendChild(h('a', { class: 'as-back', href: buildHash({ view: 'assets' }) }, '\u2039 Assets'));
     const title = h('div', { class: 'as-asset-head', id: 'as-asset', 'data-item': it.id }, [
+      it.photo ? h('a', { class: 'as-photo-link', href: buildHash({ view: 'assets', id: it.id, tab: 'files' }), 'aria-label': 'Photos and files' },
+        h('img', { class: 'as-photo', id: 'as-photo', src: S.api.inventoryFileUrl(it.photo, 'photo'), alt: '' })) : null,
       h('div', { class: 'as-head-text' }, [
         h('h1', { class: 'as-title' }, [it.asset_tag ? h('span', { class: 'as-tag' }, it.asset_tag) : null, it.name || '(unnamed)']),
         h('p', { class: 'as-sub' }, [h('span', { class: 'as-chip ' + st.tone, id: 'as-status' }, st.text), it.archived ? h('span', { class: 'as-chip muted' }, 'Archived') : null,
@@ -504,6 +506,13 @@ function viewAsset(main, r) {
     const body = h('div', { class: 'as-tabbody' });
     main.appendChild(body);
     if (r.tab === 'history') return historyTab(body, it);
+    if (r.tab === 'files') {
+      const own = filesPanel(body, 'items', it.id, { photo: it.photo || '', changed: reload });
+      if (!it.template) return own;
+      return Promise.all([own, filesPanel(body, 'models', it.template, {
+        title: 'Model documents', hint: 'Shared by every ' + ([it.manufacturer, it.model].filter(Boolean).join(' ') || it.template) + ': manuals, spec sheets.',
+      })]);
+    }
     overviewTab(body, it);
     return null;
   }, function (e) {
@@ -579,6 +588,78 @@ function historyTab(body, it) {
   });
 }
 
+// Documents and photos on an asset, person or model (FR-AIM-15). opts.photo is
+// the asset's header photo id; opts.changed runs after an upload or delete.
+function filesPanel(host, entity, id, opts) {
+  const o = opts || {};
+  const kinds = uploadKinds(S.caps, entity);
+  const kindLabels = labelMap(FILE_KINDS, 'value', 'label');
+  const pre = entity === 'items' ? 'as-file' : 'as-' + entity + '-file';
+  const wrap = h('div', { class: 'as-files', id: pre + 's-panel' });
+  if (o.title) wrap.appendChild(h('h2', { class: 'as-h2' }, o.title));
+  if (o.hint) wrap.appendChild(h('p', { class: 'as-muted' }, o.hint));
+  host.appendChild(wrap);
+  const actions = [];
+  if (kinds.length) {
+    const only = kinds.length === 1;
+    const kind = select(only ? kinds : blank('Detect type').concat(kinds), only ? kinds[0].value : '', { id: pre + '-kind', 'aria-label': 'File type' });
+    const input = h('input', { type: 'file', id: pre + '-input', multiple: true, accept: FILE_ACCEPT, hidden: true });
+    const pick = h('button', { type: 'button', class: 'primary', id: pre + '-upload', onclick: function () { input.click(); } }, 'Upload');
+    S.offs.push(on(input, 'change', function () {
+      if (!input.files || !input.files.length) return;
+      const files = Array.prototype.slice.call(input.files);
+      input.value = '';
+      pick.disabled = true;
+      S.api.uploadInventoryFiles(entity, id, files, kind.value).then(function (res) {
+        const n = list(res.files).length;
+        toast('Uploaded ' + n + ' file' + (n === 1 ? '' : 's'), 'ok');
+        if (o.changed) o.changed(); else load();
+      }, function (e) { toast(errMsg(e), 'err'); }).then(function () { pick.disabled = false; });
+    }));
+    actions.push(kind, input, pick);
+  }
+  function remove(f) {
+    dialog({
+      title: 'Delete ' + f.name + '?', id: 'as-file-del-dlg',
+      body: h('p', null, 'The file is removed for good. The history keeps a line saying it was deleted.'),
+      buttons: [{ label: 'Cancel' }, { label: 'Delete', danger: true, primary: true, act: 'delete', run: function () {
+        return S.api.deleteInventoryFile(f.id).then(function () { toast('Deleted', 'ok'); if (o.changed) o.changed(); else load(); });
+      } }],
+    });
+  }
+  function makePhoto(f) {
+    S.api.setShelfPhoto(id, f.id).then(function () { toast('Header photo set', 'ok'); if (o.changed) o.changed(); }, function (e) { toast(errMsg(e), 'err'); });
+  }
+  const table = createTable(wrap, {
+    key: 'as-files', scope: 'org', caption: o.title || 'Files', persist: false, csv: false, rows: [], noun: { one: 'file', many: 'files' },
+    ids: { table: pre + 's' }, actions: actions, empty: kinds.length ? 'No files yet. Upload photos, manuals, invoices or warranties.' : 'No files yet.',
+    rowAttrs: function (f) { return { 'data-att': f.id }; },
+    columns: [
+      { key: 'name', header: 'Name', value: function (f) { return f.name; }, cell: function (f) {
+        const link = h('a', { href: S.api.inventoryFileUrl(f.id, f.name), target: '_blank', rel: 'noopener', class: 'as-file-name' }, [
+          isImage(f) ? h('img', { class: 'as-thumb', src: S.api.inventoryFileUrl(f.id, f.name), alt: '', loading: 'lazy' }) : null, f.name]);
+        return f.id === o.photo ? h('span', { class: 'as-file-cell' }, [link, h('span', { class: 'as-chip ok' }, 'Header photo')]) : link;
+      } },
+      { key: 'kind', header: 'Type', filterable: true, value: function (f) { return kindLabels[f.kind] || f.kind; } },
+      { key: 'size', header: 'Size', align: 'right', value: function (f) { return f.size; }, cell: function (f) { return fileSize(f.size); } },
+      { key: 'at', header: 'Added', width: 150, value: function (f) { return String(f.at || '').replace('T', ' ').slice(0, 16); } },
+      { key: 'by', header: 'By', hideOnMobile: true },
+      { key: 'act', header: '', sortable: false, value: function () { return ''; }, cell: function (f) {
+        const out = [];
+        if (entity === 'items' && can('edit') && isImage(f) && f.id !== o.photo) out.push(h('button', { type: 'button', class: 'ghost', 'data-act': 'photo', onclick: function () { makePhoto(f); } }, 'Use as photo'));
+        if (can('edit')) out.push(h('button', { type: 'button', class: 'ghost danger', 'data-act': 'delete', onclick: function () { remove(f); } }, 'Delete'));
+        return h('span', { class: 'as-file-acts' }, out);
+      } },
+    ],
+  });
+  if (entity === 'items') S.view = table;
+  function load() {
+    table.setLoading(true);
+    return S.api.inventoryFiles(entity, id).then(function (res) { table.setRows(list(res.files)); }, function (e) { table.setError(e, load); });
+  }
+  return load();
+}
+
 function checkoutDialog(it, done) {
   const days = Number(S.catalog && S.catalog.settings && S.catalog.settings.checkout_days) || 7;
   const due = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -617,11 +698,16 @@ function checkinDialog(it, done) {
 
 function damageDialog(it, done) {
   const note = h('textarea', { id: 'as-dmg-note', rows: 3 });
+  const photos = h('input', { type: 'file', id: 'as-dmg-photo', multiple: true, accept: 'image/*' });
   dialog({
     title: 'Report damage', id: 'as-dmg-dlg',
-    body: h('div', null, [h('p', { class: 'as-muted' }, 'Marks it Damaged and In repair.'), field('What happened', note)]),
+    body: h('div', null, [h('p', { class: 'as-muted' }, 'Marks it Damaged and In repair.'), field('What happened', note), field('Photos', photos, 'Optional. Taken now or from the library.')]),
     buttons: [{ label: 'Cancel' }, { label: 'Report', primary: true, act: 'damage', run: function () {
-      return S.api.reportDamage(it.id, { note: note.value.trim() }).then(function () { toast('Damage reported', 'ok'); done(); });
+      const files = Array.prototype.slice.call(photos.files || []);
+      return S.api.reportDamage(it.id, { note: note.value.trim() }).then(function () {
+        if (!files.length) return null;
+        return S.api.uploadInventoryFiles('items', it.id, files, 'damage').catch(function (e) { toast('The photos did not upload: ' + errMsg(e), 'err'); });
+      }).then(function () { toast('Damage reported', 'ok'); done(); });
     } }],
   });
 }
@@ -690,11 +776,13 @@ function personDialog(p, done) {
     const body = { name: name.value.trim(), email: email.value.trim(), phone: phone.value.trim(), department: dept.value, notes: notes.value.trim() };
     return (p ? S.api.updatePerson(p.id, body) : S.api.createPerson(body)).then(function () { toast('Saved', 'ok'); done(); });
   } });
+  const files = p ? h('div', { class: 'as-person-files' }) : null;
   dialog({
-    title: p ? p.name : 'Add a person', id: 'as-person-dlg',
-    body: h('div', { class: 'as-form' }, [field('Name *', name), field('Email', email), field('Phone', phone), field('Department', dept), field('Notes', notes)]),
+    title: p ? p.name : 'Add a person', id: 'as-person-dlg', wide: !!p,
+    body: h('div', null, [h('div', { class: 'as-form' }, [field('Name *', name), field('Email', email), field('Phone', phone), field('Department', dept), field('Notes', notes)]), files]),
     buttons: buttons,
   });
+  if (files) filesPanel(files, 'people', p.id, { title: 'Files', hint: 'Signed agreements, waivers, training records.' });
 }
 
 function viewPeople(main) {

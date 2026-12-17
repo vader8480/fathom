@@ -164,6 +164,12 @@ SPEC_ROLES = {
     # people (FR-AIM-07)
     ("GET", "/api/v2/shelf/people"): "inv:view", ("POST", "/api/v2/shelf/people"): "inv:circulate",
     ("PATCH", "/api/v2/shelf/people/{}"): "inv:edit",
+    # inventory documents and photos (FR-AIM-15)
+    ("GET", "/api/v2/shelf/items/{}/files"): "inv:view", ("POST", "/api/v2/shelf/items/{}/files"): "inv:circulate",
+    ("PUT", "/api/v2/shelf/items/{}/photo"): "inv:edit", ("GET", "/api/v2/shelf/people/{}/files"): "inv:view",
+    ("POST", "/api/v2/shelf/people/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/models/{}/files"): "inv:view",
+    ("POST", "/api/v2/shelf/models/{}/files"): "inv:edit", ("GET", "/api/v2/shelf/files/{}/{}"): "inv:view",
+    ("DELETE", "/api/v2/shelf/files/{}"): "inv:edit",
 }
 RANK = {"viewer": 1, "editor": 2, "admin": 3}
 SAMPLES = ["proj", "main", "atem-mini", "rk-foh", "cables", "1", "nobody", "imp-0001", "att-000000000000", "sh-abc123", "fp-none",

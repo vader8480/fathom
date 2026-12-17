@@ -1426,6 +1426,7 @@ def r_projects_v2(req: Request) -> Response:
 
 
 _SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
+_PERSON = r"(?P<person>pe-[a-z0-9]{8})"
 
 
 @route("GET", "/api/v2/shelf", role="inv:view", summary="The equipment shelf with live allocations", tags=["shelf"])
@@ -1554,7 +1555,119 @@ def r_shelf_update(req: Request) -> Response:
 def r_shelf_purge(req: Request) -> Response:
     from .shelf import purge_item
 
+    from .inventory_files import drop_owner
+
     purge_item(req.params["item"], author=req.username)
+    drop_owner("item", req.params["item"])
+    return Response.empty(204)
+
+
+# ---- inventory documents and photos (FR-AIM-15)
+
+_INV_FILE = r"(?P<att>att-[0-9a-f]{12})"
+_MODEL_ID = r"(?P<tid>[A-Za-z0-9][A-Za-z0-9._-]{0,127})"
+
+
+def _inv_files_visible(req: "Request", rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from .inventory_access import FINANCIAL_FILE_KINDS, can
+
+    return rows if can(req.inv_role, "financial") else [f for f in rows if f.get("kind") not in FINANCIAL_FILE_KINDS]
+
+
+def _inv_files_list(req: "Request", entity: str, owner: str) -> Response:
+    from .inventory_files import check_owner, list_for
+
+    check_owner(entity, owner)
+    return Response.json({"files": _inv_files_visible(req, list_for(entity, owner))})
+
+
+def _inv_files_upload(req: "Request", entity: str, owner: str) -> Response:
+    from .inventory_access import FINANCIAL_FILE_KINDS, can
+    from .inventory_files import add
+
+    kind = req.query.get("kind", "")
+    if kind != "damage" or entity != "item":
+        _inv_require(req, "edit")
+    if kind in FINANCIAL_FILE_KINDS and not can(req.inv_role, "financial"):
+        raise ApiError(403, "needs the inventory financial permission", "forbidden")
+    uploads = req.files()
+    if not uploads:
+        raise ApiError(400, "no file in the upload", "bad_value")
+    out = [add(entity, owner, fname, data, mime=ctype, kind=kind, author=req.username) for fname, data, ctype in uploads]
+    return Response.json({"files": out}, 201)
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/files", role="inv:view", summary="Documents and photos on an asset", tags=["shelf"])
+def r_inv_item_files(req: Request) -> Response:
+    return _inv_files_list(req, "item", req.params["item"])
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/files", role="inv:circulate",
+       summary="Upload documents / photos to an asset (?kind=photo|manual|invoice|receipt|warranty|damage|document|other; "
+               "kind=damage needs circulate, the rest edit)", tags=["shelf"], body="Multipart")
+def r_inv_item_files_post(req: Request) -> Response:
+    return _inv_files_upload(req, "item", req.params["item"])
+
+
+@route("PUT", "/api/v2/shelf/items/" + _SHELF_ITEM + "/photo", role="inv:edit", summary="Set ({att}) or clear ({att: null}) an asset's header photo",
+       tags=["shelf"])
+def r_inv_item_photo(req: Request) -> Response:
+    from .inventory_files import set_photo
+    from .shelf import item_view
+
+    att = req.json().get("att")
+    if att is not None and not isinstance(att, str):
+        raise ApiError(400, "att must be a file id or null", "bad_type")
+    set_photo(req.params["item"], att or None, author=req.username)
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
+
+
+@route("GET", "/api/v2/shelf/people/" + _PERSON + "/files", role="inv:view", summary="Documents on a person", tags=["shelf"])
+def r_inv_person_files(req: Request) -> Response:
+    return _inv_files_list(req, "person", req.params["person"])
+
+
+@route("POST", "/api/v2/shelf/people/" + _PERSON + "/files", role="inv:edit", summary="Upload documents to a person (?kind=)", tags=["shelf"], body="Multipart")
+def r_inv_person_files_post(req: Request) -> Response:
+    return _inv_files_upload(req, "person", req.params["person"])
+
+
+@route("GET", "/api/v2/shelf/models/" + _MODEL_ID + "/files", role="inv:view", summary="Manuals and documents on a library model", tags=["shelf"])
+def r_inv_model_files(req: Request) -> Response:
+    return _inv_files_list(req, "model", req.params["tid"])
+
+
+@route("POST", "/api/v2/shelf/models/" + _MODEL_ID + "/files", role="inv:edit", summary="Upload manuals / documents to a library model (?kind=)",
+       tags=["shelf"], body="Multipart")
+def r_inv_model_files_post(req: Request) -> Response:
+    return _inv_files_upload(req, "model", req.params["tid"])
+
+
+def _inv_file(req: "Request") -> Dict[str, Any]:
+    from .inventory_files import get
+
+    ent = get(req.params["att"])
+    if ent is None or not _inv_files_visible(req, [ent]):
+        raise ApiError(404, "file not found", "not_found")
+    return ent
+
+
+@route("GET", "/api/v2/shelf/files/" + _INV_FILE + r"/(?P<filename>[^/]+)", role="inv:view", summary="Download an inventory document or photo",
+       tags=["shelf"], page="file")
+def r_inv_file_get(req: Request) -> Response:
+    from .inventory_files import path_of
+
+    ent = _inv_file(req)
+    path = path_of(ent)
+    return _serve_user_file(path, str(ent.get("mime") or ""), path.name)
+
+
+@route("DELETE", "/api/v2/shelf/files/" + _INV_FILE, role="inv:edit", summary="Delete an inventory document or photo", tags=["shelf"])
+def r_inv_file_delete(req: Request) -> Response:
+    from .inventory_files import delete
+
+    _inv_file(req)
+    delete(req.params["att"], author=req.username)
     return Response.empty(204)
 
 
@@ -1668,7 +1781,6 @@ def r_record_delete(req: Request) -> Response:
 
 # ---- people (FR-AIM-07): borrowers and assignees, with or without a login
 
-_PERSON = r"(?P<person>pe-[a-z0-9]{8})"
 
 
 @route("GET", "/api/v2/shelf/people", role="inv:view", summary="People who borrow or are assigned inventory (?archived=1 includes archived)",

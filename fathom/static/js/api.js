@@ -229,6 +229,16 @@ export function createApi(opts) {
     people: function (o) { o = o || {}; return get('api/v2/shelf/people', { archived: o.archived ? 1 : '' }); },
     createPerson: function (body) { return send('POST', 'api/v2/shelf/people', body); },
     updatePerson: function (id, body) { return send('PATCH', 'api/v2/shelf/people/' + enc(id), body); },
+    // Documents and photos on an asset ('items'), person ('people') or library model ('models').
+    inventoryFiles: function (entity, id) { return get('api/v2/shelf/' + enc(entity) + '/' + enc(id) + '/files'); },
+    uploadInventoryFiles: function (entity, id, files, kind) {
+      const fd = new FormData();
+      Array.prototype.forEach.call(files || [], function (f) { fd.append('file', f, f.name); });
+      return send('POST', 'api/v2/shelf/' + enc(entity) + '/' + enc(id) + '/files', fd, { kind: kind || '' });
+    },
+    deleteInventoryFile: function (att) { return send('DELETE', 'api/v2/shelf/files/' + enc(att)); },
+    setShelfPhoto: function (id, att) { return send('PUT', 'api/v2/shelf/items/' + enc(id) + '/photo', { att: att || null }); },
+    inventoryFileUrl: function (att, name) { return url('api/v2/shelf/files/' + enc(att) + '/' + enc(name || 'file')); },
     createCatalogRecord: function (kind, body) { return send('POST', 'api/v2/shelf/' + enc(kind), body); },
     setShelfLocations: function (locations) { return send('PUT', 'api/v2/shelf/locations', { locations: locations }); },
     placeFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/place', body); },

@@ -4,17 +4,22 @@ Drives the real page on a ``tests/_ui.py`` server: dashboard tiles open the filt
 list; search and filters ask the server again; New asset creates a tagged asset and opens its page; the
 asset page checks out and in, reports damage, requests and approves disposal and shows history; bulk Move
 to moves selected rows; People and Catalog add records; a volunteer (dashboard answered with the view and
-circulate capabilities) sees no edit controls, and at m the page has no horizontal scroll. Skips without
-Chrome (set ``FATHOM_CHROME``).
+circulate capabilities) sees no edit controls, and at m the page has no horizontal scroll. The Files tab
+uploads photos (the first becomes the header photo), switches the header photo and deletes a file; a
+volunteer may only add damage photos. Skips without Chrome (set ``FATHOM_CHROME``).
 """
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import urllib.request
 
 try:
+    from _helpers import png_bytes
     from _ui import UiCase
 except ImportError:  # pragma: no cover
+    from tests._helpers import png_bytes
     from tests._ui import UiCase
 
 ROWS = "#as-table tbody tr.dt-row"
@@ -154,6 +159,36 @@ class AssetsUi(UiCase):
             pg.goto("#/catalog")
             pg.wait_for("document.querySelectorAll('#as-categories tr.dt-row').length > 5")
 
+    def test_files_tab_uploads_and_sets_the_photo(self):
+        proj = self._api("POST", "/api/v2/shelf/items", {"name": "Projector", "category": "video", "location": "hq"})
+        tmp = tempfile.mkdtemp(prefix="assets-files-")
+        paths = []
+        for name, size in (("front.png", (8, 6)), ("back.png", (6, 8))):
+            paths.append(os.path.join(tmp, name))
+            with open(paths[-1], "wb") as fh:
+                fh.write(png_bytes(*size))
+        with self.open("/assets#/assets/%s/files" % proj["id"], "d") as pg:
+            self._ok(pg)
+            pg.wait_for("!!document.getElementById('as-file-input') && !!document.getElementById('as-files')")
+            self.assertFalse(pg.js("!!document.getElementById('as-photo')"))
+            doc = pg.command("DOM.getDocument", {"depth": 1})
+            node = pg.command("DOM.querySelector", {"nodeId": doc["root"]["nodeId"], "selector": "#as-file-input"})["nodeId"]
+            pg.command("DOM.setFileInputFiles", {"nodeId": node, "files": paths})
+            pg.wait_for("document.querySelectorAll('#as-files tr.dt-row').length === 2 && !!document.getElementById('as-photo')")
+            pg.wait_for("document.getElementById('as-photo').complete && document.getElementById('as-photo').naturalWidth > 0")
+            first = self._api("GET", "/api/v2/shelf/items/" + proj["id"])["photo"]
+            self.assertEqual(pg.js("document.querySelectorAll('#as-files [data-act=photo]').length"), 1, "the header photo has no Use as photo")
+            pg.shot("assets-files-d")
+            pg.click("#as-files [data-act=photo]")
+            pg.wait_for("fetch('/api/v2/shelf/items/%s', {headers: {Accept: 'application/json'}}).then(function (r) { return r.json(); })"
+                        ".then(function (it) { return it.photo && it.photo !== %s; })" % (proj["id"], json.dumps(first)))
+            pg.wait_for("!!document.querySelector('#as-files tr[data-att=%s] [data-act=photo]')" % first)
+            pg.click("#as-files tr[data-att=%s] [data-act=delete]" % first)
+            pg.wait_for("!!document.getElementById('as-file-del-dlg')")
+            pg.click("#as-file-del-dlg [data-act=delete]")
+            pg.wait_for("document.querySelectorAll('#as-files tr.dt-row').length === 1")
+            self.assertTrue(pg.js("!!document.getElementById('as-photo')"), "the other photo stays the header photo")
+
     def test_volunteer_sees_no_edit_controls(self):
         dash = self._api("GET", "/api/v2/shelf/dashboard")
         dash.update(inventory_role="volunteer", inventory_role_label="Volunteer", inventory_caps=["circulate", "view"], projects=False)
@@ -172,6 +207,10 @@ class AssetsUi(UiCase):
                 self.assertFalse(pg.js("!!document.getElementById('%s')" % absent), absent)
             self.assertLessEqual(pg.js("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
             pg.shot("assets-page-m")
+            pg.click("a[data-tab=files]")
+            pg.wait_for("!!document.getElementById('as-file-kind')")
+            self.assertEqual(pg.js("Array.prototype.map.call(document.getElementById('as-file-kind').options, function (o) { return o.value; })"), ["damage"])
+            self.assertFalse(pg.js("!!document.querySelector('#as-files [data-act=delete]')"))
 
 
 if __name__ == "__main__":
