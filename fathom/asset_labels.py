@@ -155,12 +155,17 @@ def _qr(c: Any, text: str, x: float, y: float, side: float) -> None:
                 col += 1
 
 
-def code128_fits(code: str, width_mm: float) -> bool:
+def code128_width_mm(code: str) -> float:
+    """The narrowest width that keeps the Code 128 symbol (with quiet zones) printable; 0 if it cannot encode."""
     try:
-        n = code128.width(code) + 2 * code128.QUIET
+        return (code128.width(code) + 2 * code128.QUIET) * CODE128_MIN_MODULE_MM
     except ValueError:
-        return False
-    return width_mm / n >= CODE128_MIN_MODULE_MM
+        return 0.0
+
+
+def code128_fits(code: str, width_mm: float) -> bool:
+    need = code128_width_mm(code)
+    return bool(need) and width_mm >= need - 1e-9
 
 
 def _barcode(c: Any, code: str, x: float, y: float, w: float, h: float) -> None:
@@ -180,6 +185,18 @@ def _wrap(text: str, width_mm: float, size: float, max_lines: int) -> List[str]:
     words, out, cur = text.split(), [], ""
     for wd in words:
         trial = (cur + " " + wd).strip()
+        while text_width(wd, size) > width and text_width(trial, size) > width:
+            # a word longer than a line is broken where the line is full
+            cut = len(wd) - 1
+            while cut > 1 and text_width((cur + " " + wd[:cut]).strip(), size) > width:
+                cut -= 1
+            if cur and text_width((cur + " " + wd[:cut]).strip(), size) > width:
+                out.append(cur)
+                cur, trial = "", wd
+                continue
+            out.append((cur + " " + wd[:cut]).strip())
+            cur, wd = "", wd[cut:]
+            trial = wd
         if cur and text_width(trial, size) > width:
             out.append(cur)
             cur = wd
@@ -220,6 +237,10 @@ def draw(c: Any, lab: Dict[str, str], w: float, h: float, margin: float, with_co
     drew_bar = False
     if w >= h * 1.2:
         side = min(ih, iw * 0.5)
+        if with_code128 and ih >= 9 and not code128_fits(lab["code"], iw - side - gap):
+            need = code128_width_mm(lab["code"])
+            if need and iw - need - gap >= ih * 0.7:
+                side = min(side, iw - need - gap)
         _qr(c, lab["url"], margin, margin + (ih - side) / 2, side)
         tx, tw, ty, th = margin + side + gap, iw - side - gap, margin, ih
         if with_code128 and th >= 9 and code128_fits(lab["code"], tw):
