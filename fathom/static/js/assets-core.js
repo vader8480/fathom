@@ -2,7 +2,7 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me | scan
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me | scan | import
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -12,6 +12,7 @@ export const VIEWS = [
   { key: 'catalog', label: 'Catalog' },
   { key: 'me', label: 'My items' },
   { key: 'scan', label: 'Scan' },
+  { key: 'import', label: 'Import', cap: 'edit' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
 export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
@@ -233,6 +234,7 @@ const ACTIONS = {
 export function eventLine(ev, labels) {
   const e = ev || {};
   const parts = [];
+  if (e.via === 'import') parts.push('imported');
   if (e.to) parts.push('to ' + e.to);
   if (e.due) parts.push('due ' + e.due);
   if (e.project) parts.push(e.project);
@@ -437,4 +439,54 @@ export function quickActions(item, caps) {
   if (a.checkin) out.push('checkin');
   if (a.damage) out.push('damage');
   return out;
+}
+
+// Import and export (FR-AIM-82, 83).
+export const IMPORT_ENTITIES = [
+  { value: 'assets', label: 'Assets' }, { value: 'stock', label: 'Stock items' },
+  { value: 'locations', label: 'Locations' }, { value: 'models', label: 'Library models' },
+];
+export const IMPORT_MODES = [
+  { value: 'upsert', label: 'Update it (add the rest)' },
+  { value: 'create', label: 'Skip it (only add new)' },
+  { value: 'update', label: 'Update it (add nothing)' },
+];
+export const IMPORT_RESULTS = { create: 'New', update: 'Update', skip: 'Unchanged', error: 'Problem' };
+
+// The column → field mapping to send: unmapped columns and duplicate fields are
+// dropped (the first column naming a field keeps it).
+export function importMapping(picks) {
+  const out = {};
+  const used = {};
+  Object.keys(picks || {}).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (col) {
+    const key = picks[col];
+    if (!key || used[key]) return;
+    used[key] = true;
+    out[col] = key;
+  });
+  return out;
+}
+
+// One line about a preview or apply: "12 new · 3 updates · 40 unchanged · 2 problems".
+export function importSummary(counts) {
+  const c = counts || {};
+  const part = function (n, one, many) { return n ? n + ' ' + (n === 1 ? one : many) : ''; };
+  return [part(c.create, 'new', 'new'), part(c.update, 'update', 'updates'), part(c.skip, 'unchanged', 'unchanged'),
+    part(c.error, 'problem', 'problems')].filter(Boolean).join(' \u00B7 ') || 'No rows';
+}
+
+export function importDetail(row) {
+  const r = row || {};
+  const msgs = (r.messages || []).map(function (m) { return m.field ? m.field + ': ' + m.message : m.message; });
+  if (msgs.length) return msgs.join('; ');
+  return (r.changes || []).length ? 'Changes ' + r.changes.join(', ').replace(/_/g, ' ') : '';
+}
+
+// The export download path (relative to the app root) for a list's query; paging is dropped.
+export function exportUrl(entity, ext, query) {
+  const q = Object.assign({}, query || {});
+  delete q.page;
+  delete q.size;
+  const keys = Object.keys(q).filter(function (k) { return q[k] !== '' && q[k] != null; }).sort();
+  return 'api/v2/shelf/export/' + entity + '.' + ext + (keys.length ? '?' + keys.map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(q[k]); }).join('&') : '');
 }

@@ -22,7 +22,8 @@ export function viewStock(main, r, ui) {
   if (r.query.t === 'reorder') return viewReorder(main, ui);
   const low = h('input', { type: 'checkbox', id: 'as-stock-low', checked: r.query.low === '1' });
   const archived = h('input', { type: 'checkbox', id: 'as-stock-archived' });
-  const actions = [h('label', { class: 'as-toggle' }, [low, h('span', null, 'Low only')]), h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')])];
+  const actions = [h('label', { class: 'as-toggle' }, [low, h('span', null, 'Low only')]), h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')]),
+    ui.exportButton('stock', 'stock items', function () { return { archived: archived.checked ? '1' : '' }; })];
   if (ui.can('edit')) actions.unshift(h('button', { type: 'button', class: 'primary', id: 'as-new-stock', onclick: function () { stockDialog(null, ui, function (s) { ui.navigate({ view: 'stock', id: s.id }); }); } }, 'New stock item'));
   const headActs = ui.can('financial') ? [h('a', { class: 'as-btn', id: 'as-reorder', href: buildHash({ view: 'stock', query: { t: 'reorder' } }) }, 'Reorder report')] : [];
   main.appendChild(ui.head('Stock', 'Consumables and bulk goods counted by quantity. Levels come from the ledger of receipts, issues, transfers and counts.', headActs));

@@ -1453,6 +1453,7 @@ def r_shelf_dashboard(req: Request) -> Response:
 
     from .people import person_for_username
     from .stock import low_count
+    from .users import role_at_least
 
     out = dashboard()
     out["counts"]["low_stock"] = low_count()
@@ -1460,7 +1461,8 @@ def r_shelf_dashboard(req: Request) -> Response:
     out["me"] = {"id": me["id"], "name": me.get("name", "")} if me else None
     out.update({"locations": snapshot()["locations"], "inventory_role": req.inv_role, "inventory_role_label": INV_ROLE_LABELS.get(req.inv_role, req.inv_role),
                 "inventory_caps": sorted(caps(req.inv_role)), "projects": req.role_for("") != "none", "username": req.username,
-                "currency": inventory_catalog.settings().get("currency") or "USD"})
+                "currency": inventory_catalog.settings().get("currency") or "USD",
+                "library_edit": req.user is None or role_at_least(req.role_for(""), "editor")})
     return Response.json(out)
 
 
@@ -2128,6 +2130,69 @@ def r_shelf_labels(req: Request) -> Response:
     except al.LabelError as e:
         raise ApiError(400, str(e), "bad_value")
     return Response(data, 200, "application/pdf", {"Content-Disposition": f'inline; filename="labels-{preset["id"]}.pdf"'})
+
+
+# ---- inventory import and export (FR-AIM-82, 83)
+
+_IMPORT_ID = r"(?P<imp>im-[a-z0-9]{10})"
+
+
+@route("POST", "/api/v2/shelf/import/inspect", role="inv:edit", summary="Upload a CSV / XLSX file to import: sheets, columns and suggested mappings",
+       tags=["shelf"], body="ImportUpload")
+def r_shelf_import_inspect(req: Request) -> Response:
+    from .inventory_io import inspect
+
+    return Response.json(inspect(req.json(), req.username), 201)
+
+
+def _import_run(req: Request, apply: bool) -> Response:
+    from .inventory_access import can
+    from .inventory_io import run
+    from .users import role_at_least
+
+    out = run(req.json(), req.username, admin=can(req.inv_role, "configure"), apply=apply,
+              can_models=req.user is None or role_at_least(req.role_for(""), "editor"), manage=can(req.inv_role, "manage"))
+    return Response.json(out)
+
+
+@route("POST", "/api/v2/shelf/import/preview", role="inv:edit", summary="Validate an uploaded import with a column mapping (writes nothing)",
+       tags=["shelf"], body="ImportRun")
+def r_shelf_import_preview(req: Request) -> Response:
+    return _import_run(req, False)
+
+
+@route("POST", "/api/v2/shelf/import/apply", role="inv:edit", summary="Apply the valid rows of an uploaded import in one write",
+       tags=["shelf"], body="ImportRun")
+def r_shelf_import_apply(req: Request) -> Response:
+    return _import_run(req, True)
+
+
+@route("GET", r"/api/v2/shelf/import/" + _IMPORT_ID + r"/errors\.csv", role="inv:edit", summary="The rows of the last preview or apply that had problems",
+       tags=["shelf"])
+def r_shelf_import_errors(req: Request) -> Response:
+    from .inventory_access import can
+    from .inventory_io import errors_csv
+
+    data = errors_csv(req.params["imp"], req.username, can(req.inv_role, "configure"))
+    return Response(data, 200, "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="{req.params["imp"]}-errors.csv"'})
+
+
+@route("GET", r"/api/v2/shelf/export/(?P<ent>assets|stock|people|locations)\.(?P<ext>csv|xlsx)", role="inv:view",
+       summary="Export the asset list (with its filters), stock, people or locations as CSV or XLSX", tags=["shelf"])
+def r_shelf_export(req: Request) -> Response:
+    from datetime import date
+
+    from . import xlsx
+    from .inventory_access import can
+    from .inventory_io import csv_bytes, export
+
+    ent, ext = req.params["ent"], req.params["ext"]
+    header, rows = export(ent, dict(req.query), can(req.inv_role, "financial"))
+    name = f"fathom-{ent}-{date.today().isoformat()}.{ext}"
+    if ext == "xlsx":
+        data = xlsx.workbook([{"name": ent.capitalize(), "header": header, "rows": rows}])
+        return Response(data, 200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(csv_bytes(header, rows), 200, "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---- room starters (phase3 P3C): bundled one-room church samples offered as project templates and as rooms to add

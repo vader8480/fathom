@@ -289,6 +289,15 @@ def _components() -> Dict[str, Any]:
             "reason": {"type": "string", "maxLength": 500}, "ref": {"type": "object", "description": "{po, event}"},
             "issued_to": {"type": "object", "description": "{person, text}"}, "unit_cost": {"type": "number", "description": "receive; needs financial"},
             "reverses": {"type": "string", "description": "a transaction id to undo (then nothing else but reason)"}}},
+        "ImportUpload": {"type": "object", "required": ["name", "data"], "properties": {
+            "name": {"type": "string", "description": "file name (.csv, .tsv, .txt or .xlsx)"},
+            "data": {"type": "string", "description": "the file as base64 or a data: URL (≤ 12 MB)"}}},
+        "ImportRun": {"type": "object", "required": ["id", "entity", "mapping"], "properties": {
+            "id": {"type": "string", "pattern": "^im-[a-z0-9]{10}$"}, "entity": {"type": "string", "enum": ["assets", "stock", "locations", "models"]},
+            "sheet": {"type": "string"}, "header_row": {"type": "integer", "minimum": 0, "description": "0-based row of the column names (default: detected)"},
+            "mapping": {"type": "object", "description": "{column index: field key}, keys from the inspect reply's fields"},
+            "mode": {"type": "string", "enum": ["upsert", "create", "update"], "default": "upsert"},
+            "date_order": {"type": "string", "enum": ["mdy", "dmy"], "default": "mdy"}}},
         "ShelfPlace": {"type": "object", "required": ["item"], "properties": {
             "item": {"type": "string", "pattern": "^it-[a-z0-9]{8}$"}, "count": {"type": "integer", "minimum": 1, "default": 1},
             "room": {"type": "string"}, "name": {"type": "string"},

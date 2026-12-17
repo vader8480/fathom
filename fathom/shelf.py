@@ -1323,6 +1323,26 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     (``0`` default, ``1`` all, ``only``), ``sort`` (``-key`` descending), ``page`` (1-based), ``size`` (≤ 500).
     Without ``financial`` the cost sort and filters on financial keys (``vendor_id``) are ignored."""
     data = snapshot()
+    rows, every, sort = _query(data, params, financial)
+    try:
+        size = max(1, min(MAX_PAGE, int(params.get("size") or 50)))
+        page = max(1, int(params.get("page") or 1))
+    except ValueError:
+        raise ShelfError(400, "page and size must be whole numbers", "bad_value")
+    total = len(rows)
+    pages = max(1, (total + size - 1) // size)
+    chunk = rows[(page - 1) * size:page * size]
+    place = _placements() if chunk else {}
+    return {"items": [_view(it, data["locations"], place.get(it["id"], []), role_for) for it in chunk],
+            "total": total, "all": every, "page": page, "size": size, "pages": pages, "sort": sort}
+
+
+def query_rows(params: Dict[str, str], financial: bool = True) -> List[Dict[str, Any]]:
+    """Every stored item ``query`` would list for ``params``, in its order (exports)."""
+    return _query(snapshot(), params, financial)[0]
+
+
+def _query(data: Dict[str, Any], params: Dict[str, str], financial: bool) -> Tuple[List[Dict[str, Any]], int, str]:
     items = data["items"]
     tree = inventory_catalog.tree()
     by_loc = {loc["id"]: loc for loc in data["locations"]}
@@ -1362,18 +1382,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     keyed = sorted(((_sort_value(it, key, tree, by_loc), it) for it in rows), key=lambda p: (str(p[1].get("name") or "").lower(), str(p[1].get("asset_tag") or ""), p[1]["id"]))
     keyed.sort(key=lambda p: p[0][1], reverse=desc)
     keyed.sort(key=lambda p: p[0][0])
-    rows = [it for _, it in keyed]
-    try:
-        size = max(1, min(MAX_PAGE, int(params.get("size") or 50)))
-        page = max(1, int(params.get("page") or 1))
-    except ValueError:
-        raise ShelfError(400, "page and size must be whole numbers", "bad_value")
-    total = len(rows)
-    pages = max(1, (total + size - 1) // size)
-    chunk = rows[(page - 1) * size:page * size]
-    place = _placements() if chunk else {}
-    return {"items": [_view(it, data["locations"], place.get(it["id"], []), role_for) for it in chunk],
-            "total": total, "all": every, "page": page, "size": size, "pages": pages, "sort": ("-" if desc else "") + key}
+    return [it for _, it in keyed], every, ("-" if desc else "") + key
 
 
 # ------------------------------------------------------------------ placing an item in a project

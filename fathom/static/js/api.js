@@ -231,6 +231,10 @@ export function createApi(opts) {
     updatePerson: function (id, body) { return send('PATCH', 'api/v2/shelf/people/' + enc(id), body); },
     shelfMe: function () { return get('api/v2/shelf/me'); },
     resolveCode: function (code) { return get('api/v2/shelf/resolve', { code: code }); },
+    shelfImportInspect: function (body) { return send('POST', 'api/v2/shelf/import/inspect', body); },
+    shelfImportPreview: function (body) { return send('POST', 'api/v2/shelf/import/preview', body); },
+    shelfImportApply: function (body) { return send('POST', 'api/v2/shelf/import/apply', body); },
+    shelfImportErrorsUrl: function (id) { return url('api/v2/shelf/import/' + enc(id) + '/errors.csv'); },
     shelfLabelPresets: function () { return get('api/v2/shelf/labels/presets'); },
     // path from assets-core.labelsUrl (relative), made absolute against the app base
     rawUrl: function (path) { return base + path; },

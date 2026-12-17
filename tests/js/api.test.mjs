@@ -1,7 +1,9 @@
 // T2: js/api.js (W5) against SPEC §6.3, FR-MOB-08, FR-SEC-03 (fake fetch + fake storage, no network).
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadModule, loadFixtureDoc, loadVocab, m, need } from './fixtures/helpers.mjs';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { loadModule, loadFixtureDoc, loadVocab, m, need, STATIC } from './fixtures/helpers.mjs';
 
 const { mod: api, skip: absent, error } = await loadModule('js/api.js', 'W5');
 const mcL = await loadModule('js/model-core.js', 'W5');
@@ -361,4 +363,18 @@ T('P4C: llm settings and proposal methods hit the P4A/P4B routes; ask passes att
   assert.equal(f.calls[6].method, 'POST'); assert.equal(f.calls[6].url, '/api/v2/projects/my%20show/assistant/apply');
   assert.deepEqual(JSON.parse(f.calls[6].body), { id: 'prop-1', base_revision: 3 });
   f.calls.forEach((c) => assert.equal(c.headers.get('X-Fathom'), '1'));
+});
+
+test('createApi has no duplicate method names (a later key silently replaces an earlier one)', () => {
+  const src = readFileSync(path.join(STATIC, 'js', 'api.js'), 'utf8');
+  const seen = {};
+  const dupes = [];
+  src.split('\n').forEach((line, i) => {
+    const mm = /^ {4}([A-Za-z_$][\w$]*): /.exec(line);
+    if (!mm) return;
+    if (seen[mm[1]]) dupes.push(mm[1] + ' (lines ' + seen[mm[1]] + ' and ' + (i + 1) + ')');
+    else seen[mm[1]] = i + 1;
+  });
+  assert.ok(Object.keys(seen).length > 50, 'found the createApi methods');
+  assert.deepEqual(dupes, []);
 });

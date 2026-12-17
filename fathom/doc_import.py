@@ -197,7 +197,7 @@ def decode_text(data: bytes) -> str:
         return data.decode("cp1252", "replace")
 
 
-def read_csv(data: bytes) -> List[List[str]]:
+def read_csv(data: bytes, max_rows: int = MAX_ROWS, max_cols: int = MAX_COLS) -> List[List[str]]:
     text = decode_text(data)
     head = "\n".join(text.splitlines()[:8])
     delim = max(("\t", ",", ";", "|"), key=lambda d: head.count(d))
@@ -205,10 +205,10 @@ def read_csv(data: bytes) -> List[List[str]]:
         delim = ","
     rows: List[List[str]] = []
     for row in csv.reader(io.StringIO(text), delimiter=delim):
-        cells = [" ".join(str(c).split()) for c in row[:MAX_COLS]]
+        cells = [" ".join(str(c).split()) for c in row[:max_cols]]
         if any(cells):
             rows.append(cells)
-        if len(rows) >= MAX_ROWS:
+        if len(rows) >= max_rows:
             break
     return rows
 
@@ -261,7 +261,7 @@ def _cell_text(c: ET.Element, shared: List[str]) -> str:
     return raw
 
 
-def read_xlsx(data: bytes) -> List[Dict[str, Any]]:
+def read_xlsx(data: bytes, max_rows: int = MAX_ROWS, max_cols: int = MAX_COLS) -> List[Dict[str, Any]]:
     """Sheets of an XLSX workbook: ``[{name, rows}]`` (values as shown; formulas as their cached value)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
@@ -291,11 +291,11 @@ def read_xlsx(data: bytes) -> List[Dict[str, Any]]:
                 cells: Dict[int, str] = {}
                 for i, c in enumerate(row.iter(_M + "c")):
                     idx = _col(c.get("r") or "") if c.get("r") else i
-                    if idx < MAX_COLS:
+                    if idx < max_cols:
                         cells[idx] = " ".join(_cell_text(c, shared).split())
                 if any(cells.values()):
                     rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
-                if len(rows) >= MAX_ROWS:
+                if len(rows) >= max_rows:
                     break
         out.append({"name": str(sh.get("name") or "Sheet %d" % (len(out) + 1)), "rows": rows})
     return out

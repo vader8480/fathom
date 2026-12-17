@@ -9,8 +9,10 @@ uploads photos (the first becomes the header photo), switches the header photo a
 volunteer may only add damage photos. Stock: receive 50, issue 12 and transfer 10 through the dialogs leave
 28 and 10, the ledger lists them and a reversal undoes one; the low-stock tile opens the low list. Scan: a
 label link (/t/<tag>) opens the quick actions, Check out → To me is two taps, a typed miss says so and a
-scanned stock URL opens the stock card; Print label builds the labels URL with the saved settings. Skips
-without Chrome (set ``FATHOM_CHROME``).
+scanned stock URL opens the stock card; Print label builds the labels URL with the saved settings. Import:
+a CSV upload suggests the column mapping, Preview counts new rows and problems without saving, Import saves
+the good rows and links the problem rows' CSV; Export downloads the filtered list as XLSX. Skips without
+Chrome (set ``FATHOM_CHROME``).
 """
 from __future__ import annotations
 
@@ -316,6 +318,55 @@ class AssetsUi(UiCase):
             pg.wait_for("location.hash === '#/stock?low=1' && document.querySelectorAll('#as-stock tr.dt-row').length === 1")
             self.assertTrue(pg.js("document.getElementById('as-stock-low').checked"))
 
+    def test_import_csv_and_export(self):
+        tmp = tempfile.mkdtemp(prefix="assets-import-")
+        path = os.path.join(tmp, "gear.csv")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("Asset Tag,Name,Category,Location,Purchase date,Notes\n"
+                     "IMP-001,Stage box,Audio,HQ,3/14/2024,\n"
+                     "IMP-002,DI box,Audio,Van,2024-05-01,spare\n"
+                     "IMP-003,Bad date,Audio,HQ,someday,\n")
+        with self.open("/assets#/import", "d") as pg:
+            self._ok(pg)
+            pg.wait_for("!!document.getElementById('as-imp-file')")
+            self.assertTrue(pg.js("!!document.querySelector('#as-nav a[data-view=import]')"))
+            doc = pg.command("DOM.getDocument", {"depth": 1})
+            node = pg.command("DOM.querySelector", {"nodeId": doc["root"]["nodeId"], "selector": "#as-imp-file"})["nodeId"]
+            pg.command("DOM.setFileInputFiles", {"nodeId": node, "files": [path]})
+            pg.wait_for("!document.getElementById('as-imp-setup').hidden")
+            picks = pg.js("Array.prototype.map.call(document.querySelectorAll('#as-imp-map select[data-col]'), function (s) { return s.value; })")
+            self.assertEqual(picks, ["asset_tag", "name", "category", "location", "purchase_date", "notes"])
+            self.assertEqual(pg.js("document.getElementById('as-imp-entity').value"), "assets")
+            pg.click("#as-imp-preview")
+            pg.wait_for("document.querySelectorAll('#as-imp-rows tbody tr.dt-row').length === 3")
+            self.assertEqual(pg.js("document.getElementById('as-imp-counts').textContent"), "Preview: 2 new \u00B7 1 problem. Rows with problems are left out.")
+            self.assertIn("Purchase date", pg.js("document.querySelector('#as-imp-rows tr[data-row=\"4\"]').textContent"))
+            self.assertEqual(self._api("GET", "/api/v2/shelf/items?q=IMP-")["total"], 0, "preview saves nothing")
+            self.assertEqual(pg.js("document.getElementById('as-imp-apply').textContent"), "Import 2 rows")
+            pg.shot("assets-import-d")
+            pg.js("document.getElementById('as-imp-preview-card').scrollIntoView()")
+            pg.shot("assets-import-preview-d")
+            pg.click("#as-imp-apply")
+            pg.wait_for("!document.getElementById('as-imp-done').hidden")
+            self.assertTrue(pg.js("document.getElementById('as-imp-apply').disabled"))
+            href = pg.js("document.getElementById('as-imp-errors').getAttribute('href')")
+            errs = urllib.request.urlopen(self.base + href, timeout=15).read().decode("utf-8-sig")
+            self.assertIn("IMP-003", errs)
+            got = self._api("GET", "/api/v2/shelf/items?q=IMP-&sort=asset_tag")["items"]
+            self.assertEqual([(i["asset_tag"], i["location"], i.get("purchase_date")) for i in got],
+                             [("IMP-001", "hq", "2024-03-14"), ("IMP-002", "van", "2024-05-01")])
+
+            pg.goto("#/assets?q=IMP-")
+            pg.wait_for("document.querySelectorAll(%s).length === 2" % json.dumps(ROWS))
+            pg.click("#as-export-assets")
+            pg.wait_for("!!document.getElementById('as-exp-dlg')")
+            pg.js("HTMLAnchorElement.prototype.click = function () { window.__exp = this.getAttribute('href'); }")
+            pg.click("#as-exp-dlg [data-act=export]")
+            href = pg.js("window.__exp")
+            self.assertEqual(href, "/api/v2/shelf/export/assets.xlsx?q=IMP-")
+            raw = urllib.request.urlopen(self.base + href, timeout=15).read()
+            self.assertTrue(raw.startswith(b"PK"))
+
     def test_volunteer_sees_no_edit_controls(self):
         dash = self._api("GET", "/api/v2/shelf/dashboard")
         dash.update(inventory_role="volunteer", inventory_role_label="Volunteer", inventory_caps=["circulate", "view"], projects=False)
@@ -324,6 +375,7 @@ class AssetsUi(UiCase):
             pg.wait_for("document.querySelectorAll(%s).length >= 1" % json.dumps(ROWS))
             self.assertFalse(pg.js("!!document.getElementById('as-new')"))
             self.assertFalse(pg.js("!!document.querySelector('#as-table .dt-row-check')"))
+            self.assertFalse(pg.js("!!document.querySelector('#as-nav a[data-view=import]')"))
             self.assertTrue(pg.js("document.getElementById('as-projects').hidden"))
             self.assertLessEqual(pg.js("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
             pg.goto("#/assets/" + self.mics[2]["id"])
