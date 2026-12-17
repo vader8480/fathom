@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
+  uploadKinds, fileSize, isImage,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -11,6 +12,7 @@ test('hash routes round-trip and fall back to the dashboard', () => {
   assert.deepEqual(parseHash('#/nope'), { view: 'dashboard', id: '', tab: '', query: {} });
   assert.deepEqual(parseHash('#/assets/it-abcd1234'), { view: 'assets', id: 'it-abcd1234', tab: 'overview', query: {} });
   assert.deepEqual(parseHash('#/assets/it-abcd1234/history'), { view: 'assets', id: 'it-abcd1234', tab: 'history', query: {} });
+  assert.equal(parseHash('#/assets/it-abcd1234/files').tab, 'files');
   assert.equal(parseHash('#/assets/it-abcd1234/bogus').tab, 'overview');
   assert.equal(parseHash('#/assets/../x').id, '');
   const r = parseHash('#/assets?f.status=overdue|checked_out&q=sm58');
@@ -111,4 +113,22 @@ test('DataTable remote key ignores order of filter values and empty filters', ()
   const b = remoteKey({ q: 'x', sort: { col: 'name', dir: 1 }, filters: { s: ['a', 'b'] }, page: 1, pageSize: 50 });
   assert.equal(a, b);
   assert.notEqual(a, remoteKey({ q: 'x', sort: { col: 'name', dir: 1 }, filters: { s: ['a', 'b'] }, page: 2, pageSize: 50 }));
+});
+
+test('upload kinds follow the inventory permissions', () => {
+  const kinds = (caps, entity) => uploadKinds(caps, entity).map((k) => k.value);
+  assert.deepEqual(kinds(['view', 'circulate'], 'items'), ['damage'], 'volunteers add damage photos only');
+  assert.deepEqual(kinds(['view', 'circulate'], 'people'), []);
+  assert.deepEqual(kinds(['view', 'circulate', 'edit'], 'items'), ['photo', 'manual', 'warranty', 'damage', 'document', 'other']);
+  assert.deepEqual(kinds(['view', 'circulate', 'edit', 'financial'], 'models'), ['photo', 'manual', 'invoice', 'receipt', 'warranty', 'document', 'other']);
+  assert.deepEqual(kinds(['view', 'financial'], 'items'), []);
+});
+
+test('file sizes and image detection', () => {
+  assert.equal(fileSize(900), '900 B');
+  assert.equal(fileSize(2048), '2 KB');
+  assert.equal(fileSize(5 * 1024 * 1024 + 300000), '5.3 MB');
+  assert.equal(isImage({ mime: 'image/png' }), true);
+  assert.equal(isImage({ mime: 'image/heic' }), false, 'HEIC downloads; browsers cannot show it inline');
+  assert.equal(isImage(null), false);
 });

@@ -33,6 +33,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   `none` land there from `/`, `/shelf/<item>` links open the asset's page instead of a project's
   shelf view, and `GET /api/v2/shelf/dashboard` serves the counts. The shared DataTable gains a
   `remote` mode for server paging, and item filters accept `a|b`.
+- **Documents and photos** (FR-AIM-15): upload photos, manuals, invoices, receipts, warranties
+  and other documents to assets, people and library models (`inventory/files/`, an index in
+  `inventory/files.json`). An asset's first photo becomes its header photo (`PUT …/photo`
+  changes it); volunteers may add damage photos, also from the Report damage dialog; invoices
+  and receipts need financial access. Only common document and image types are accepted, and
+  files download with the sandboxing file CSP. Purging an asset deletes its files.
 
 ## 0.3.2
 

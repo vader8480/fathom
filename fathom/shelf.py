@@ -61,7 +61,7 @@ DEPRECIATION_METHODS = ("straight_line", "none")
 IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person")
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX_MACS = 8
-READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal")
+READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo")
 MAX_HISTORY = 500
 LOCATION_KINDS = ("site", "building", "room", "storage", "rack", "case", "vehicle", "other")
 
@@ -654,6 +654,28 @@ def update_item(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str
             log_event(item_id, "updated", author, changes=changes)
         if archived is not None:
             log_event(item_id, "archived" if item.get("archived") else "restored", author)
+        return item
+
+
+def set_photo(item_id: str, att_id: Optional[str], author: str = "") -> Dict[str, Any]:
+    """Set or clear the asset's header photo (an ``att-…`` id from ``inventory_files``, which checks it)."""
+    with lock():
+        data = load()
+        n = _find(data, item_id)
+        cur = data["items"][n]
+        if (cur.get("photo") or None) == att_id:
+            return copy.deepcopy(cur)
+        item = copy.deepcopy(cur)
+        if att_id:
+            item["photo"] = att_id
+        else:
+            item.pop("photo", None)
+        item["updated"] = _now()
+        if author:
+            item["by"] = author
+        data["items"][n] = _ordered(item)
+        _save(data)
+        log_event(item_id, "updated", author, changes={"photo": [cur.get("photo"), att_id]})
         return item
 
 

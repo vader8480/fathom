@@ -85,3 +85,13 @@
   .as-nav-a, .as-tab, .as-head-actions button, .as-toggle { min-height: 44px; display: inline-flex; align-items: center; }
   .as-tile { min-height: 44px; }
 }
+
+/* documents and photos (FR-AIM-15) */
+.as-photo-link { flex: none; display: block; }
+.as-photo { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); display: block; }
+.as-file-cell { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.as-file-name { display: inline-flex; align-items: center; gap: 8px; }
+.as-thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); }
+.as-file-acts { display: inline-flex; gap: 4px; justify-content: flex-end; }
+.as-person-files { margin-top: 12px; }
+@media (max-width: 699px) { .as-photo { width: 56px; height: 56px; } }

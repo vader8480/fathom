@@ -371,6 +371,11 @@ shows what changes.
   catalog. It needs no project, so a volunteer account (global role
   `none`) lands there after signing in, and `/shelf/<item-id>` links open
   the asset's page.
+- **Documents and photos** on assets, people and library models (an
+  asset's Files tab, a person's dialog): photos, manuals, invoices,
+  receipts, warranties and damage photos. The first photo becomes the
+  asset's header photo; volunteers can add damage photos; invoices and
+  receipts stay hidden from people without financial access.
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured
@@ -599,7 +604,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
