@@ -2,11 +2,12 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | people | catalog
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'assets', label: 'Assets' },
+  { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
 ];
@@ -30,6 +31,7 @@ export function parseHash(hash) {
     route.id = /^it-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
     if (route.id) route.tab = ASSET_TABS.some(function (t) { return t.key === parts[2]; }) ? parts[2] : 'overview';
   }
+  if (view === 'stock') route.id = /^sk-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (qs) {
     new URLSearchParams(qs).forEach(function (v, k) {
       if (k !== '__proto__' && !own(route.query, k)) route.query[k] = v;
@@ -45,6 +47,7 @@ export function buildHash(route) {
     segs.push(encodeURIComponent(r.id));
     if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
   }
+  if (r.view === 'stock' && r.id) segs.push(encodeURIComponent(r.id));
   let s = '#/' + segs.join('/');
   const q = [];
   Object.keys(r.query || {}).forEach(function (k) {
@@ -91,6 +94,7 @@ export const TILES = [
   { key: 'lost', label: 'Missing', query: { 'f.status': 'lost' }, lifecycle: true, warn: true },
   { key: 'disposal_requested', label: 'Disposal requests', query: { 'f.status': 'disposal_requested' }, warn: true },
   { key: 'warranty_expiring', label: 'Warranty ends in 90 days', query: { 'f.status': 'warranty_expiring', sort: 'warranty_until' } },
+  { key: 'low_stock', label: 'Low stock', view: 'stock', query: { low: '1' }, warn: true },
 ];
 
 export function tiles(dash) {
@@ -99,7 +103,7 @@ export function tiles(dash) {
   const lcs = d.lifecycles || {};
   return TILES.map(function (t) {
     const n = Number(t.lifecycle ? lcs[t.key] : counts[t.key]) || 0;
-    return { key: t.key, label: t.label, n: n, warn: !!t.warn && n > 0, href: buildHash({ view: 'assets', query: t.query }) };
+    return { key: t.key, label: t.label, n: n, warn: !!t.warn && n > 0, href: buildHash({ view: t.view || 'assets', query: t.query }) };
   });
 }
 
@@ -297,3 +301,63 @@ export function fileSize(n) {
 }
 
 export function isImage(file) { return !!file && IMAGE_TYPES.indexOf(file.mime) >= 0; }
+
+// Stock (FR-AIM-40..45). Transaction types in the order the stock page offers them.
+export const TX_TYPES = [
+  { value: 'receive', label: 'Receive', verb: 'Received' },
+  { value: 'issue', label: 'Issue', verb: 'Issued' },
+  { value: 'transfer', label: 'Transfer', verb: 'Transferred' },
+  { value: 'adjust', label: 'Count / adjust', verb: 'Adjusted' },
+  { value: 'write_off', label: 'Write off', verb: 'Written off' },
+];
+
+export function qty(n, uom) {
+  const v = Number(n) || 0;
+  const t = String(Math.round(v * 1000) / 1000);
+  return uom && uom !== 'each' ? t + ' ' + uom : t;
+}
+
+// Signed change per location of one ledger line (a reversal flips the signs).
+export function txEffects(tx) {
+  const t = tx || {};
+  const q = Number(t.qty) || 0;
+  let out;
+  if (t.type === 'receive') out = [[t.to, q]];
+  else if (t.type === 'issue' || t.type === 'write_off') out = [[t.from, -q]];
+  else if (t.type === 'transfer') out = [[t.from, -q], [t.to, q]];
+  else out = [[t.location, Number(t.delta) || 0]];
+  return t.reverses ? out.map(function (e) { return [e[0], -e[1]]; }) : out;
+}
+
+// One ledger row for the table: {when, what, change, where, detail}.
+export function txLine(tx, locLabels, uom) {
+  const t = tx || {};
+  const L = function (id) { return (locLabels && locLabels[id]) || str(id); };
+  const type = TX_TYPES.filter(function (x) { return x.value === t.type; })[0];
+  const eff = txEffects(t);
+  const net = eff.reduce(function (a, e) { return a + e[1]; }, 0);
+  const where = t.type === 'transfer' ? L(t.from) + ' \u2192 ' + L(t.to) : L(eff[0] && eff[0][0]);
+  const parts = [];
+  if (t.issued_to && (t.issued_to.text || t.issued_to.person)) parts.push('to ' + (t.issued_to.text || t.issued_to.person));
+  if (t.counted != null) parts.push('counted ' + qty(t.counted, uom));
+  if (t.ref && t.ref.po) parts.push('PO ' + t.ref.po);
+  if (t.ref && t.ref.event) parts.push(t.ref.event);
+  if (t.unit_cost != null) parts.push('@ ' + t.unit_cost);
+  if (t.reason) parts.push('\u201C' + t.reason + '\u201D');
+  if (t.reversed_by) parts.push('reversed');
+  const sign = t.type === 'transfer' && !t.reverses ? '' : net > 0 ? '+' : '';
+  return {
+    id: t.id,
+    when: str(t.at).replace('T', ' ').slice(0, 16),
+    what: (t.reverses ? 'Reversed: ' : '') + (type ? type.verb : str(t.type)) + (t.by ? ' by ' + t.by : ''),
+    change: t.type === 'transfer' ? qty(Number(t.qty) || 0, uom) : sign + qty(net, uom),
+    where: where,
+    detail: parts.join(' \u00B7 '),
+    reversible: !t.reverses && !t.reversed_by,
+  };
+}
+
+// Stock rows → the low filter of the stock list (?low=1).
+export function lowOnly(rows, on) {
+  return on ? (rows || []).filter(function (s) { return s && s.low; }) : (rows || []);
+}

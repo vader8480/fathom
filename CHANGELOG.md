@@ -41,6 +41,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   files download with the sandboxing file CSP. Purging an asset deletes its files.
 - Inventory access fixes: `/shelf/<item>` links need inventory view (an account without it gets 403
   whether or not the item exists), and `f.vendor_id` is ignored for callers without financial access.
+- **Stock** (FR-AIM-40..45): consumables and bulk goods by quantity (`inventory/stock.json`) with
+  an append-only ledger (`inventory/stock-ledger.jsonl`): receive, issue (to a person or text),
+  transfer, count / adjust and write off, with levels per location replayed from the ledger,
+  never below zero; mistakes are undone with a reversing line. Low stock by total and by
+  location, a Low stock dashboard tile, and a reorder report grouped by vendor for people with
+  financial access. `/assets` gains Stock: list, item page with levels and ledger, dialogs.
 
 ## 0.3.2
 

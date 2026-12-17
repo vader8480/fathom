@@ -9,6 +9,7 @@ import {
   VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
 } from './assets-core.js';
+import { viewStock, viewStockItem } from './assets-stock.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -227,6 +228,8 @@ function onHash() {
   let p;
   if (r.view === 'assets' && r.id) p = viewAsset(main, r);
   else if (r.view === 'assets') p = viewAssets(main, r);
+  else if (r.view === 'stock' && r.id) p = viewStockItem(main, r, stockUi());
+  else if (r.view === 'stock') p = viewStock(main, r, stockUi());
   else if (r.view === 'people') p = viewPeople(main);
   else if (r.view === 'catalog') p = viewCatalog(main, r);
   else p = viewDashboard(main);
@@ -235,6 +238,18 @@ function onHash() {
     main.appendChild(errorCard(e, onHash));
     markRendered();
   });
+}
+
+function recordLabel(kind, id) {
+  const rec = list(S.catalog && S.catalog[kind]).filter(function (x) { return x.id === id; })[0];
+  return rec ? rec.name : (id || '');
+}
+
+function stockUi() {
+  return {
+    S: S, can: can, head: head, navigate: navigate, onHash: onHash, toast: toast, errMsg: errMsg, dl: dl, dialog: dialog, field: field,
+    select: select, blank: blank, locationOptions: locationOptions, picklist: picklist, recordOptions: recordOptions, money: money, recordLabel: recordLabel,
+  };
 }
 
 function errorCard(e, retry) {

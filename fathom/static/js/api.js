@@ -229,6 +229,14 @@ export function createApi(opts) {
     people: function (o) { o = o || {}; return get('api/v2/shelf/people', { archived: o.archived ? 1 : '' }); },
     createPerson: function (body) { return send('POST', 'api/v2/shelf/people', body); },
     updatePerson: function (id, body) { return send('PATCH', 'api/v2/shelf/people/' + enc(id), body); },
+    // Stock: consumables with an append-only ledger (FR-AIM-40..45).
+    stock: function (o) { o = o || {}; return get('api/v2/shelf/stock', { archived: o.archived ? 1 : '' }); },
+    stockItem: function (id) { return get('api/v2/shelf/stock/' + enc(id)); },
+    createStock: function (body) { return send('POST', 'api/v2/shelf/stock', body); },
+    updateStock: function (id, body) { return send('PATCH', 'api/v2/shelf/stock/' + enc(id), body); },
+    stockTx: function (id, body) { return send('POST', 'api/v2/shelf/stock/' + enc(id) + '/tx', body); },
+    stockLedger: function (id) { return get('api/v2/shelf/stock/' + enc(id) + '/ledger'); },
+    stockReorder: function () { return get('api/v2/shelf/stock/reorder'); },
     // Documents and photos on an asset ('items'), person ('people') or library model ('models').
     inventoryFiles: function (entity, id) { return get('api/v2/shelf/' + enc(entity) + '/' + enc(id) + '/files'); },
     uploadInventoryFiles: function (entity, id, files, kind) {

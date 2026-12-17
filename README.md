@@ -371,6 +371,12 @@ shows what changes.
   catalog. It needs no project, so a volunteer account (global role
   `none`) lands there after signing in, and `/shelf/<item-id>` links open
   the asset's page.
+- **Stock** (Asset inventory › Stock): consumables and bulk goods such as
+  cables, lamps, tape and batteries, counted by quantity. Receive, issue,
+  transfer, count and write off; levels per location come from an
+  append-only ledger and never go below zero, and a mistake is undone
+  with a reversing line. Low stock shows on the dashboard; the reorder
+  report groups what to order by vendor.
 - **Documents and photos** on assets, people and library models (an
   asset's Files tab, a person's dialog): photos, manuals, invoices,
   receipts, warranties and damage photos. The first photo becomes the
@@ -604,7 +610,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack
@@ -660,7 +666,7 @@ Frontend module map (`fathom/static/`, contract in `docs/SPEC.md` §6; each
 | `js/ledwall.js`, `js/ledwall-core.js`, `css/ledwall.css` | LED wall form, grid / resolution preview, pixel map export (prefix `lw-`) |
 | `js/schedules.js`, `js/inventory.js`, `css/schedules.css`, `css/inventory.css` | schedules and inventory (DataTables) |
 | `js/shelf.js`, `js/shelf-core.js`, `js/shelf-place.js`, `css/shelf.css` | equipment shelf view, item and location dialogs, place-from-shelf dialog (prefix `shf-`) |
-| `assets.html`, `js/assets-app.js`, `js/assets-core.js`, `css/assets.css` | asset inventory page `/assets`: dashboard, server-paged asset list, asset page, people, catalog (prefix `as-`) |
+| `assets.html`, `js/assets-app.js`, `js/assets-core.js`, `js/assets-stock.js`, `css/assets.css` | asset inventory page `/assets`: dashboard, server-paged asset list, asset page, stock, people, catalog (prefix `as-`) |
 | `js/inspector.js`, `css/inspector.css`, `js/console-core.js`, `js/trace-ui.js`, `css/trace.css` | drawer content, console channels, trace drawer |
 | `js/views-admin.js`, `css/admin.css`, `js/views-discovery.js`, `css/discovery.css`, `js/views-sop.js`, `css/sop.css` | Imports / History / Builds / Settings, Rooms › Locations and Systems, Discovery, SOPs |
 | `js/model-core.js`, `js/api.js`, `js/merge-ui.js`, `js/swap-ui.js` (+ `js/swap-core.js`), `js/presets-core.js`, `js/suggest-ui.js`, `js/assistant-ui.js` | doc store and ops, API client, duplicate merge, device swap, presets, suggestions, assistant |

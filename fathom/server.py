@@ -1451,7 +1451,10 @@ def r_shelf_dashboard(req: Request) -> Response:
     from .inventory_access import INV_ROLE_LABELS, caps
     from .shelf import dashboard, snapshot
 
+    from .stock import low_count
+
     out = dashboard()
+    out["counts"]["low_stock"] = low_count()
     out.update({"locations": snapshot()["locations"], "inventory_role": req.inv_role, "inventory_role_label": INV_ROLE_LABELS.get(req.inv_role, req.inv_role),
                 "inventory_caps": sorted(caps(req.inv_role)), "projects": req.role_for("") != "none", "username": req.username,
                 "currency": inventory_catalog.settings().get("currency") or "USD"})
@@ -1671,6 +1674,102 @@ def r_inv_file_delete(req: Request) -> Response:
     return Response.empty(204)
 
 
+# ---- stock (FR-AIM-40..45): consumables with an append-only ledger
+
+_STOCK = r"(?P<stock>sk-[a-z0-9]{8})"
+
+
+def _stock_redact(req: "Request", row: Dict[str, Any]) -> Dict[str, Any]:
+    from .inventory_access import can, redact_item
+
+    return row if can(req.inv_role, "financial") else redact_item(row)
+
+
+@route("GET", "/api/v2/shelf/stock", role="inv:view", summary="Stock items with on-hand levels per location and low-stock state (?archived=1)",
+       tags=["stock"])
+def r_stock_list(req: Request) -> Response:
+    from .stock import list_items
+
+    rows = list_items(include_archived=req.query.get("archived") in ("1", "true"))
+    return _gzip(req, Response.json({"items": [_stock_redact(req, s) for s in rows]}))
+
+
+@route("POST", "/api/v2/shelf/stock", role="inv:edit", summary="Add a stock item", tags=["stock"], body="StockItem")
+def r_stock_create(req: Request) -> Response:
+    from .stock import create_item, item_view
+
+    body = req.json()
+    _stock_financial_guard(req, body)
+    return Response.json(_stock_redact(req, item_view(create_item(body, author=req.username))), 201)
+
+
+def _stock_financial_guard(req: "Request", body: Any) -> None:
+    from .inventory_access import FINANCIAL, can
+
+    if isinstance(body, dict) and not can(req.inv_role, "financial"):
+        for k in FINANCIAL:
+            body.pop(k, None)
+
+
+@route("GET", "/api/v2/shelf/stock/reorder", role="inv:financial", summary="Low stock grouped by vendor, with order quantities", tags=["stock"])
+def r_stock_reorder(req: Request) -> Response:
+    from .stock import reorder_report
+
+    return Response.json(reorder_report())
+
+
+@route("GET", "/api/v2/shelf/stock/" + _STOCK, role="inv:view", summary="One stock item with its levels", tags=["stock"])
+def r_stock_get(req: Request) -> Response:
+    from .stock import get_item, item_view
+
+    item = get_item(req.params["stock"])
+    if item is None:
+        raise ApiError(404, "no such stock item", "not_found")
+    return Response.json(_stock_redact(req, item_view(item)))
+
+
+@route("PATCH", "/api/v2/shelf/stock/" + _STOCK, role="inv:edit", summary="Edit, archive or restore a stock item", tags=["stock"], body="StockItem")
+def r_stock_update(req: Request) -> Response:
+    from .stock import item_view, update_item
+
+    body = req.json()
+    _stock_financial_guard(req, body)
+    return Response.json(_stock_redact(req, item_view(update_item(req.params["stock"], body, author=req.username))))
+
+
+@route("DELETE", "/api/v2/shelf/stock/" + _STOCK, role="inv:configure", summary="Delete a stock item for good (only without transactions)", tags=["stock"])
+def r_stock_delete(req: Request) -> Response:
+    from .stock import delete_item
+
+    delete_item(req.params["stock"], author=req.username)
+    return Response.empty(204)
+
+
+@route("POST", "/api/v2/shelf/stock/" + _STOCK + "/tx", role="inv:edit",
+       summary="Record a transaction: {type: receive|issue|transfer|write_off|adjust, qty, from, to, location, delta|counted, reason, ref, "
+               "issued_to, unit_cost} or {reverses: tx id, reason}", tags=["stock"], body="StockTransaction")
+def r_stock_tx(req: Request) -> Response:
+    from .inventory_access import can
+    from .stock import record
+
+    out = record(req.params["stock"], req.json(), author=req.username, financial=can(req.inv_role, "financial"))
+    out["tx"] = _stock_redact(req, out["tx"])
+    return Response.json(out, 201)
+
+
+@route("GET", "/api/v2/shelf/stock/" + _STOCK + "/ledger", role="inv:view", summary="A stock item's transactions, newest first (?limit=)", tags=["stock"])
+def r_stock_ledger(req: Request) -> Response:
+    from .stock import get_item, item_ledger
+
+    if get_item(req.params["stock"]) is None:
+        raise ApiError(404, "no such stock item", "not_found")
+    try:
+        limit = max(1, min(5000, int(req.query.get("limit") or 500)))
+    except ValueError:
+        raise ApiError(400, "limit must be a number")
+    return Response.json({"item": req.params["stock"], "transactions": [_stock_redact(req, t) for t in item_ledger(req.params["stock"], limit)]})
+
+
 @route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkout", role="inv:circulate", summary="Check a single unit out to a person",
        tags=["shelf"], body="ShelfCheckout")
 def r_shelf_checkout(req: Request) -> Response:
@@ -1703,9 +1802,19 @@ def r_shelf_history(req: Request) -> Response:
 
 @route("PUT", "/api/v2/shelf/locations", role="inv:edit", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
 def r_shelf_locations(req: Request) -> Response:
-    from .shelf import set_locations
+    from .inventory_store import lock
+    from .shelf import set_locations, snapshot
+    from .stock import locations_holding
 
-    return Response.json({"locations": set_locations(req.json().get("locations"))})
+    body = req.json().get("locations")
+    with lock():
+        kept = {str(loc.get("id")) for loc in body if isinstance(loc, dict)} if isinstance(body, list) else set()
+        held = locations_holding([loc["id"] for loc in snapshot()["locations"] if loc["id"] not in kept])
+        if held:
+            loc, skus = sorted(held.items())[0]
+            raise ApiError(409, f"location {loc} still holds stock ({', '.join(sorted(skus)[:5])}); transfer or write it off first", "in_use",
+                           {"locations": sorted(held)})
+        return Response.json({"locations": set_locations(body)})
 
 
 # ---- inventory catalog (FR-AIM-01..04): category tree + fieldsets, picklists, settings, records

@@ -271,6 +271,20 @@ def _components() -> Dict[str, Any]:
             "website": {"type": "string"}, "support": {"type": "object"}, "aliases": {"type": "array", "items": {"type": "string"}},
             "account": {"type": "string"}, "contacts": {"type": "array", "items": {"type": "object"}}, "notes": {"type": "string"},
             "parent": {"type": "string", "description": "departments: parent department id"}, "cost_center": {"type": "string"}}},
+        "StockItem": {"type": "object", "properties": {
+            "sku": {"type": "string", "maxLength": 64}, "description": {"type": "string", "maxLength": 200},
+            "manufacturer": {"type": "string"}, "mfr_part_number": {"type": "string"}, "category": {"type": "string", "description": "a stock-tracked category"},
+            "uom": {"type": "string", "description": "unit_of_measure picklist id (default each)"}, "default_location": {"type": "string"},
+            "reorder": {"type": "object", "description": "{point, qty, locations: {location: {point, qty}}}"},
+            "vendor_id": {"type": "string"}, "last_unit_cost": {"type": "number"}, "lead_time_days": {"type": "integer"},
+            "compatible_models": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}, "archived": {"type": "boolean"}}},
+        "StockTransaction": {"type": "object", "properties": {
+            "type": {"type": "string", "enum": ["receive", "issue", "transfer", "write_off", "adjust"]}, "qty": {"type": "number", "exclusiveMinimum": 0},
+            "from": {"type": "string"}, "to": {"type": "string"}, "location": {"type": "string", "description": "adjust only"},
+            "delta": {"type": "number", "description": "adjust: signed change"}, "counted": {"type": "number", "description": "adjust: counted quantity"},
+            "reason": {"type": "string", "maxLength": 500}, "ref": {"type": "object", "description": "{po, event}"},
+            "issued_to": {"type": "object", "description": "{person, text}"}, "unit_cost": {"type": "number", "description": "receive; needs financial"},
+            "reverses": {"type": "string", "description": "a transaction id to undo (then nothing else but reason)"}}},
         "ShelfPlace": {"type": "object", "required": ["item"], "properties": {
             "item": {"type": "string", "pattern": "^it-[a-z0-9]{8}$"}, "count": {"type": "integer", "minimum": 1, "default": 1},
             "room": {"type": "string"}, "name": {"type": "string"},
