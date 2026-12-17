@@ -7,6 +7,7 @@ import {
   addRecent, matchPerson, checkoutBody, addDays, RECENT_PEOPLE_MAX,
   codeFromScan, labelsUrl, quickActions,
   importMapping, importSummary, importDetail, exportUrl, VIEWS,
+  slugKey, categoryBody, modelChoices,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -230,4 +231,32 @@ test('export: URL keeps filters, drops paging, and import is an edit-only view',
   assert.equal(VIEWS.filter((v) => v.key === 'import')[0].cap, 'edit');
   assert.equal(parseHash('#/import').view, 'import');
   assert.equal(eventLine({ action: 'created', via: 'import', by: 'pat' }).detail, 'imported');
+});
+
+test('catalog: keys from labels', () => {
+  assert.equal(slugKey('Lamp hours (rated)'), 'lamp_hours_rated');
+  assert.equal(slugKey('4K input'), 'f_4k_input');
+  assert.equal(slugKey('  '), '');
+  assert.equal(slugKey('Projectors and screens', 12), 'projectors_a');
+});
+
+test('catalog: category body for a new category and an edit', () => {
+  const made = categoryBody({ label: 'Projectors', parent: 'video', tracking: '', tag_prefix: 'pj', fields: [
+    { label: 'Lamp hours', type: 'int', unit: 'h' }, { label: '', type: 'text' }, { label: 'Mount', type: 'select', options: 'ceiling, floor ,  ' },
+  ] });
+  assert.deepEqual(made.body, { label: 'Projectors', tag_prefix: 'PJ', tracking: '', id: 'projectors', parent: 'video', fields: [
+    { key: 'lamp_hours', label: 'Lamp hours', type: 'int', unit: 'h' }, { key: 'mount', label: 'Mount', type: 'select', options: ['ceiling', 'floor'] },
+  ] });
+  assert.match(categoryBody({ label: 'X1', tag_prefix: 'P' }).error, /2 to 4 letters/);
+  assert.match(categoryBody({ label: 'Q', fields: [{ label: 'Mount', type: 'select', options: '' }] }).error, /choices/);
+  assert.match(categoryBody({ label: 'Q', fields: [{ label: 'A b' }, { label: 'a-b' }] }).error, /Two fields/);
+  assert.match(categoryBody({ label: '' }).error, /name/);
+  const edit = categoryBody({ label: 'Projectors', tag_prefix: '', fields: [{ key: 'lamp_hours', label: 'Lamp life', type: 'int', retired: true }] }, { id: 'projectors' });
+  assert.deepEqual(edit.body, { label: 'Projectors', tag_prefix: '', fields: [{ key: 'lamp_hours', label: 'Lamp life', type: 'int', retired: true }] });
+});
+
+test('catalog: model choices read "Manufacturer Model" and stay unique', () => {
+  const out = modelChoices([{ id: 'b', manufacturer: 'Shure', model: 'SM58' }, { id: 'a', manufacturer: 'Shure', model: 'SM58' },
+    { id: 'c', name: 'Projector' }, { id: 'd', manufacturer: 'Epson', model: 'EB-PU2010' }, null]);
+  assert.deepEqual(out.map((c) => c.label), ['Epson EB-PU2010', 'Projector', 'Shure SM58 (a)', 'Shure SM58 (b)']);
 });

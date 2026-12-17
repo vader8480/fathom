@@ -353,6 +353,10 @@ shows what changes.
   with or without a login, live in `<data>/inventory/people.json`
   (`/api/v2/shelf/people`). Set roles under Settings › Users or with
   `fathom user inventory-role <name> <role>`.
+- **Admin guide**: [`docs/inventory-admin.md`](docs/inventory-admin.md)
+  walks through roles, categories, locations, getting gear in, labels and
+  scanning; `fathom inventory seed --demo` fills an empty inventory with a
+  demo campus to try it on.
 - **Asset register**: every new single unit gets the next tag of its
   category's prefix (`AV-00012`; sequences never reuse a tag). Create from
   a model to inherit its category and specs, add up to 500 units at once
@@ -516,6 +520,7 @@ fathom ask <project> "<question>" [--room R] [--json] [--no-llm]
 fathom library list [-q Q] [--discipline D] [--kind K] | fathom library show <id>
 fathom migrate <project> [--write] · fathom history <project> · fathom restore <project> <rev>
 fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | remove <name>
+fathom inventory seed --demo                                     demo inventory (campus locations, people, ~100 assets, stock) in an empty inventory
 fathom backup create [--include-builds] [--label L] [--out F] | list | restore <file.zip|name> [--yes] [--no-safety]
 fathom vocab [--json] · fathom plugins · fathom validate <project> · fathom list · fathom status · fathom demo · fathom selftest
 fathom discovery doctor [--seconds 35] [--interface IF] [--json]   CAP_NET_RAW, interfaces / VLANs, foreign LLDP heard?
@@ -628,7 +633,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `inventory_seed.py` (`fathom inventory seed --demo`), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack

@@ -18,6 +18,7 @@
   fathom user add|list|passwd|role|inventory-role|remove|disable|enable    users and roles
   fathom backup create [--include-builds] | list | restore <zip|name> [--yes]   whole-server backups
   fathom trash list | restore <name> | purge <name> | purge --expired   deleted projects (kept 30 days)
+  fathom inventory seed --demo                             fill an empty asset inventory with demo data
   fathom codes backfill [project]                           give every device a short code (labels)
   fathom library list [-q Q] | show <id>                    equipment templates
   fathom schedule <kind> <project> [--room R] [--csv]       patch, cables, ip, dmx, bom, inventory, racks, labels
@@ -678,6 +679,20 @@ def cmd_trash(a: argparse.Namespace) -> None:
         _die(f"{exc} (rename or trash it first)")
 
 
+def cmd_inventory(a: argparse.Namespace) -> None:
+    from . import inventory_seed
+    from .inventory_store import InventoryError
+
+    if not a.demo:
+        _die("inventory seed --demo (the only seed so far is the demo campus)")
+    try:
+        n = inventory_seed.seed_demo()
+    except InventoryError as exc:
+        _die(str(exc))
+    print(f"ok: seeded {n['assets']} assets from {n['models']} models, {n['stock']} stock items, {n['people']} people and "
+          f"{n['locations']} locations in {display_path(data_root())}")
+
+
 def cmd_codes(a: argparse.Namespace) -> None:
     from . import project as P, schema
 
@@ -1208,6 +1223,11 @@ def main(argv=None) -> None:
     s.add_argument("--expired", action="store_true", help="purge: delete every entry older than --days")
     s.add_argument("--days", type=int, default=30, help="purge --expired: retention in days (default 30)")
     s.set_defaults(func=cmd_trash)
+
+    s = sub.add_parser("inventory", help="asset inventory tools")
+    s.add_argument("action", choices=["seed"])
+    s.add_argument("--demo", action="store_true", help="seed: a church campus with about 100 assets and 15 stock items")
+    s.set_defaults(func=cmd_inventory)
 
     s = sub.add_parser("codes", help="device short codes (the XXXX-XXXX printed on labels)")
     s.add_argument("action", choices=["backfill"])

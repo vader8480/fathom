@@ -1,0 +1,110 @@
+# Asset inventory: admin guide
+
+How to set up and run Fathom's asset inventory (`/assets`) for one site. The contract is
+`docs/SPEC.md` (FR-AIM, §4.14–4.20, §5.19–5.24, §6.18); this guide is the order to do things in.
+
+## 1. Try it with demo data
+
+On a fresh data directory:
+
+```sh
+fathom inventory seed --demo
+```
+
+This adds a church campus: nine locations, five departments, four vendors, six people, about 100
+assets made from two dozen models (wireless mics, speakers, consoles, PTZ cameras, projectors,
+moving lights, switches, laptops, iPads) and 15 stock items (XLR and Cat6 cables, HPL 575 lamps,
+gaff tape, AA and 9V batteries) with opening counts. A few items are checked out (one overdue),
+one projector is in repair, a camera's warranty ends soon and two stock items are below their
+reorder point, so every dashboard tile has something in it. The seed refuses to run when the
+inventory already has assets or stock; use a scratch `FATHOM_DATA` to try it.
+
+## 2. Accounts and roles
+
+Each login has a **project role** (none, viewer, editor, admin) and an **inventory role**:
+
+| Inventory role | Can |
+| --- | --- |
+| admin | everything, plus categories, fields, picklists and settings |
+| manager | approve disposals, plus everything a technician can |
+| technician | add and edit assets and stock, import, print labels, see costs |
+| volunteer | check gear out and in, report damage, add borrowers; no costs, no edits |
+| read_only | look, including costs |
+| none | no inventory access |
+
+Without an inventory role a login follows its project role: editors are technicians, viewers are
+read-only. A volunteer who should see no projects gets project role `none`; they land on
+`/assets` when they sign in.
+
+Set roles under **Settings › Users** or on the command line:
+
+```sh
+fathom user add maria --role none --inventory-role volunteer
+fathom user inventory-role jordan technician
+```
+
+Link a login to a **person** (People › the person › *Login*, technicians and up) so **Check out → To me** and
+**My items** work for them. Borrowers without a login are people too.
+
+## 3. Catalog
+
+**Catalog › Categories** (inventory admins). The built-in tree covers IT, network, audio / video,
+lighting, cable, tools and consumables, each with its own fields. **Add category** creates one:
+give it a name, put it inside another category or at the top level, choose whether units are
+tagged assets or counted stock, and add fields (text, numbers, dates, yes / no, lists, IP or MAC
+addresses). Only top-level categories have a **tag prefix**; sub-categories use their top-level
+prefix. Click a category to rename it, change its prefix or add fields. Fields are retired, never
+deleted, so values already stored keep their meaning.
+
+Departments, vendors and manufacturers are on the other Catalog tabs. Picklists (lifecycle,
+condition, funding source, disposal method, units) and settings (tag padding, check-out days,
+overdue grace, currency) are set through the API (`PUT /api/v2/shelf/picklists/<name>`,
+`PATCH /api/v2/shelf/settings`; see `/api/docs`).
+
+## 4. Locations
+
+Locations are a tree (site › building › room › storage, vehicles, cases). Edit them from the
+**Shelf** view of any project (**Locations…**) or with `PUT /api/v2/shelf/locations`. A location
+that still holds items cannot be removed; move the items first.
+
+## 5. Getting your gear in
+
+- **A few items**: **New asset** on the dashboard or the asset list. Pick a library model under
+  *From a model* to fill manufacturer, model, category and specs, and set *How many units* to add
+  several at once; each gets the next tag (`AV-00042`).
+- **A spreadsheet**: **Import** (technicians and up). Upload CSV or Excel, check which column is
+  which, press **Preview** (nothing is saved yet), then **Import**. Rows with problems are left
+  out; download them as a CSV, fix them and import that file. Importing the same file again
+  changes nothing, so it is safe to re-run. Tip: **Export** a list first to get a sheet with the
+  right columns.
+- **Stock**: **Stock › New stock item**, then **Receive** the opening count. Set a reorder point
+  so the item shows on the low-stock tile when it runs down.
+
+## 6. Labels and scanning
+
+Set `FATHOM_PUBLIC_URL` to the address phones use (for example `https://av.example.org`), so the
+QR codes on labels open the right server. Then **Print labels** from the asset list (select rows),
+an asset page or a stock item. Presets: Brady M511 (1″ × 0.5″ and 1″ × 1″), Avery 5160 sheets,
+Dymo 30334 and Brother DK-1201. Print the PDF at 100 % (no "fit to page"); for the Brady M511
+choose *SVG files for the Brady app* and print from Brady Workstation.
+
+Scanning a label with a phone's Camera app opens the asset with big **Check out**, **Check in**
+and **Report damage** buttons. On a desktop, **Scan** takes a handheld barcode scanner or a
+typed tag.
+
+## 7. Day to day
+
+- **Dashboard**: checked out, overdue, in repair, damaged, missing, disposal requests, warranties
+  ending in 90 days and low stock; each tile opens the matching list.
+- **Check in damaged** sends the unit to repair and keeps the note in its history. Managers
+  approve or reject disposal requests from the asset page.
+- **History** on each asset lists every change with the old and new value, who and when.
+- **Export** the asset list (with its current filters), stock or people as Excel or CSV for
+  audits and insurance. People without financial access get no cost columns.
+
+## 8. Data and backups
+
+Inventory data lives in `<FATHOM_DATA>/inventory/`: `shelf.json` (assets and locations),
+`stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history)
+and `files/` (photos and documents). Uploaded import files are kept for a day in
+`inventory/.imports/`. **Settings › Backups** (or `fathom backup create`) includes all of it.

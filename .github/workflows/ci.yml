@@ -84,8 +84,7 @@ jobs:
           "$chrome" --version
           echo "FATHOM_CHROME=${chrome}" >> "$GITHUB_ENV"
 
-      - name: Install label decoders (test_asset_labels)
-        if: ${{ matrix.shard == 'core' }}
+      - name: Install label decoders (test_asset_labels, test_ui_aim_acceptance)
         run: |
           set -euo pipefail
           if ! command -v zbarimg >/dev/null 2>&1 || ! command -v pdftoppm >/dev/null 2>&1; then
