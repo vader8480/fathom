@@ -963,7 +963,7 @@ class ViewerAndStatic(ApiCase):
         spec = jbody(b)
         self.assertEqual(spec["openapi"], "3.1.0", fr("FR-EXT-04", "5.14"))
         self.assertEqual(spec["info"]["title"], "Fathom API")
-        self.assertEqual(spec["info"]["version"], "0.4.0")
+        self.assertEqual(spec["info"]["version"], "0.3.1")
         self.assertEqual(spec["servers"], [{"url": "./"}])
         self.assertTrue({"basic", "session"} <= set(spec["components"]["securitySchemes"]))
         for s in ("Doc", "Op", "Problem", "Hit", "Answer", "Error", "Floorplan", "Attachment", "Import", "User"):
