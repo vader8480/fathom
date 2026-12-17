@@ -3,7 +3,7 @@
 
 Layout::
 
-    <data>/inventory/shelf.json   {"version": 1, "items": [Item], "locations": [Location]}
+    <data>/inventory/shelf.json   {"version": 1, "items": [Item], "locations": [Location], "sequences": {prefix: n}}
     <data>/inventory/.lock        writer lock (``project.project_lock`` on the folder)
 
 An item is one physical unit (``serial`` or ``asset_tag`` set, ``quantity`` 1) or a pool of
@@ -31,9 +31,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import asset_types, inventory_catalog, library
+from . import asset_types, inventory_catalog, library, people
 from .access import members_only
-from .inventory_store import InventoryError, diff as _diff, events_path, lock, log_event, now as _now, shelf_dir
+from .inventory_store import InventoryError, diff as _diff, events_path, lock, log_event, now as _now, read_cached, shelf_dir
 from .network import normalize_mac
 from .project import _atomic_write_json, find_project_file, list_projects, load_dict, projects_root
 from .schema import normalize_custom_fields
@@ -46,15 +46,22 @@ VERSION = 1
 ID_RE = re.compile(r"^it-[a-z0-9]{8}$")
 LOCATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-MAX_ITEMS = 20000
+MAX_ITEMS = 50000
+MAX_BULK = 500
+MAX_BATCH = 5000
+MAX_PAGE = 500
 MAX_LOCATIONS = 500
 MAX_QUANTITY = 100000
 TEXT_FIELDS = {"name": 120, "manufacturer": 120, "model": 120, "template": 128, "serial": 120, "asset_tag": 120,
-               "vendor": 120, "currency": 8, "notes": 4000, "owner": 120, "po": 120}
-DATE_FIELDS = ("purchase_date", "warranty_until")
+               "vendor": 120, "currency": 8, "notes": 4000, "owner": 120, "po": 120, "invoice": 120}
+DATE_FIELDS = ("purchase_date", "warranty_until", "in_service_date", "eol_date")
+MONEY_FIELDS = ("cost", "replacement_cost")
+DEPRECIATION_METHODS = ("straight_line", "none")
+# Cleared on clone: what makes a unit this unit, plus its circulation and disposal state.
+IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person")
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX_MACS = 8
-READ_ONLY = ("id", "created", "updated", "by", "assignment")
+READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal")
 MAX_HISTORY = 500
 LOCATION_KINDS = ("site", "building", "room", "storage", "rack", "case", "vehicle", "other")
 
@@ -86,6 +93,17 @@ def load() -> Dict[str, Any]:
 
 def _save(data: Dict[str, Any]) -> None:
     _atomic_write_json(shelf_path(), data)
+
+
+def snapshot() -> Dict[str, Any]:
+    """The shelf for reading: parsed once per change and shared, so callers must not mutate it (writers use
+    ``load()`` under the lock)."""
+    data = read_cached(shelf_path())
+    if not isinstance(data, dict):
+        return _empty()
+    return {"items": [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("id")],
+            "locations": [loc for loc in data.get("locations") or [] if isinstance(loc, dict) and loc.get("id")],
+            "sequences": data.get("sequences") if isinstance(data.get("sequences"), dict) else {}}
 
 
 # ------------------------------------------------------------------ validation
@@ -180,18 +198,35 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
             if d and not DATE_RE.match(d):
                 raise ShelfError(400, f"{key} must be YYYY-MM-DD", "bad_date", {"field": key})
             out[key] = d
-    if "cost" in raw:
-        c = raw.get("cost")
+    for key in MONEY_FIELDS:
+        if key not in raw:
+            continue
+        c = raw.get(key)
         if c in (None, ""):
-            out.pop("cost", None)
+            out.pop(key, None)
+            continue
+        try:
+            n = float(c)
+        except (TypeError, ValueError):
+            raise ShelfError(400, f"{key} must be a number", "bad_type", {"field": key})
+        if n < 0 or n != n or n == float("inf"):
+            raise ShelfError(400, f"{key} must be ≥ 0", "bad_value", {"field": key})
+        out[key] = n
+    _clean_refs(raw, out, base or {})
+    if "depreciation" in raw:
+        dep = raw.get("depreciation")
+        if dep in (None, "", {}):
+            out.pop("depreciation", None)
         else:
-            try:
-                n = float(c)
-            except (TypeError, ValueError):
-                raise ShelfError(400, "cost must be a number", "bad_type", {"field": "cost"})
-            if n < 0 or n != n:
-                raise ShelfError(400, "cost must be ≥ 0", "bad_value", {"field": "cost"})
-            out["cost"] = n
+            if not isinstance(dep, dict) or dep.get("method", "straight_line") not in DEPRECIATION_METHODS:
+                raise ShelfError(400, "depreciation must be {method: straight_line | none, life_months}", "bad_value", {"field": "depreciation"})
+            ent: Dict[str, Any] = {"method": dep.get("method", "straight_line")}
+            if dep.get("life_months") not in (None, ""):
+                life = dep.get("life_months")
+                if isinstance(life, bool) or not isinstance(life, int) or not 1 <= life <= 600:
+                    raise ShelfError(400, "depreciation.life_months must be 1–600", "bad_value", {"field": "depreciation"})
+                ent["life_months"] = life
+            out["depreciation"] = ent
     if "quantity" in raw:
         q = raw.get("quantity")
         if isinstance(q, bool) or not isinstance(q, (int, float, str)):
@@ -233,6 +268,25 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
         out.pop(k, None)
     out.setdefault("quantity", 1)
     return out
+
+
+def _clean_refs(raw: Dict[str, Any], out: Dict[str, Any], base: Dict[str, Any]) -> None:
+    """Links to people, departments, vendors and the funding-source picklist: an id that exists (an archived
+    person or retired value only when it is already the stored one)."""
+    checks = (
+        ("assigned_person", lambda: {p["id"] for p in people.list_people(include_archived=False)}),
+        ("department", lambda: {d["id"] for d in inventory_catalog.records("departments")}),
+        ("vendor_id", lambda: {v["id"] for v in inventory_catalog.records("vendors")}),
+        ("funding_source", lambda: {v["id"] for v in inventory_catalog.picklist("funding_source") if not v.get("retired")}),
+    )
+    for key, valid in checks:
+        if key not in raw:
+            continue
+        v = raw.get(key)
+        v = "" if v is None else str(v).strip()
+        if v and v != base.get(key) and v not in valid():
+            raise ShelfError(400, f"unknown {key.replace('_', ' ')} '{v}'", "bad_ref", {"field": key})
+        out[key] = v
 
 
 def _identity_clash(items: List[Dict[str, Any]], item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -338,30 +392,231 @@ def new_item_id(taken: Iterable[str]) -> str:
 
 
 def get_item(item_id: str) -> Optional[Dict[str, Any]]:
-    for it in load()["items"]:
+    for it in snapshot()["items"]:
         if it.get("id") == item_id:
-            return it
+            return copy.deepcopy(it)
     return None
 
 
-def create_item(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
-    with lock():
-        data = load()
-        if len(data["items"]) >= MAX_ITEMS:
-            raise ShelfError(400, f"the shelf holds at most {MAX_ITEMS} items")
-        body = {k: v for k, v in raw.items() if k not in READ_ONLY}
-        item = clean_item(body, {}, [loc["id"] for loc in data["locations"]])
-        item["id"] = new_item_id(i["id"] for i in data["items"])
-        clash = _identity_clash(data["items"], item)
+# ------------------------------------------------------------------ asset tags (FR-AIM-08)
+
+
+def _tag_settings() -> Tuple[int, str, bool]:
+    t = inventory_catalog.settings().get("tags") or {}
+    return int(t.get("pad") or 5), str(t.get("separator") if t.get("separator") is not None else "-"), t.get("auto") is not False
+
+
+def _prefix_of(item: Dict[str, Any], tree: Dict[str, Dict[str, Any]]) -> str:
+    node = tree.get(asset_types.effective_category(item, tree))
+    return str(node.get("tag_prefix") or "") if node else ""
+
+
+def _bump_sequences(data: Dict[str, Any], tag: str, tree: Dict[str, Dict[str, Any]]) -> None:
+    """A tag typed in a prefix's pattern (``AV-00042``) moves that prefix's sequence past it, so the next
+    generated tag never repeats a hand-made one."""
+    if not tag:
+        return
+    _, sep, _ = _tag_settings()
+    seq = data.setdefault("sequences", {})
+    for prefix in {str(n.get("tag_prefix")) for n in tree.values() if n.get("tag_prefix")}:
+        m = re.match("^" + re.escape(prefix) + re.escape(sep) + r"(\d{1,9})$", tag, re.I)
+        if m:
+            seq[prefix] = max(int(seq.get(prefix) or 0), int(m.group(1)))
+
+
+def _next_tag(data: Dict[str, Any], item: Dict[str, Any], tree: Dict[str, Dict[str, Any]], taken: set) -> str:
+    """The next ``<prefix><sep><n>`` for the item's top-level category ('' without a prefix). Sequences only
+    grow, so a tag is never handed out twice, also after archive or purge."""
+    prefix = _prefix_of(item, tree)
+    if not prefix:
+        return ""
+    pad, sep, _ = _tag_settings()
+    seq = data.setdefault("sequences", {})
+    n = int(seq.get(prefix) or 0)
+    while True:
+        n += 1
+        tag = f"{prefix}{sep}{str(n).zfill(pad)}"
+        if tag.lower() not in taken:
+            seq[prefix] = n
+            taken.add(tag.lower())
+            return tag
+
+
+def _taken_tags(items: Iterable[Dict[str, Any]]) -> set:
+    return {str(i.get("asset_tag") or "").strip().lower() for i in items if i.get("asset_tag")}
+
+
+def _wants_tag(raw: Dict[str, Any], item: Dict[str, Any]) -> bool:
+    """Auto-tag a new single unit (quantity 1, no tag) unless ``auto_tag: false`` or tags are off; pools of
+    several stay untagged."""
+    return (_tag_settings()[2] and raw.get("auto_tag") is not False and not item.get("asset_tag")
+            and int(item.get("quantity") or 1) == 1)
+
+
+# ------------------------------------------------------------------ CRUD
+
+
+def _from_template(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Create from a model: manufacturer, model, kind, category and specs the request leaves out come from the
+    library template named by ``template`` (the request's own values win; specs merge key by key)."""
+    tid = str(raw.get("template") or "").strip()
+    t = library.get_template(tid) if tid else None
+    if not t:
+        return raw
+    out = dict(raw)
+    for k in ("manufacturer", "model", "kind", "category"):
+        if out.get(k) in (None, "") and t.get(k):
+            out[k] = t[k]
+    if isinstance(t.get("specs"), dict) and t["specs"]:
+        out["specs"] = dict(t["specs"], **(raw.get("specs") if isinstance(raw.get("specs"), dict) else {}))
+    return out
+
+
+def _new_items(data: Dict[str, Any], bodies: List[Dict[str, Any]], author: str) -> List[Dict[str, Any]]:
+    """Validate, tag and append ``bodies`` to ``data`` (caller holds the lock and saves); events are logged by
+    the caller after the save."""
+    if len(data["items"]) + len(bodies) > MAX_ITEMS:
+        raise ShelfError(400, f"the shelf holds at most {MAX_ITEMS} items")
+    tree = inventory_catalog.tree()
+    locs = [loc["id"] for loc in data["locations"]]
+    taken = _taken_tags(data["items"])
+    ids = {i["id"] for i in data["items"]}
+    stamp = _now()
+    made: List[Dict[str, Any]] = []
+    for raw in bodies:
+        body = _from_template({k: v for k, v in raw.items() if k not in READ_ONLY and k != "auto_tag"})
+        item = clean_item(body, {}, locs)
+        if _wants_tag(raw, item):
+            item["asset_tag"] = _next_tag(data, item, tree, taken)
+        else:
+            _bump_sequences(data, str(item.get("asset_tag") or ""), tree)
+            if item.get("asset_tag"):
+                taken.add(str(item["asset_tag"]).lower())
+        item["id"] = new_item_id(ids)
+        ids.add(item["id"])
+        clash = _identity_clash(data["items"] + made, item)
         if clash:
+            clash = dict(clash, index=len(made))
             raise ShelfError(409, _clash_message(clash), "duplicate_unit", clash)
-        item["created"] = item["updated"] = _now()
+        item["created"] = item["updated"] = stamp
         if author:
             item["by"] = author
-        data["items"].append(_ordered(item))
+        made.append(_ordered(item))
+    data["items"].extend(made)
+    return made
+
+
+def create_item(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ShelfError(400, "expected an item object")
+    with lock():
+        data = load()
+        item = _new_items(data, [raw], author)[0]
         _save(data)
         log_event(item["id"], "created", author)
         return item
+
+
+def bulk_create(raw: Dict[str, Any], author: str = "") -> List[Dict[str, Any]]:
+    """``{item: {…}, count}`` or ``{item, serials: [...]}``: that many units in one write, each with its own tag
+    (and serial). 409 ``duplicate_unit`` names the first clashing unit (``details.index``); nothing is saved."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("item"), dict):
+        raise ShelfError(400, "expected {item: {…}, count | serials}")
+    base = raw["item"]
+    serials = raw.get("serials")
+    if serials is not None:
+        if not isinstance(serials, list) or not serials or len(serials) > MAX_BULK:
+            raise ShelfError(400, f"serials must be a list of 1–{MAX_BULK} serial numbers", "bad_value", {"field": "serials"})
+        clean = [str(x).strip() for x in serials if str(x).strip()]
+        if len({x.lower() for x in clean}) != len(clean) or len(clean) != len(serials):
+            raise ShelfError(400, "serials must be distinct and not empty", "bad_value", {"field": "serials"})
+        bodies = [dict(base, serial=x, quantity=1) for x in clean]
+    else:
+        count = raw.get("count")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_BULK:
+            raise ShelfError(400, f"count must be 1–{MAX_BULK}", "bad_value", {"field": "count"})
+        if count > 1 and base.get("asset_tag"):
+            raise ShelfError(400, "leave asset_tag empty to tag several units", "bad_value", {"field": "asset_tag"})
+        bodies = [dict(base, quantity=1) for _ in range(count)]
+    batch = "bk-" + secrets.token_hex(4)
+    with lock():
+        data = load()
+        made = _new_items(data, bodies, author)
+        _save(data)
+        for item in made:
+            log_event(item["id"], "created", author, batch=batch)
+        return made
+
+
+def clone_item(item_id: str, raw: Dict[str, Any], author: str = "") -> List[Dict[str, Any]]:
+    """``count`` (1) copies of an item without its identifiers, check-out, disposal or long-term owner."""
+    raw = raw if isinstance(raw, dict) else {}
+    count = raw.get("count", 1)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_BULK:
+        raise ShelfError(400, f"count must be 1–{MAX_BULK}", "bad_value", {"field": "count"})
+    with lock():
+        data = load()
+        cur = data["items"][_find(data, item_id)]
+        base = {k: copy.deepcopy(v) for k, v in cur.items() if k not in IDENTITY_FIELDS and k not in READ_ONLY and k != "archived"}
+        if base.get("lifecycle") in ("in_use", "disposed"):
+            base.pop("lifecycle")
+        made = _new_items(data, [dict(base) for _ in range(count)], author)
+        _save(data)
+        for item in made:
+            log_event(item["id"], "created", author, source=item_id)
+        return made
+
+
+BATCH_FIELDS = ("location", "department", "assigned_person", "lifecycle", "condition", "owner", "archived")
+
+
+def batch_update(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+    """``{ids, set: {location | department | assigned_person | lifecycle | condition | owner | archived},
+    assign_tags?}`` in one write; every id must exist (400 ``bad_ref`` lists the unknown ones)."""
+    if not isinstance(raw, dict):
+        raise ShelfError(400, "expected an object")
+    ids = raw.get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > MAX_BATCH or not all(isinstance(i, str) for i in ids):
+        raise ShelfError(400, f"ids must be a list of 1–{MAX_BATCH} item ids", "bad_value", {"field": "ids"})
+    patch = raw.get("set") or {}
+    if not isinstance(patch, dict) or any(k not in BATCH_FIELDS for k in patch):
+        raise ShelfError(400, "set may change " + ", ".join(BATCH_FIELDS), "bad_value", {"field": "set"})
+    assign = raw.get("assign_tags") is True
+    if not patch and not assign:
+        raise ShelfError(400, "nothing to change", "bad_value")
+    with lock():
+        data = load()
+        index = {it["id"]: n for n, it in enumerate(data["items"])}
+        missing = [i for i in ids if i not in index]
+        if missing:
+            raise ShelfError(400, "unknown items", "bad_ref", {"items": missing[:50]})
+        tree = inventory_catalog.tree()
+        locs = [loc["id"] for loc in data["locations"]]
+        taken = _taken_tags(data["items"])
+        stamp = _now()
+        logged: List[Tuple[str, Dict[str, Any]]] = []
+        for iid in dict.fromkeys(ids):
+            n = index[iid]
+            cur = data["items"][n]
+            item = clean_item(patch, cur, locs)
+            item["id"] = iid
+            if assign and not item.get("asset_tag") and int(item.get("quantity") or 1) == 1 and not item.get("archived"):
+                item["asset_tag"] = _next_tag(data, item, tree, taken)
+            if cur.get("assignment") and int(item.get("quantity") or 1) != 1:
+                raise ShelfError(409, "check the unit in before turning it into a pool", "checked_out", {"item": iid})
+            changes = _diff(cur, item)
+            if not changes:
+                continue
+            item["updated"] = stamp
+            if author:
+                item["by"] = author
+            data["items"][n] = _ordered(item)
+            logged.append((iid, changes))
+        if logged:
+            _save(data)
+        for iid, changes in logged:
+            log_event(iid, "moved" if set(changes) == {"location"} else "updated", author, changes=changes)
+        return {"updated": len(logged), "items": [iid for iid, _ in logged]}
 
 
 def _find(data: Dict[str, Any], item_id: str) -> int:
@@ -379,6 +634,8 @@ def update_item(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str
         body = {k: v for k, v in raw.items() if k not in READ_ONLY}
         item = clean_item(body, cur, [loc["id"] for loc in data["locations"]])
         item["id"] = item_id
+        if item.get("asset_tag") != cur.get("asset_tag"):
+            _bump_sequences(data, str(item.get("asset_tag") or ""), inventory_catalog.tree())
         clash = _identity_clash(data["items"], item)
         if clash:
             raise ShelfError(409, _clash_message(clash), "duplicate_unit", clash)
@@ -493,6 +750,96 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         note = str(raw.get("note") or "").strip()[:500]
         log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""), note=note,
                   changes=_diff({k: cur.get(k) for k in patch}, {k: item.get(k) for k in patch}) or None)
+        return item
+
+
+# ------------------------------------------------------------------ disposal and damage (FR-AIM-09)
+
+
+def request_disposal(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+    """Ask to dispose of an item: ``{method (disposal_method picklist), reason?}``; a manager decides."""
+    if not isinstance(raw, dict):
+        raise ShelfError(400, "expected an object")
+    method = str(raw.get("method") or "").strip()
+    if method not in {v["id"] for v in inventory_catalog.picklist("disposal_method") if not v.get("retired")}:
+        raise ShelfError(400, f"unknown disposal method '{method}'", "bad_enum", {"field": "method"})
+    reason = str(raw.get("reason") or "").strip()[:500]
+    with lock():
+        data = load()
+        n = _find(data, item_id)
+        cur = data["items"][n]
+        if cur.get("archived") or cur.get("lifecycle") == "disposed":
+            raise ShelfError(409, "this item is already archived or disposed", "archived")
+        if (cur.get("disposal") or {}).get("state") == "requested":
+            raise ShelfError(409, "a disposal request is already waiting for a decision", "disposal_pending")
+        if cur.get("assignment"):
+            raise ShelfError(409, "check the unit in first", "checked_out")
+        item = copy.deepcopy(cur)
+        item["disposal"] = {k: v for k, v in {"state": "requested", "method": method, "reason": reason, "requested_by": author,
+                                              "requested_at": _now()}.items() if v}
+        item["updated"] = _now()
+        data["items"][n] = _ordered(item)
+        _save(data)
+        log_event(item_id, "disposal_requested", author, method=method, note=reason)
+        return item
+
+
+def decide_disposal(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+    """``{approve: bool, note?, date?}`` on a requested disposal. Approving sets lifecycle ``disposed`` and the
+    disposal date; it is refused while a live project still places the item (409 ``in_use``)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("approve"), bool):
+        raise ShelfError(400, "expected {approve: true | false}", "bad_value", {"field": "approve"})
+    note = str(raw.get("note") or "").strip()[:500]
+    date = str(raw.get("date") or "").strip() or _now()[:10]
+    if not DATE_RE.match(date):
+        raise ShelfError(400, "date must be YYYY-MM-DD", "bad_date", {"field": "date"})
+    with lock():
+        data = load()
+        n = _find(data, item_id)
+        cur = data["items"][n]
+        disp = dict(cur.get("disposal") or {})
+        if disp.get("state") != "requested":
+            raise ShelfError(409, "there is no disposal request to decide", "no_disposal_request")
+        item = copy.deepcopy(cur)
+        if raw["approve"]:
+            units = _live_units(item_id)
+            if units:
+                raise ShelfError(409, "a live project still places this item; remove it there first", "in_use", {"units": units})
+            disp.update(state="approved", date=date)
+            item["lifecycle"] = "disposed"
+        else:
+            disp["state"] = "rejected"
+        disp.update({k: v for k, v in {"decided_by": author, "decided_at": _now(), "note": note}.items() if v})
+        item["disposal"] = disp
+        item["updated"] = _now()
+        data["items"][n] = _ordered(item)
+        _save(data)
+        log_event(item_id, "disposal_approved" if raw["approve"] else "disposal_rejected", author, note=note,
+                  changes=_diff({"lifecycle": cur.get("lifecycle")}, {"lifecycle": item.get("lifecycle")}) or None)
+        return item
+
+
+def report_damage(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+    """Condition ``broken`` (Damaged) and lifecycle ``in_repair`` (a retired or disposed item keeps its
+    lifecycle), with an optional ``note``. A check-out stays as it is."""
+    raw = raw if isinstance(raw, dict) else {}
+    note = str(raw.get("note") or "").strip()[:500]
+    with lock():
+        data = load()
+        n = _find(data, item_id)
+        cur = data["items"][n]
+        if cur.get("archived"):
+            raise ShelfError(409, "this item is archived; restore it first", "archived")
+        item = copy.deepcopy(cur)
+        item["condition"] = "broken"
+        if item.get("lifecycle") not in ("retired", "disposed"):
+            item["lifecycle"] = "in_repair"
+        item["updated"] = _now()
+        if author:
+            item["by"] = author
+        data["items"][n] = _ordered(item)
+        _save(data)
+        log_event(item_id, "damage_reported", author, note=note, changes=_diff(cur, item) or None)
         return item
 
 
@@ -716,14 +1063,15 @@ def _live_units(item_id: str) -> int:
 
 
 def _view(it: Dict[str, Any], locations: List[Dict[str, Any]], placements: List[Dict[str, Any]], role_for: Optional[RoleFor]) -> Dict[str, Any]:
+    lifecycle = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
     return dict(it, allocation=allocation(it, placements, role_for), location_path=location_path(locations, str(it.get("location") or "")),
                 serialized=is_serialized(it), category=asset_types.effective_category(it, inventory_catalog.tree()),
-                lifecycle=str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE))
+                lifecycle=lifecycle, status="checked_out" if it.get("assignment") else lifecycle)
 
 
 def listing(role_for: Optional[RoleFor], include_archived: bool = False) -> Dict[str, Any]:
     """The shelf as the caller (``role_for``) sees it: items with live allocations, locations, totals."""
-    data = load()
+    data = snapshot()
     place = _placements()
     items = []
     totals = {"items": 0, "units": 0, "allocated": 0, "installed": 0, "reserved": 0, "available": 0, "conflicts": 0, "archived": 0,
@@ -752,11 +1100,134 @@ def listing(role_for: Optional[RoleFor], include_archived: bool = False) -> Dict
 
 
 def item_view(item_id: str, role_for: Optional[RoleFor]) -> Dict[str, Any]:
-    data = load()
+    data = snapshot()
     for it in data["items"]:
         if it.get("id") == item_id:
             return _view(it, data["locations"], _placements().get(item_id, []), role_for)
     raise ShelfError(404, "no such shelf item", "not_found")
+
+
+# ------------------------------------------------------------------ server-side list (FR-AIM-80, NFR-2)
+
+SORT_KEYS = ("name", "asset_tag", "category", "lifecycle", "status", "location", "manufacturer", "model", "serial", "condition",
+             "updated", "created", "purchase_date", "warranty_until", "in_service_date", "cost")
+FILTER_KEYS = ("category", "lifecycle", "status", "condition", "location", "department", "assigned_person", "manufacturer", "vendor_id")
+_HAY_LOCK = threading.Lock()
+_HAY: List[Any] = [None, {}]
+
+
+def _haystacks(items: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Lower-case search text per item id, rebuilt only when the shelf file changed (``items`` is the shared
+    snapshot list). Financial fields are left out so a search never reveals them."""
+    with _HAY_LOCK:
+        if _HAY[0] is items:
+            return _HAY[1]
+    hay: Dict[str, str] = {}
+    for it in items:
+        parts = [str(it.get(k) or "") for k in ("asset_tag", "serial", "name", "manufacturer", "model", "hostname", "ip", "owner", "notes", "template")]
+        parts.extend(it.get("macs") or [])
+        parts.extend(str(v) for v in (it.get("specs") or {}).values() if not isinstance(v, (dict, list)))
+        parts.extend(str(x) for v in (it.get("specs") or {}).values() if isinstance(v, list) for x in v)
+        parts.append(str((it.get("assignment") or {}).get("to") or ""))
+        hay[it["id"]] = " ".join(p for p in parts if p).lower()
+    with _HAY_LOCK:
+        _HAY[0], _HAY[1] = items, hay
+    return hay
+
+
+def _descendants(nodes: Dict[str, Any], root: str, parent_of: Callable[[Any], str]) -> set:
+    out = {root}
+    grew = True
+    while grew:
+        grew = False
+        for nid, node in nodes.items():
+            if nid not in out and parent_of(node) in out:
+                out.add(nid)
+                grew = True
+    return out
+
+
+def _sort_value(it: Dict[str, Any], key: str, tree: Dict[str, Any], locations: Dict[str, Any]) -> Tuple[int, Any]:
+    """``(missing, value)``: items without a value sort last in either direction."""
+    if key == "category":
+        node = tree.get(asset_types.effective_category(it, tree)) or {}
+        v: Any = str(node.get("path") or "")
+    elif key == "lifecycle":
+        v = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
+    elif key == "status":
+        v = "checked_out" if it.get("assignment") else str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
+    elif key == "location":
+        v = str((locations.get(it.get("location")) or {}).get("name") or "")
+    elif key == "cost":
+        v = it.get("cost")
+        return (0, float(v)) if isinstance(v, (int, float)) else (1, 0.0)
+    else:
+        v = str(it.get(key) or "")
+    return (0 if v else 1, v.lower() if isinstance(v, str) else v)
+
+
+def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool = True) -> Dict[str, Any]:
+    """One page of items for the asset list: ``q`` (every word must match the tag, serial, name, model,
+    hostname, IP, MAC, spec values, owner, borrower or notes), ``f.<key>`` filters (category and location
+    include their descendants; ``status`` is ``checked_out``, ``overdue`` or a lifecycle), ``archived``
+    (``0`` default, ``1`` all, ``only``), ``sort`` (``-key`` descending), ``page`` (1-based), ``size`` (≤ 500).
+    Without ``financial`` the cost sort is ignored."""
+    data = snapshot()
+    items = data["items"]
+    tree = inventory_catalog.tree()
+    by_loc = {loc["id"]: loc for loc in data["locations"]}
+    arch = str(params.get("archived") or "0")
+    rows = [it for it in items if (arch == "1") or (arch == "only" and it.get("archived")) or (arch not in ("1", "only") and not it.get("archived"))]
+    filters = {k[2:]: str(v) for k, v in params.items() if k.startswith("f.") and k[2:] in FILTER_KEYS and str(v) != ""}
+    if "category" in filters:
+        cats = _descendants(tree, filters["category"], lambda n: str(n.get("parent") or ""))
+        rows = [it for it in rows if asset_types.effective_category(it, tree) in cats]
+    if "location" in filters:
+        locs = _descendants(by_loc, filters["location"], lambda n: str(n.get("parent") or ""))
+        rows = [it for it in rows if it.get("location") in locs]
+    if "status" in filters:
+        want = filters["status"]
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if want == "checked_out":
+            rows = [it for it in rows if it.get("assignment")]
+        elif want == "overdue":
+            rows = [it for it in rows if str((it.get("assignment") or {}).get("due") or "9999") < today]
+        elif want == "disposal_requested":
+            rows = [it for it in rows if (it.get("disposal") or {}).get("state") == "requested"]
+        else:
+            rows = [it for it in rows if not it.get("assignment") and str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) == want]
+    if "lifecycle" in filters:
+        rows = [it for it in rows if str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) == filters["lifecycle"]]
+    for key in ("condition", "department", "assigned_person", "vendor_id"):
+        if key in filters:
+            rows = [it for it in rows if str(it.get(key) or "") == filters[key]]
+    if "manufacturer" in filters:
+        m = filters["manufacturer"].lower()
+        rows = [it for it in rows if str(it.get("manufacturer") or "").lower() == m]
+    words = [w for w in str(params.get("q") or "").lower().split() if w][:10]
+    if words:
+        hay = _haystacks(items)
+        rows = [it for it in rows if all(w in hay.get(it["id"], "") for w in words)]
+    sort = str(params.get("sort") or "name")
+    desc = sort.startswith("-")
+    key = sort.lstrip("-")
+    if key not in SORT_KEYS or (key == "cost" and not financial):
+        key, desc = "name", False
+    keyed = sorted(((_sort_value(it, key, tree, by_loc), it) for it in rows), key=lambda p: (str(p[1].get("name") or "").lower(), p[1]["id"]))
+    keyed.sort(key=lambda p: p[0][1], reverse=desc)
+    keyed.sort(key=lambda p: p[0][0])
+    rows = [it for _, it in keyed]
+    try:
+        size = max(1, min(MAX_PAGE, int(params.get("size") or 50)))
+        page = max(1, int(params.get("page") or 1))
+    except ValueError:
+        raise ShelfError(400, "page and size must be whole numbers", "bad_value")
+    total = len(rows)
+    pages = max(1, (total + size - 1) // size)
+    chunk = rows[(page - 1) * size:page * size]
+    place = _placements() if chunk else {}
+    return {"items": [_view(it, data["locations"], place.get(it["id"], []), role_for) for it in chunk],
+            "total": total, "page": page, "size": size, "pages": pages, "sort": ("-" if desc else "") + key}
 
 
 # ------------------------------------------------------------------ placing an item in a project

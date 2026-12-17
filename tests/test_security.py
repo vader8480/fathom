@@ -151,6 +151,11 @@ SPEC_ROLES = {
     ("POST", "/api/v2/projects/{}/shelf/unassign"): "editor", ("GET", "/shelf/{}"): "viewer",
     ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
     ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
+    # asset register (FR-AIM-08..09, 80)
+    ("GET", "/api/v2/shelf/items"): "inv:view", ("POST", "/api/v2/shelf/items/bulk"): "inv:edit",
+    ("POST", "/api/v2/shelf/items/batch"): "inv:edit", ("POST", "/api/v2/shelf/items/{}/clone"): "inv:edit",
+    ("POST", "/api/v2/shelf/items/{}/dispose"): "inv:edit", ("POST", "/api/v2/shelf/items/{}/dispose/decision"): "inv:manage",
+    ("POST", "/api/v2/shelf/items/{}/damage"): "inv:circulate",
     # inventory catalog (FR-AIM-01..04)
     ("GET", "/api/v2/shelf/catalog"): "inv:view", ("POST", "/api/v2/shelf/categories"): "inv:configure",
     ("PATCH", "/api/v2/shelf/categories/{}"): "inv:configure", ("PUT", "/api/v2/shelf/picklists/{}"): "inv:configure",

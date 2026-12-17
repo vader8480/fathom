@@ -276,7 +276,9 @@ class ShelfAssetApi(unittest.TestCase):
 
     def test_purge_keeps_history_and_lost_items_refuse_placement(self):
         with self.env():
-            _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "Old projector", "kind": "projector", "lifecycle": "disposed"})
+            st, _, _ = self.req("POST", "/api/v2/shelf/items", {"name": "Old projector", "kind": "projector", "lifecycle": "disposed"})
+            self.assertEqual(st, 403, "only managers set disposed directly; technicians send a disposal request")
+            _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "Old projector", "kind": "projector", "lifecycle": "disposed"}, user="ada")
             st, _, err = self.req("POST", "/api/v2/projects/proj/shelf/place", {"item": it["id"], "force": True})
             self.assertEqual((st, err["code"]), (409, "not_deployable"))
             path = "/api/v2/shelf/items/" + it["id"]

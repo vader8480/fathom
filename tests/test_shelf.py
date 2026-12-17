@@ -203,7 +203,7 @@ class ShelfModule(unittest.TestCase):
             doc = sunday_doc()
             d1 = S.device_for(unit, doc, room="main")
             self.assertEqual((d1["template"], d1["kind"], d1["inventory"]), ("shure-ulxd4d", "wireless_rx",
-                             {"item": unit["id"], "serial": "U-1", "condition": "good", "cost": 1999.0}))
+                             {"item": unit["id"], "serial": "U-1", "asset_tag": "AV-00001", "condition": "good", "cost": 1999.0}))
             self.assertTrue(d1["ports"], "template ports are expanded")
             d2 = S.device_for(pool, doc, count=4)
             self.assertEqual((d2["count"], d2["inventory"], d2["manufacturer"]), (4, {"item": pool["id"]}, "Shure"))
