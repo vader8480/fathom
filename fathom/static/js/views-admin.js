@@ -36,6 +36,20 @@ function fld(label, input) {
   if (!input.id) input.id = 'adm-f' + (++fid);
   return h('div', { class: 'field' }, [h('label', { for: input.id }, label), input]);
 }
+// Global roles (none = inventory only, FR-AIM-05) and inventory roles; '' = the default from the global role.
+const GLOBAL_ROLES = ['none', 'viewer', 'editor', 'admin'];
+const INV_ROLE_OPTS = [['', 'Default'], ['none', 'No access'], ['volunteer', 'Volunteer'], ['read_only', 'Read-only'], ['technician', 'Technician'], ['manager', 'Manager'], ['admin', 'Admin']];
+const INV_DEFAULT = { admin: 'Admin', editor: 'Technician', viewer: 'Read-only', none: 'No access' };
+function invRoleSelect(attrs, value, globalRole) {
+  return h('select', attrs, INV_ROLE_OPTS.map(function (o) {
+    const label = o[0] ? o[1] : 'Default (' + (INV_DEFAULT[globalRole] || 'Read-only') + ')';
+    return h('option', { value: o[0], selected: (value || '') === o[0] ? true : null }, label);
+  }));
+}
+function globalRoleSelect(attrs, value) {
+  return h('select', attrs, GLOBAL_ROLES.map(function (x) { return h('option', { value: x, selected: value === x ? true : null }, x === 'none' ? 'none (inventory only)' : x); }));
+}
+
 function canWrite(ctx) { return !(ctx.store && ctx.store.readOnly) && ctx.role !== 'viewer'; }
 function query(ctx) { const r = ctx.route; return (r && r.query) || {}; }
 function hlOf(ctx) { return query(ctx).hl || null; }
@@ -1371,8 +1385,14 @@ export function mountSettings(el, ctx) {
       columns: [
         { key: 'username', header: 'User', sticky: true },
         { key: 'role', header: 'Role', filterable: true, value: function (u) { return u.role || ''; }, cell: function (u) {
-          const sel = h('select', { 'aria-label': 'Role for ' + u.username }, ['viewer', 'editor', 'admin'].map(function (x) { return h('option', { value: x, selected: u.role === x ? true : null }, x); }));
+          const sel = globalRoleSelect({ 'aria-label': 'Role for ' + u.username }, u.role);
           sel.addEventListener('change', function () { update(u, { role: sel.value }, 'Could not change the role of ' + u.username, 'Role updated'); });
+          return sel;
+        } },
+        { key: 'inventory_role', header: 'Inventory', filterable: true, value: function (u) { return u.role === 'admin' ? 'admin' : (u.inventory_role || ''); }, cell: function (u) {
+          if (u.role === 'admin') return h('span', { class: 'muted' }, 'Admin');
+          const sel = invRoleSelect({ 'aria-label': 'Inventory role for ' + u.username, 'data-inv-role': u.username }, u.inventory_role, u.role);
+          sel.addEventListener('change', function () { update(u, { inventory_role: sel.value || null }, 'Could not change the inventory role of ' + u.username, 'Inventory role updated'); });
           return sel;
         } },
         { key: 'projects', header: 'Projects', value: function (u) { return overridesText(u.projects); }, csv: function (u) { return Object.keys(u.projects || {}).sort().map(function (k) { return k + ': ' + u.projects[k]; }).join('; '); },
@@ -1455,11 +1475,20 @@ export function mountSettings(el, ctx) {
     }
     const un = h('input', { placeholder: 'username', autocapitalize: 'none', autocomplete: 'off', 'aria-label': 'New username' });
     const pw = h('input', { type: 'password', placeholder: 'password (8+)', autocomplete: 'new-password', 'aria-label': 'New password' });
-    const rl = h('select', { 'aria-label': 'New user role' }, ['viewer', 'editor', 'admin'].map(function (x) { return h('option', { value: x, selected: x === 'editor' ? true : null }, x); }));
+    const rl = globalRoleSelect({ 'aria-label': 'New user role' }, 'editor');
+    const irl = invRoleSelect({ 'aria-label': 'New user inventory role', id: 'adm-user-inv-role' }, '', 'editor');
+    rl.addEventListener('change', function () {
+      const keep = irl.value;
+      const next = invRoleSelect({ 'aria-label': 'New user inventory role', id: 'adm-user-inv-role' }, keep, rl.value);
+      irl.innerHTML = next.innerHTML;
+      irl.value = keep;
+    });
     const addErr = errSlot();
     const addUser = function () {
       addErr.clear();
-      return ctx.api.createUser({ username: un.value.trim(), password: pw.value, role: rl.value }).then(function () {
+      const body = { username: un.value.trim(), password: pw.value, role: rl.value };
+      if (irl.value) body.inventory_role = irl.value;
+      return ctx.api.createUser(body).then(function () {
         const n = un.value.trim();
         un.value = '';
         pw.value = '';
@@ -1469,7 +1498,7 @@ export function mountSettings(el, ctx) {
     };
     const add = h('button', { type: 'button', class: 'small primary', onclick: addUser }, 'Add user');
     load();
-    nodes.push(host, accessSlot, h('div', { class: 'row adm-addrow' }, [un, pw, rl, add]), addErr.el);
+    nodes.push(host, accessSlot, h('div', { class: 'row adm-addrow' }, [un, pw, rl, irl, add]), addErr.el);
     return { nodes: nodes, tables: [dt], primary: dt };
   }
 
@@ -1478,16 +1507,22 @@ export function mountSettings(el, ctx) {
   function invitesPanel() {
     if (!ctx.api) return needsServer();
     const host = h('div');
-    const roleSel = h('select', { id: 'adm-inv-role', 'aria-label': 'Role of the invited user' }, ['viewer', 'editor', 'admin'].map(function (x) { return h('option', { value: x, selected: x === 'editor' ? true : null }, x); }));
+    const roleSel = globalRoleSelect({ id: 'adm-inv-role', 'aria-label': 'Role of the invited user' }, 'editor');
+    const invSel = invRoleSelect({ id: 'adm-inv-inv-role', 'aria-label': 'Inventory role of the invited user' }, '', 'editor');
     const ttl = h('select', { id: 'adm-inv-ttl', 'aria-label': 'Link expires' }, INVITE_TTL.map(function (o) { return h('option', { value: o[0], selected: o[0] === '72' ? true : null }, o[1]); }));
     const note = h('input', { id: 'adm-inv-note', placeholder: 'e.g. for Jordan, Sunday volunteers', autocomplete: 'off', maxlength: '120' });
     const pr = projectRolesEditor(ctx, {}, { hint: 'No overrides: the role above applies to every project.' });
     const adminNote = h('div', { class: 'muted adm-access-admin' }, 'Admins have full access everywhere.');
     const prField = h('div', { class: 'field adm-inv-projects' }, [h('label', null, 'Access per project'), h('div', null, [pr.el, adminNote])]);
+    const invField = fld('Inventory role', invSel);
     function syncRole() {
       const admin = roleSel.value === 'admin';
       pr.el.hidden = admin;
       adminNote.hidden = !admin;
+      invField.hidden = admin;
+      const keep = invSel.value;
+      invSel.innerHTML = invRoleSelect({}, keep, roleSel.value).innerHTML;
+      invSel.value = keep;
     }
     roleSel.addEventListener('change', syncRole);
     syncRole();
@@ -1509,6 +1544,7 @@ export function mountSettings(el, ctx) {
       create.disabled = true;
       createErr.clear();
       const body = { role: roleSel.value, projects: roleSel.value === 'admin' ? {} : pr.value(), ttl_hours: Number(ttl.value) || 72, note: note.value.trim() };
+      if (invSel.value && roleSel.value !== 'admin') body.inventory_role = invSel.value;
       return apiCall(ctx, 'POST', 'api/v2/invites', body).then(function (r) {
         create.disabled = false;
         if (destroyed) return null;
@@ -1538,6 +1574,7 @@ export function mountSettings(el, ctx) {
       empty: emptyFor(function () { return dt; }, { title: 'No open invites.', text: 'Create link makes a one-time link you send yourself; it shows up here until it is used, expires or is revoked.' }),
       columns: [
         { key: 'role', header: 'Role', filterable: true, value: function (i) { return i.role || ''; }, sticky: true },
+        { key: 'inventory_role', header: 'Inventory', filterable: true, value: function (i) { return i.inventory_role || ''; } },
         { key: 'projects', header: 'Projects', value: projectsText, cell: function (i) { return h('span', { class: Object.keys(i.projects || {}).length ? '' : 'muted' }, projectsText(i)); } },
         { key: 'created_by', header: 'Created by', filterable: true, value: function (i) { return i.created_by || ''; } },
         timeCol('expires', 'Expires', function (i) { return i.expires; }),
@@ -1571,6 +1608,7 @@ export function mountSettings(el, ctx) {
           h('h3', null, 'Invite someone'),
           h('p', { class: 'muted' }, 'An invite link lets one person create their own account with the role you choose. It works once and expires on its own.'),
           fld('Role', roleSel),
+          invField,
           prField,
           fld('Expires in', ttl),
           fld('Note', note),

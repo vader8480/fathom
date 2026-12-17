@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from . import asset_types
-from .inventory_store import InventoryError, diff, lock, log_event, read_cached, shelf_dir
+from .inventory_store import InventoryError, diff, lock, log_event, read_cached, shelf_dir, text_value
 from .project import _atomic_write_json, load_dict
 from .vocab import KINDS
 
@@ -138,20 +138,6 @@ def tree() -> asset_types.Tree:
     return t
 
 
-def _text(raw: Dict[str, Any], key: str, cap: int, required: bool = False, field: str = "") -> str:
-    v = raw.get(key)
-    if v is None:
-        v = ""
-    if not isinstance(v, (str, int, float)) or isinstance(v, bool):
-        raise InventoryError(400, f"{key} must be a string", "bad_type", {"field": field or key})
-    s = str(v).strip()
-    if len(s) > cap:
-        raise InventoryError(400, f"{key} is longer than {cap} characters", "bad_value", {"field": field or key})
-    if required and not s:
-        raise InventoryError(400, f"{key} is required", "bad_value", {"field": field or key})
-    return s
-
-
 def _clean_field(raw: Any, n: int) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise InventoryError(400, "a field must be an object", "bad_field", {"index": n})
@@ -161,7 +147,7 @@ def _clean_field(raw: Any, n: int) -> Dict[str, Any]:
     typ = str(raw.get("type") or "text")
     if typ not in asset_types.FIELD_TYPES:
         raise InventoryError(400, f"unknown field type '{typ}'", "bad_field", {"index": n, "key": key})
-    out: Dict[str, Any] = {"key": key, "label": _text(raw, "label", LABEL_MAX, field=key) or key, "type": typ}
+    out: Dict[str, Any] = {"key": key, "label": text_value(raw, "label", LABEL_MAX, field=key) or key, "type": typ}
     if typ in ("select", "multi_select"):
         opts = raw.get("options")
         if not isinstance(opts, list) or not opts or len(opts) > MAX_OPTIONS:
@@ -174,7 +160,7 @@ def _clean_field(raw: Any, n: int) -> Dict[str, Any]:
                                      {"index": n, "key": key})
             clean.append(s)
         out["options"] = clean
-    unit = _text(raw, "unit", 12, field=key)
+    unit = text_value(raw, "unit", 12, field=key)
     if unit:
         out["unit"] = unit
     if typ == "link":
@@ -201,9 +187,9 @@ def _clean_node(raw: Any, cur: Optional[Dict[str, Any]], all_nodes: List[Dict[st
             raise InventoryError(409, f"category '{cid}' already exists", "exists", {"field": "id"})
         out["id"] = cid
     if cur is None or "label" in raw:
-        out["label"] = _text(raw, "label", LABEL_MAX, required=True)
+        out["label"] = text_value(raw, "label", LABEL_MAX, required=True)
     if "parent" in raw or cur is None:
-        out["parent"] = _text(raw, "parent", 32)
+        out["parent"] = text_value(raw, "parent", 32)
     if "tracking" in raw:
         tr = str(raw.get("tracking") or "")
         if tr and tr not in asset_types.TRACKING:
@@ -391,7 +377,7 @@ def set_picklist(name: str, raw: Any, author: str = "") -> List[Dict[str, Any]]:
             vid = str(v.get("id") or "").strip()
             if not VALUE_ID_RE.match(vid) or any(o["id"] == vid for o in out):
                 raise InventoryError(400, f"bad or duplicate value id '{vid}'", "bad_value", {"id": vid})
-            ent: Dict[str, Any] = {"id": vid, "label": _text(v, "label", LABEL_MAX, field=vid) or vid}
+            ent: Dict[str, Any] = {"id": vid, "label": text_value(v, "label", LABEL_MAX, field=vid) or vid}
             if v.get("retired") is True:
                 if vid in system:
                     raise InventoryError(400, f"'{vid}' is a system value and cannot be retired", "system_value", {"id": vid})
@@ -498,7 +484,7 @@ def _contacts(raw: Any, field: str) -> List[Dict[str, str]]:
     for c in raw:
         if not isinstance(c, dict):
             raise InventoryError(400, f"{field}: a contact must be an object", "bad_value", {"field": field})
-        ent = {k: _text(c, k, 120, field=field) for k in ("name", "email", "phone")}
+        ent = {k: text_value(c, k, 120, field=field) for k in ("name", "email", "phone")}
         if ent["email"] and not EMAIL_RE.match(ent["email"]):
             raise InventoryError(400, f"'{ent['email']}' is not an email address", "bad_value", {"field": field})
         ent = {k: v for k, v in ent.items() if v}
@@ -512,13 +498,13 @@ def _clean_record(kind: str, raw: Any, cur: Optional[Dict[str, Any]], others: Li
         raise InventoryError(400, "expected an object")
     out = copy.deepcopy(cur) if cur else {}
     if cur is None or "name" in raw:
-        out["name"] = _text(raw, "name", 120, required=True)
+        out["name"] = text_value(raw, "name", 120, required=True)
     low = out["name"].lower()
     for o in others:
         if o.get("id") != out.get("id") and (str(o.get("name") or "").lower() == low or low in [a.lower() for a in o.get("aliases") or []]):
             raise InventoryError(409, f"'{out['name']}' already exists", "exists", {"field": "name", "id": o.get("id")})
     if "website" in raw:
-        w = _text(raw, "website", 300)
+        w = text_value(raw, "website", 300)
         if w and not URL_RE.match(w):
             raise InventoryError(400, "website must be an http(s) URL", "bad_value", {"field": "website"})
         out["website"] = w
@@ -534,7 +520,7 @@ def _clean_record(kind: str, raw: Any, cur: Optional[Dict[str, Any]], others: Li
             s = raw.get("support") or {}
             if not isinstance(s, dict):
                 raise InventoryError(400, "support must be an object", "bad_type", {"field": "support"})
-            sup = {k: _text(s, k, 300, field="support") for k in ("phone", "email", "url")}
+            sup = {k: text_value(s, k, 300, field="support") for k in ("phone", "email", "url")}
             if sup["url"] and not URL_RE.match(sup["url"]):
                 raise InventoryError(400, "support.url must be an http(s) URL", "bad_value", {"field": "support"})
             out["support"] = {k: v for k, v in sup.items() if v}
@@ -546,14 +532,14 @@ def _clean_record(kind: str, raw: Any, cur: Optional[Dict[str, Any]], others: Li
     if kind == "vendors":
         for k, cap in (("account", 120), ("notes", 2000)):
             if k in raw:
-                out[k] = _text(raw, k, cap)
+                out[k] = text_value(raw, k, cap)
         if "contacts" in raw:
             out["contacts"] = _contacts(raw.get("contacts"), "contacts")
     if kind == "departments":
         if "cost_center" in raw:
-            out["cost_center"] = _text(raw, "cost_center", 60)
+            out["cost_center"] = text_value(raw, "cost_center", 60)
         if "parent" in raw:
-            p = _text(raw, "parent", 64)
+            p = text_value(raw, "parent", 64)
             by_id = {o["id"]: o for o in others}
             hops, walk = 0, p
             while walk:

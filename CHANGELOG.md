@@ -13,6 +13,13 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   method, maintenance type, unit of measure), inventory settings and manufacturer, vendor and
   department records. Lifecycle and condition read as Available, In service, Missing and Damaged.
   Stored shelf data is unchanged; `catalog.json` holds only what an admin changed.
+- **Inventory roles and people** (FR-AIM-05..07): inventory roles admin, manager, technician,
+  volunteer, read-only and none, defaulting from the global role (editor → technician, viewer →
+  read-only). Volunteers check out and in and add borrowers without seeing financial fields; the
+  new global role `none` gives an inventory-only account no project access. Shelf routes now
+  check inventory capabilities, and categories, picklists and settings need inventory admin.
+  People register (`people.json`, `/api/v2/shelf/people`), set roles in Settings › Users, invites
+  and `fathom user inventory-role`.
 
 ## 0.3.2
 

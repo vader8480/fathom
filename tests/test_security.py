@@ -19,6 +19,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
+from fathom.inventory_access import CAP_DEFAULT_ROLE
+
 try:
     from _helpers import (basic, call, fixture_path, fr, get_app, install_project, install_sunday, jbody, jpg_bytes, multipart,
                           png_bytes, requires, sunday_doc, temp_data_dir, temp_env, uniq, upload)
@@ -142,18 +144,21 @@ SPEC_ROLES = {
     # phase6 P6A
     ("POST", "/api/v2/projects/{}/rooms/{}/save-starter"): "editor", ("GET", "/api/v2/starters/{}"): "viewer",
     ("DELETE", "/api/v2/starters/{}"): "admin",
-    # equipment shelf (FR-SHELF)
-    ("GET", "/api/v2/shelf"): "viewer", ("POST", "/api/v2/shelf/items"): "editor", ("GET", "/api/v2/shelf/items/{}"): "viewer",
-    ("PATCH", "/api/v2/shelf/items/{}"): "editor", ("DELETE", "/api/v2/shelf/items/{}"): "admin",
-    ("PUT", "/api/v2/shelf/locations"): "editor", ("POST", "/api/v2/projects/{}/shelf/place"): "editor",
+    # equipment shelf (FR-SHELF); inv:<cap> = inventory capability (FR-AIM-05)
+    ("GET", "/api/v2/shelf"): "inv:view", ("POST", "/api/v2/shelf/items"): "inv:edit", ("GET", "/api/v2/shelf/items/{}"): "inv:view",
+    ("PATCH", "/api/v2/shelf/items/{}"): "inv:edit", ("DELETE", "/api/v2/shelf/items/{}"): "inv:configure",
+    ("PUT", "/api/v2/shelf/locations"): "inv:edit", ("POST", "/api/v2/projects/{}/shelf/place"): "editor",
     ("POST", "/api/v2/projects/{}/shelf/unassign"): "editor", ("GET", "/shelf/{}"): "viewer",
-    ("POST", "/api/v2/shelf/items/{}/checkout"): "editor", ("POST", "/api/v2/shelf/items/{}/checkin"): "editor",
-    ("GET", "/api/v2/shelf/items/{}/history"): "viewer",
+    ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
+    ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
     # inventory catalog (FR-AIM-01..04)
-    ("GET", "/api/v2/shelf/catalog"): "viewer", ("POST", "/api/v2/shelf/categories"): "admin",
-    ("PATCH", "/api/v2/shelf/categories/{}"): "admin", ("PUT", "/api/v2/shelf/picklists/{}"): "admin",
-    ("PATCH", "/api/v2/shelf/settings"): "admin", ("POST", "/api/v2/shelf/{}"): "editor",
-    ("PATCH", "/api/v2/shelf/{}/{}"): "editor", ("DELETE", "/api/v2/shelf/{}/{}"): "editor",
+    ("GET", "/api/v2/shelf/catalog"): "inv:view", ("POST", "/api/v2/shelf/categories"): "inv:configure",
+    ("PATCH", "/api/v2/shelf/categories/{}"): "inv:configure", ("PUT", "/api/v2/shelf/picklists/{}"): "inv:configure",
+    ("PATCH", "/api/v2/shelf/settings"): "inv:configure", ("POST", "/api/v2/shelf/{}"): "inv:edit",
+    ("PATCH", "/api/v2/shelf/{}/{}"): "inv:edit", ("DELETE", "/api/v2/shelf/{}/{}"): "inv:edit",
+    # people (FR-AIM-07)
+    ("GET", "/api/v2/shelf/people"): "inv:view", ("POST", "/api/v2/shelf/people"): "inv:circulate",
+    ("PATCH", "/api/v2/shelf/people/{}"): "inv:edit",
 }
 RANK = {"viewer": 1, "editor": 2, "admin": 3}
 SAMPLES = ["proj", "main", "atem-mini", "rk-foh", "cables", "1", "nobody", "imp-0001", "att-000000000000", "sh-abc123", "fp-none",
@@ -168,7 +173,8 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "starter": "church-chapel",  # phase6 P6A
                "fid": "f-00000000",  # gallery folders
                "item": "it-00000000",  # equipment shelf
-               "cat": "audio", "pick": "funding_source", "rec_kind": "vendors", "rec_id": "vn-00000000"}  # inventory catalog
+               "cat": "audio", "pick": "funding_source", "rec_kind": "vendors", "rec_id": "vn-00000000",  # inventory catalog
+               "person": "pe-00000000"}  # people
 DISCOVERY_FIXTURES = str(Path(__file__).parent / "fixtures" / "discovery")
 
 
@@ -528,12 +534,14 @@ class Roles(unittest.TestCase):
                 if method == "GET" and tmpl.startswith("/static"):
                     continue
                 body = None if method in ("GET", "DELETE") else {}
+                # Without an explicit inventory_role each global role gets its default inventory role.
+                floor = CAP_DEFAULT_ROLE[need[4:]] if need.startswith("inv:") else need
                 for role in ("viewer", "editor", "admin"):
                     h = {"Cookie": cookies[role], "X-Fathom": "1"}
                     if body is not None:
                         h["Content-Type"] = "application/json"
                     st, _, b = call(app, method, url, body, h)
-                    if RANK[role] < RANK[need]:
+                    if RANK[role] < RANK[floor]:
                         if st != 403:
                             failures.append("%s %s as %s -> %s (expected 403)" % (method, url, role, st))
                     elif st in (401, 403):
@@ -807,8 +815,15 @@ class Passwords(unittest.TestCase):
             self.assertEqual(users.list_users()[0]["role"], "editor", fr("FR-USER-07", "3.20", "user role"))
             run(["user", "passwd", "carol"], "carol-password-2\ncarol-password-2\n")
             self.assertIsNotNone(users.verify("carol", "carol-password-2"), fr("FR-USER-07", "3.20", "user passwd"))
+            run(["user", "inventory-role", "carol", "volunteer"])
+            self.assertEqual(users.list_users()[0]["inventory_role"], "volunteer", fr("FR-USER-07", "3.20", "user inventory-role"))
+            self.assertIn("inventory:volunteer", run(["user", "list"]))
+            run(["user", "inventory-role", "carol", "default"])
+            self.assertNotIn("inventory_role", users.list_users()[0])
             run(["user", "remove", "carol"])
             self.assertEqual(users.list_users(), [], fr("FR-USER-07", "3.20", "user remove"))
+            run(["user", "add", "val", "--role", "none", "--inventory-role", "volunteer", "--password-stdin"], "val-password-1\n")
+            self.assertEqual((users.list_users()[0]["role"], users.list_users()[0]["inventory_role"]), ("none", "volunteer"))
 
 
 class Sanitize(unittest.TestCase):

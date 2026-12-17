@@ -350,6 +350,13 @@ class Request:
             return "none" if restricted else "viewer"
         return effective_role(self.user, project, restricted)
 
+    @property
+    def inv_role(self) -> str:
+        """Inventory role (FR-AIM-05); anonymous callers have none."""
+        from .inventory_access import role_of
+
+        return role_of(self.user)
+
     def can_see(self, project: str) -> bool:
         from .users import role_at_least
 
@@ -439,6 +446,25 @@ def route(method: str, pattern: str, role: str = "viewer", summary: str = "", ta
         return fn
 
     return deco
+
+
+def _inv_require(req: "Request", cap: str) -> None:
+    from .inventory_access import can
+
+    if not can(req.inv_role, cap):
+        raise ApiError(403, f"needs the inventory {cap} permission", "forbidden")
+
+
+def _inv_redact(req: "Request", item: Dict[str, Any]) -> Dict[str, Any]:
+    from .inventory_access import can, redact_item
+
+    return item if can(req.inv_role, "financial") else redact_item(item)
+
+
+def _inv_redact_events(req: "Request", events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from .inventory_access import can, redact_event
+
+    return events if can(req.inv_role, "financial") else [redact_event(e) for e in events]
 
 
 def route_table() -> List[Dict[str, Any]]:
@@ -635,11 +661,13 @@ def _cookie(req: Request, value: str, max_age: int) -> str:
 
 @route("GET", "/api/v2/session", role="public", summary="Current session", tags=["session"])
 def r_session_get(req: Request) -> Response:
+    from .inventory_access import caps
     from .users import auth_enabled, public_view
 
     on = auth_enabled()
     return Response.json({"auth_enabled": on, "authenticated": req.user is not None,
-                          "user": _user_out(req.user) if req.user else None, "public_view": public_view()})
+                          "user": _user_out(req.user) if req.user else None, "public_view": public_view(),
+                          "inventory": {"role": req.inv_role, "caps": sorted(caps(req.inv_role))}})
 
 
 @route("POST", "/api/v2/session", role="public", summary="Log in (sets the session cookie)", tags=["session"], body="Login")
@@ -688,7 +716,8 @@ def r_users_create(req: Request) -> Response:
 
     body = req.json()
     try:
-        u = add_user(str(body.get("username") or ""), str(body.get("password") or ""), str(body.get("role") or "editor"), body.get("projects"))
+        u = add_user(str(body.get("username") or ""), str(body.get("password") or ""), str(body.get("role") or "editor"), body.get("projects"),
+                     inventory_role=body.get("inventory_role") or None)
     except UserError as exc:
         raise _user_error(exc)
     return Response.json({"user": u}, 201)
@@ -711,6 +740,8 @@ def r_user_patch(req: Request) -> Response:
             U.set_disabled(name, bool(body["disabled"]))
         if "projects" in body:
             U.set_projects(name, body["projects"])
+        if "inventory_role" in body:
+            U.set_inventory_role(name, body["inventory_role"] or None)
     except U.UserError as exc:
         raise _user_error(exc)
     u = next(x for x in U.list_users() if x["username"] == name)
@@ -777,7 +808,8 @@ def r_invites_create(req: Request) -> Response:
     body = req.json()
     try:
         inv = create_invite(str(body.get("role") or "editor"), body.get("projects"), created_by=req.username,
-                            ttl_hours=body.get("ttl_hours") if body.get("ttl_hours") is not None else 72, note=str(body.get("note") or ""))
+                            ttl_hours=body.get("ttl_hours") if body.get("ttl_hours") is not None else 72, note=str(body.get("note") or ""),
+                            inventory_role=body.get("inventory_role") or None)
     except UserError as exc:
         raise _user_error(exc)
     inv["url"] = _invite_url(req, inv["token"])
@@ -1369,43 +1401,45 @@ def r_projects_v2(req: Request) -> Response:
 _SHELF_ITEM = r"(?P<item>it-[a-z0-9]{8})"
 
 
-@route("GET", "/api/v2/shelf", role="viewer", summary="The equipment shelf with live allocations", tags=["shelf"])
+@route("GET", "/api/v2/shelf", role="inv:view", summary="The equipment shelf with live allocations", tags=["shelf"])
 def r_shelf(req: Request) -> Response:
     from . import asset_types, inventory_catalog
+    from .inventory_access import caps
     from .shelf import LOCATION_KINDS, listing
     from .vocab import CONDITIONS
 
     out = listing(req.role_for, include_archived=req.query.get("archived") in ("1", "true"))
-    out.update({"role": req.role_for(""), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS),
+    out["items"] = [_inv_redact(req, it) for it in out["items"]]
+    out.update({"role": req.role_for(""), "inventory_role": req.inv_role, "inventory_caps": sorted(caps(req.inv_role)), "conditions": list(CONDITIONS), "location_kinds": list(LOCATION_KINDS),
                 "condition_labels": {v["id"]: v["label"] for v in inventory_catalog.picklist("condition")}})
     out.update(asset_types.as_dict(inventory_catalog.tree(), inventory_catalog.lifecycle_values()))
     return Response.json(out)
 
 
-@route("POST", "/api/v2/shelf/items", role="editor", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
+@route("POST", "/api/v2/shelf/items", role="inv:edit", summary="Add a shelf item", tags=["shelf"], body="ShelfItem")
 def r_shelf_create(req: Request) -> Response:
     from .shelf import create_item, item_view
 
     item = create_item(req.json(), author=req.username)
-    return Response.json(item_view(item["id"], req.role_for), 201)
+    return Response.json(_inv_redact(req, item_view(item["id"], req.role_for)), 201)
 
 
-@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="viewer", summary="One shelf item with its live allocation", tags=["shelf"])
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM, role="inv:view", summary="One shelf item with its live allocation", tags=["shelf"])
 def r_shelf_item(req: Request) -> Response:
     from .shelf import item_view
 
-    return Response.json(item_view(req.params["item"], req.role_for))
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
-@route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="editor", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
+@route("PATCH", "/api/v2/shelf/items/" + _SHELF_ITEM, role="inv:edit", summary="Edit, archive or restore a shelf item", tags=["shelf"], body="ShelfItem")
 def r_shelf_update(req: Request) -> Response:
     from .shelf import item_view, update_item
 
     update_item(req.params["item"], req.json(), author=req.username)
-    return Response.json(item_view(req.params["item"], req.role_for))
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
-@route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="admin", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
+@route("DELETE", "/api/v2/shelf/items/" + _SHELF_ITEM, role="inv:configure", summary="Delete a shelf item for good (none placed)", tags=["shelf"])
 def r_shelf_purge(req: Request) -> Response:
     from .shelf import purge_item
 
@@ -1413,25 +1447,25 @@ def r_shelf_purge(req: Request) -> Response:
     return Response.empty(204)
 
 
-@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkout", role="editor", summary="Check a single unit out to a person",
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkout", role="inv:circulate", summary="Check a single unit out to a person",
        tags=["shelf"], body="ShelfCheckout")
 def r_shelf_checkout(req: Request) -> Response:
     from .shelf import checkout, item_view
 
     checkout(req.params["item"], req.json(), author=req.username)
-    return Response.json(item_view(req.params["item"], req.role_for))
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
-@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkin", role="editor", summary="Check a unit back in",
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkin", role="inv:circulate", summary="Check a unit back in",
        tags=["shelf"], body="ShelfCheckin")
 def r_shelf_checkin(req: Request) -> Response:
     from .shelf import checkin, item_view
 
     checkin(req.params["item"], req.json(), author=req.username)
-    return Response.json(item_view(req.params["item"], req.role_for))
+    return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
-@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/history", role="viewer", summary="A shelf item's history, newest first",
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/history", role="inv:view", summary="A shelf item's history, newest first",
        tags=["shelf"])
 def r_shelf_history(req: Request) -> Response:
     from .shelf import item_history
@@ -1440,10 +1474,10 @@ def r_shelf_history(req: Request) -> Response:
         limit = int(req.query.get("limit") or 200)
     except ValueError:
         raise ApiError(400, "limit must be a whole number", "bad_value")
-    return Response.json({"item": req.params["item"], "events": item_history(req.params["item"], req.role_for, limit=max(1, min(limit, 500)))})
+    return Response.json({"item": req.params["item"], "events": _inv_redact_events(req, item_history(req.params["item"], req.role_for, limit=max(1, min(limit, 500))))})
 
 
-@route("PUT", "/api/v2/shelf/locations", role="editor", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
+@route("PUT", "/api/v2/shelf/locations", role="inv:edit", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
 def r_shelf_locations(req: Request) -> Response:
     from .shelf import set_locations
 
@@ -1457,7 +1491,7 @@ _RECORD_KIND = r"(?P<rec_kind>manufacturers|vendors|departments)"
 _RECORD_ID = r"(?P<rec_id>[a-z0-9][a-z0-9-]{0,63})"
 
 
-@route("GET", "/api/v2/shelf/catalog", role="viewer",
+@route("GET", "/api/v2/shelf/catalog", role="inv:view",
        summary="Inventory catalog: category tree with fieldsets, picklists, settings, manufacturers, vendors, departments", tags=["catalog"])
 def r_catalog(req: Request) -> Response:
     from .inventory_catalog import view
@@ -1465,7 +1499,7 @@ def r_catalog(req: Request) -> Response:
     return Response.json(view())
 
 
-@route("POST", "/api/v2/shelf/categories", role="admin", summary="Add a category ({id, label, parent, tracking, tag_prefix, default_kind, fields})",
+@route("POST", "/api/v2/shelf/categories", role="inv:configure", summary="Add a category ({id, label, parent, tracking, tag_prefix, default_kind, fields})",
        tags=["catalog"], body="Category")
 def r_category_create(req: Request) -> Response:
     from .inventory_catalog import create_category
@@ -1473,7 +1507,7 @@ def r_category_create(req: Request) -> Response:
     return Response.json(create_category(req.json(), author=req.username), 201)
 
 
-@route("PATCH", "/api/v2/shelf/categories/" + _CATEGORY, role="admin",
+@route("PATCH", "/api/v2/shelf/categories/" + _CATEGORY, role="inv:configure",
        summary="Edit a category or its fieldset (fields are retired, never removed; keys and types are fixed)", tags=["catalog"], body="Category")
 def r_category_update(req: Request) -> Response:
     from .inventory_catalog import update_category
@@ -1481,7 +1515,7 @@ def r_category_update(req: Request) -> Response:
     return Response.json(update_category(req.params["cat"], req.json(), author=req.username))
 
 
-@route("PUT", r"/api/v2/shelf/picklists/(?P<pick>[a-z_]{1,32})", role="admin",
+@route("PUT", r"/api/v2/shelf/picklists/(?P<pick>[a-z_]{1,32})", role="inv:configure",
        summary="Replace a picklist ({values: [{id, label, retired}]}; values are retired, never removed)", tags=["catalog"], body="Picklist")
 def r_picklist(req: Request) -> Response:
     from .inventory_catalog import set_picklist
@@ -1489,7 +1523,7 @@ def r_picklist(req: Request) -> Response:
     return Response.json({"values": set_picklist(req.params["pick"], req.json(), author=req.username)})
 
 
-@route("PATCH", "/api/v2/shelf/settings", role="admin", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days)",
+@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days)",
        tags=["catalog"], body="InventorySettings")
 def r_inventory_settings(req: Request) -> Response:
     from .inventory_catalog import update_settings
@@ -1497,14 +1531,14 @@ def r_inventory_settings(req: Request) -> Response:
     return Response.json(update_settings(req.json(), author=req.username))
 
 
-@route("POST", "/api/v2/shelf/" + _RECORD_KIND, role="editor", summary="Add a manufacturer, vendor or department", tags=["catalog"], body="CatalogRecord")
+@route("POST", "/api/v2/shelf/" + _RECORD_KIND, role="inv:edit", summary="Add a manufacturer, vendor or department", tags=["catalog"], body="CatalogRecord")
 def r_record_create(req: Request) -> Response:
     from .inventory_catalog import create_record
 
     return Response.json(create_record(req.params["rec_kind"], req.json(), author=req.username), 201)
 
 
-@route("PATCH", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="editor", summary="Edit a manufacturer, vendor or department",
+@route("PATCH", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="inv:edit", summary="Edit a manufacturer, vendor or department",
        tags=["catalog"], body="CatalogRecord")
 def r_record_update(req: Request) -> Response:
     from .inventory_catalog import update_record
@@ -1512,13 +1546,41 @@ def r_record_update(req: Request) -> Response:
     return Response.json(update_record(req.params["rec_kind"], req.params["rec_id"], req.json(), author=req.username))
 
 
-@route("DELETE", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="editor",
+@route("DELETE", "/api/v2/shelf/" + _RECORD_KIND + "/" + _RECORD_ID, role="inv:edit",
        summary="Delete a manufacturer, vendor or department nothing refers to", tags=["catalog"])
 def r_record_delete(req: Request) -> Response:
     from .inventory_catalog import delete_record
 
     delete_record(req.params["rec_kind"], req.params["rec_id"], author=req.username)
     return Response.empty(204)
+
+
+# ---- people (FR-AIM-07): borrowers and assignees, with or without a login
+
+_PERSON = r"(?P<person>pe-[a-z0-9]{8})"
+
+
+@route("GET", "/api/v2/shelf/people", role="inv:view", summary="People who borrow or are assigned inventory (?archived=1 includes archived)",
+       tags=["people"])
+def r_people(req: Request) -> Response:
+    from .people import list_people
+
+    return Response.json({"people": list_people(include_archived=req.query.get("archived") in ("1", "true"))})
+
+
+@route("POST", "/api/v2/shelf/people", role="inv:circulate", summary="Add a person ({name, email, phone, department, username, notes})",
+       tags=["people"], body="Person")
+def r_person_create(req: Request) -> Response:
+    from .people import create_person
+
+    return Response.json({"person": create_person(req.json(), author=req.username)}, 201)
+
+
+@route("PATCH", "/api/v2/shelf/people/" + _PERSON, role="inv:edit", summary="Edit, archive or restore a person", tags=["people"], body="Person")
+def r_person_update(req: Request) -> Response:
+    from .people import update_person
+
+    return Response.json({"person": update_person(req.params["person"], req.json(), author=req.username)})
 
 
 @route("POST", r"/api/v2/projects/" + _NAME + "/shelf/place", role="editor", summary="Place a shelf item in the project as a device",
@@ -1528,10 +1590,8 @@ def r_shelf_place(req: Request) -> Response:
     access; refuses 409 ``over_allocated`` / ``double_booked`` when the units are not free unless ``force``.
     A draft project (``settings.inventory_mode: "draft"``) never counts, so it is never refused."""
     from . import shelf
-    from .users import role_at_least
 
-    if not role_at_least(req.role_for(""), "viewer"):
-        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    _inv_require(req, "view")
     pdir = _project_dir(req.params["name"])
     body = req.json()
     item_id = str(body.get("item") or "")
@@ -1604,10 +1664,8 @@ def r_shelf_unassign(req: Request) -> Response:
     its cables and placement stay. ``mode: "remove"`` deletes the device, only while nothing in the project
     refers to it (409 ``device_in_use`` with ``details`` counts otherwise), for undoing a mistaken placement."""
     from . import shelf
-    from .users import role_at_least
 
-    if not role_at_least(req.role_for(""), "viewer"):
-        raise ApiError(403, "needs access to the equipment shelf", "forbidden")
+    _inv_require(req, "view")
     pdir = _project_dir(req.params["name"])
     body = req.json()
     dev_id = str(body.get("device") or "")
@@ -5754,10 +5812,14 @@ def dispatch(req: Request) -> Response:
             raise ApiError(401, "authentication required", "auth_required", headers=hdrs)
         if req.user is not None and needed in ("viewer", "editor", "admin"):
             role = req.role_for(project)
-            if role == "none":
+            if role == "none" and project:
                 raise ApiError(404, "project not found", "not_found")
-            if not role_at_least(role, needed):
+            # An inventory-only account (global role none) still loads the app shell; its data routes decide.
+            app_shell = role == "none" and rt.page == "app" and needed == "viewer"
+            if not app_shell and not role_at_least(role, needed):
                 raise ApiError(403, f"needs the {needed} role", "forbidden")
+        if req.user is not None and needed.startswith("inv:"):
+            _inv_require(req, needed[4:])
     return rt.handler(req)
 
 

@@ -344,6 +344,15 @@ shows what changes.
   (`<data>/inventory/catalog.json`, `GET /api/v2/shelf/catalog`). Fields,
   categories and picklist values are retired, never deleted, so stored
   values keep their meaning.
+- **Inventory roles and people**: each user has an inventory role (admin,
+  manager, technician, volunteer, read-only, none) next to the project
+  role; without one it follows the global role, so editors stay
+  technicians and viewers read-only. Volunteers check gear out and in and
+  record borrowers but see no costs; a volunteer account can have the
+  global role `none` and see no project at all. People who borrow gear,
+  with or without a login, live in `<data>/inventory/people.json`
+  (`/api/v2/shelf/people`). Set roles under Settings › Users or with
+  `fathom user inventory-role <name> <role>`.
 - **Import documentation** (Imports › Import documentation, editors):
   reads input lists, patch and cable schedules and equipment lists from
   XLSX, CSV, text and PDF on the server, or, when the Helper is configured
@@ -459,7 +468,7 @@ fathom plan convert <file> [--out F] [--page N] [--hide L1,L2]
 fathom ask <project> "<question>" [--room R] [--json] [--no-llm]
 fathom library list [-q Q] [--discipline D] [--kind K] | fathom library show <id>
 fathom migrate <project> [--write] · fathom history <project> · fathom restore <project> <rev>
-fathom user add <name> [--role viewer|editor|admin] [--password-stdin] | list | passwd <name> | role <name> <role> | remove <name>
+fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | remove <name>
 fathom backup create [--include-builds] [--label L] [--out F] | list | restore <file.zip|name> [--yes] [--no-safety]
 fathom vocab [--json] · fathom plugins · fathom validate <project> · fathom list · fathom status · fathom demo · fathom selftest
 fathom discovery doctor [--seconds 35] [--interface IF] [--json]   CAP_NET_RAW, interfaces / VLANs, foreign LLDP heard?
@@ -481,6 +490,7 @@ $FATHOM_DATA/
   inventory/shelf.json                       the equipment shelf (items and their locations), shared by every project
   inventory/events.jsonl                     append-only history of shelf items (edits, check-outs, placements) and catalog edits
   inventory/catalog.json                     inventory catalog: category tree + fieldsets, picklists, settings, manufacturers, vendors, departments (only changes from the built-in seed)
+  inventory/people.json                      people who borrow or are assigned inventory (with or without a login)
   projects/<name>/project.json               the model (schema 2, with "revision")
   projects/<name>/project.v1.json            the original 0.2 file, kept once after migration
   projects/<name>/exports/<kind>/...         copies of imported exports
@@ -570,7 +580,8 @@ settings), `shelf.py` (equipment shelf: items, locations, live
 allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
-cached reads), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+cached reads), `inventory_access.py` (inventory roles, capabilities, financial
+redaction), `people.py` (borrowers and assignees), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack

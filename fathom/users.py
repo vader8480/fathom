@@ -21,8 +21,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-ROLES: Tuple[str, ...] = ("viewer", "editor", "admin")
-ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
+from .inventory_access import INV_ROLES
+
+# ``none`` holds no project role at all: an inventory-only account such as a volunteer (FR-AIM-05).
+ROLES: Tuple[str, ...] = ("none", "viewer", "editor", "admin")
+ROLE_RANK = {"none": 0, "viewer": 1, "editor": 2, "admin": 3}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 ITERATIONS = 600_000
 MIN_PASSWORD = 8
@@ -136,10 +139,13 @@ def _save(users: List[Dict[str, Any]]) -> None:
 
 
 def _public(u: Dict[str, Any]) -> Dict[str, Any]:
-    return {
+    out = {
         "username": u.get("username"), "role": u.get("role", "viewer"), "disabled": bool(u.get("disabled")),
         "created": u.get("created", ""), "projects": dict(u.get("projects") or {}),
     }
+    if u.get("inventory_role") in INV_ROLES:
+        out["inventory_role"] = u["inventory_role"]
+    return out
 
 
 def env_users() -> List[Tuple[str, str]]:
@@ -200,12 +206,23 @@ def _check_projects(projects: Any) -> Dict[str, str]:
     return out
 
 
-def add_user(username: str, password: str, role: str = "editor", projects: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def _check_inventory_role(role: Optional[str]) -> Optional[str]:
+    """``None``/"" (use the default from the global role) or an inventory role."""
+    if role in (None, ""):
+        return None
+    if role not in INV_ROLES:
+        raise UserError(f"inventory_role must be one of {', '.join(INV_ROLES)} (or empty for the default)")
+    return str(role)
+
+
+def add_user(username: str, password: str, role: str = "editor", projects: Optional[Dict[str, str]] = None,
+             inventory_role: Optional[str] = None) -> Dict[str, Any]:
     if not USERNAME_RE.match(username or ""):
         raise UserError("username must be letters, digits, . _ @ - (max 64)")
     if len(password or "") < MIN_PASSWORD:
         raise UserError(f"password must be at least {MIN_PASSWORD} characters", "weak_password")
     _check_role(role)
+    inv = _check_inventory_role(inventory_role)
     proj = _check_projects(projects)
     with _LOCK:
         users = _load()
@@ -215,6 +232,8 @@ def add_user(username: str, password: str, role: str = "editor", projects: Optio
              "created": utc_now(), "epoch": 0}
         if proj:
             u["projects"] = proj
+        if inv:
+            u["inventory_role"] = inv
         users.append(u)
         _save(users)
         return _public(u)
@@ -253,6 +272,18 @@ def set_role(username: str, role: str) -> None:
         if u.get("role") == "admin" and role != "admin" and not u.get("disabled") and _enabled_admins(users) <= 1 and not env_users():
             raise UserError("cannot demote the last enabled admin", "last_admin")
         u["role"] = role
+
+    _update(username, fn)
+
+
+def set_inventory_role(username: str, role: Optional[str]) -> None:
+    inv = _check_inventory_role(role)
+
+    def fn(u: Dict[str, Any], users: List[Dict[str, Any]]) -> None:
+        if inv:
+            u["inventory_role"] = inv
+        else:
+            u.pop("inventory_role", None)
 
     _update(username, fn)
 
@@ -374,8 +405,9 @@ def invite_expired(inv: Dict[str, Any], now: Optional[float] = None) -> bool:
 
 
 def create_invite(role: str = "editor", projects: Optional[Dict[str, str]] = None, created_by: str = "",
-                  ttl_hours: Any = INVITE_TTL_HOURS, note: str = "") -> Dict[str, Any]:
+                  ttl_hours: Any = INVITE_TTL_HOURS, note: str = "", inventory_role: Optional[str] = None) -> Dict[str, Any]:
     _check_role(role)
+    inv_role = _check_inventory_role(inventory_role)
     proj = _check_projects(projects)
     try:
         hours = float(ttl_hours if ttl_hours is not None else INVITE_TTL_HOURS)
@@ -389,6 +421,8 @@ def create_invite(role: str = "editor", projects: Optional[Dict[str, str]] = Non
         "created": _iso(now), "expires": _iso(now + hours * 3600.0), "note": str(note or "")[:INVITE_NOTE_MAX],
         "used_by": None, "used_at": None,
     }
+    if inv_role:
+        inv["inventory_role"] = inv_role
     with _LOCK:
         items = [i for i in _load_invites() if i.get("used_by") or not invite_expired(i, now)]
         items.append(inv)
@@ -437,7 +471,8 @@ def redeem_invite(token: str, username: str, password: str) -> Dict[str, Any]:
         inv = next((i for i in items if INVITE_RE.match(token or "") and i.get("token") == token), None)
         if inv is None or inv.get("used_by") or invite_expired(inv):
             raise UserError("this invite link is no longer valid", "not_found")
-        user = add_user(username, password, role=str(inv.get("role") or "editor"), projects=inv.get("projects") or None)
+        user = add_user(username, password, role=str(inv.get("role") or "editor"), projects=inv.get("projects") or None,
+                        inventory_role=inv.get("inventory_role") or None)
         inv["used_by"] = user["username"]
         inv["used_at"] = utc_now()
         _save_invites(items)

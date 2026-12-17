@@ -405,13 +405,13 @@ Format: `ID · Priority · Requirement — **AC:** acceptance criterion · Owner
 
 | ID | Pri | Requirement | Acceptance criterion | Owner |
 | --- | --- | --- | --- | --- |
-| FR-USER-01 | P0 | Roles admin > editor > viewer (matrix §5.2); per-project overrides P1. | Viewer PUT → 403. | W1 |
+| FR-USER-01 | P0 | Roles admin > editor > viewer > none (matrix §5.2); per-project overrides P1. `none` holds no project role (an inventory-only account, FR-AIM-05): no project is visible without a per-project override, other viewer routes answer 403, and the app shell still loads. | Viewer PUT → 403. | W1 |
 | FR-USER-02 | P0 | `<data>/users.json`; PBKDF2-HMAC-SHA256, 600 000 iterations, 16-byte salt, stored `pbkdf2_sha256$600000$<b64 salt>$<b64 hash>`; `hmac.compare_digest`. | File never contains a plaintext password. | W1 |
 | FR-USER-03 | P0 | `/login` page; `POST /api/v2/session` sets `fathom_session` (HMAC-SHA256 signed, HttpOnly, SameSite=Lax, Secure on HTTPS, Max-Age 14 days, Path = app root); logout clears; password change bumps `epoch` (other sessions invalid). | Tests. | W1, W5 |
 | FR-USER-04 | P0 | HTTP Basic still accepted for users.json users and `FATHOM_AUTH` users. | `curl -u` works. | W1 |
 | FR-USER-05 | P0 | `FATHOM_AUTH="u:p[,u2:p2]"` users are admins, in memory only. Auth is on iff `FATHOM_AUTH` is set or users.json has ≥ 1 enabled user; when off, every request acts as an admin named `local`. | Tests both modes. | W1 |
 | FR-USER-06 | P0 | `FATHOM_PUBLIC_VIEW=1` keeps `/p/**`, `/builds/**` public. | Test. | W1 |
-| FR-USER-07 | P0 | CLI `fathom user add <name> [--role R] [--password-stdin]`, `list`, `passwd <name>`, `role <name> <role>`, `remove <name>`. | CLI test with a temp data dir. | W2, W1 |
+| FR-USER-07 | P0 | CLI `fathom user add <name> [--role R] [--inventory-role I] [--password-stdin]`, `list`, `passwd <name>`, `role <name> <role>`, `inventory-role <name> <role\|default>`, `remove <name>`. | CLI test with a temp data dir. | W2, W1 |
 | FR-USER-08 | P0 | Admin UI: list, add, disable/enable, reset password, set role. | Manual QA. | W5 |
 | FR-USER-09 | P1 | Share links: `POST …/shares` → token; `/s/<token>/…` mirrors `/p/<project>/…` read-only; revocable; optional expiry. | Revoked token → 404. | W1, W5 |
 | FR-USER-10 | P1 | Login throttling: 5 failures per (IP, username) in 5 min → 429 for 5 min (per process). | Test. | W1 |
@@ -629,6 +629,9 @@ project placement and the per-project inventory keep their meaning.
 | FR-AIM-02 | P1 | **Fieldsets**: each category lists its own fields; its effective fields are its ancestors' fields followed by its own (`all_fields`). Field types `text, int, number, bool, date, select, multi_select, ip, mac, link` (`link` ∈ `stock, asset, person, license`, stored as that record's id). A key is unique along every chain, and its key and type never change; a field is retired, never removed (400 `field_removed`, `field_type_change`, 409 `field_taken`). A retired field keeps its stored value, accepts only that value or a clear, and leaves forms. The seed carries the requirements' §4.4 fieldsets; network identifiers (hostname, MAC, IP) stay item fields (FR-SHELF-10). | Retiring `phantom_required` keeps `true` on an item, refuses `false`, allows a clear. |
 | FR-AIM-03 | P1 | **Picklists**: `lifecycle`, `condition` (fixed ids, labels only; seed labels Available, In service, Missing, Damaged … for `in_stock`, `in_use`, `lost`, `broken`), `funding_source`, `disposal_method`, `maintenance_type`, `unit_of_measure` (extensible). Values are retired, never removed (400 `value_removed`); system values (behaviour attached) cannot be retired (400 `system_value`). `GET /api/v2/shelf` serves the lifecycle labels as `lifecycles` and the condition labels as `condition_labels`. | Relabel `in_stock` → the shelf's lifecycle column shows the new label. |
 | FR-AIM-04 | P1 | **Settings and catalog records**: settings `tags {pad 3–8 (5), separator - . or empty (-), auto (true)}`, `serialize_threshold` (250, guidance only), `currency` (USD), `checkout_days` (7). Manufacturers (`id` = slug, the library's `brand`; `name`, `website`, `support {phone, email, url}`, `aliases`), vendors (`vn-` + 8 hex; `name`, `account`, `website`, `contacts [{name, email, phone}]`, `notes`) and departments (`dp-` + 8 hex; `name`, `parent`, `cost_center`). Names are unique (case-insensitive, aliases included; 409 `exists`); a record something still refers to cannot be deleted (409 `in_use`). Every catalog write logs an event with `entity` (`category`, `picklist`, `settings`, `manufacturer`, `vendor`, `department`). | Deleting a manufacturer whose name or alias a live item uses → 409. |
+| FR-AIM-05 | P1 | **Inventory roles** (`fathom/inventory_access.py`): every user has an inventory role, separate from the project role: `admin`, `manager`, `technician`, `volunteer`, `read_only` or `none`. An explicit `inventory_role` on the user wins; without one it follows the global role (admin → admin, editor → technician, viewer → read_only, none → none), so existing accounts keep their shelf rights. Global admins are always inventory admins. Capabilities: `view` (all but none), `financial` (all but volunteer and none), `circulate` = check out / in and add people (admin, manager, technician, volunteer), `edit` = assets, locations, catalog records, people (admin, manager, technician), `manage` (admin, manager; disposal approval in later PRs), `configure` = categories, picklists, settings, purge (admin). Inventory routes declare `inv:<capability>` as their role (§5.19–5.21). Volunteers see every asset without its financial fields so a scan can open any tag. | A volunteer checks an item out; `POST /api/v2/shelf/items` as a volunteer → 403; a viewer with `inventory_role: technician` adds items. |
+| FR-AIM-06 | P1 | **Financial redaction**: without `financial`, item reads (`GET /api/v2/shelf`, one item, write responses) drop `cost`, `currency`, `po` and the other `inventory_access.FINANCIAL` keys (also inside `specs` and `fields`), and history drops those keys and their `changes`. | A volunteer's `GET /api/v2/shelf` rows carry no `cost`. |
+| FR-AIM-07 | P1 | **People** (`fathom/people.py`, §4.16): borrowers and assignees with or without a login: `name`, `email`, `phone`, `department` (a catalog department), `username` (at most one live person per login), `notes`. People are archived, never deleted, and each write logs an event with `entity: "person"`. Volunteers may add people at the desk; editing needs `edit`. | A second person with the same `username` → 409 `exists`. |
 
 ---
 
@@ -1487,6 +1490,12 @@ Every device names a library template id from `fathom/presets.py` or `fathom/lib
 
 **Events.** Catalog writes append to `inventory/events.jsonl` like shelf items, with `entity` and the record id in `item` (`created`, `updated` with `changes`, `deleted`). Lines without `entity` are shelf-item events.
 
+### 4.16 People store (`fathom/people.py`, FR-AIM-07)
+
+`$FATHOM_DATA/inventory/people.json` = `{"people": [{id ("pe-" + 8 hex), name (≤ 120), email?, phone? (≤ 40), department? ("dp-…"), username?, notes? (≤ 2000), archived?, created, updated, by?}]}`, written atomically under the inventory lock; empty values are left out. At most 20 000 people. A department a person belongs to cannot be deleted (409 `in_use`).
+
+The inventory role (FR-AIM-05) is stored on the user in `users.json` as `inventory_role` (absent = the default from the global role); invites carry it too.
+
 ---
 
 ## 5. API contract v2
@@ -1519,17 +1528,17 @@ Effective role = per-project override (P1: `users.json` user `projects: {"<proje
 
 | Method | Path | Role | Request | Response (200 unless noted) |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v2/session` | public | — | `{"auth_enabled": bool, "authenticated": bool, "user": {"username", "role"} \| null, "public_view": bool}` |
+| GET | `/api/v2/session` | public | — | `{"auth_enabled": bool, "authenticated": bool, "user": {"username", "role"} \| null, "public_view": bool, "inventory": {"role", "caps"}}` (FR-AIM-05) |
 | POST | `/api/v2/session` | public | `{"username", "password"}` | `{"user": {"username", "role"}}` + `Set-Cookie: fathom_session=…`; 401 `bad_credentials`; 429 `throttled` |
 | DELETE | `/api/v2/session` | any | — | `{"ok": true}` + expired cookie |
-| GET | `/api/v2/users` | admin | — | `{"users": [{"username", "role", "disabled", "created", "projects"}]}` (never hashes) |
-| POST | `/api/v2/users` | admin | `{"username", "password", "role", "projects?"}` | 201 `{"user": …}`; 409 `exists`; 400 weak password (< 8 chars) |
-| PATCH | `/api/v2/users/<username>` | admin | any of `{"role", "password", "disabled", "projects"}` | `{"user": …}`; 404 |
+| GET | `/api/v2/users` | admin | — | `{"users": [{"username", "role", "disabled", "created", "projects", "inventory_role?"}]}` (never hashes) |
+| POST | `/api/v2/users` | admin | `{"username", "password", "role", "projects?", "inventory_role?"}` | 201 `{"user": …}`; 409 `exists`; 400 weak password (< 8 chars) |
+| PATCH | `/api/v2/users/<username>` | admin | any of `{"role", "password", "disabled", "projects", "inventory_role"}` (`null` = back to the default) | `{"user": …}`; 404 |
 | DELETE | `/api/v2/users/<username>` | admin | — | 204; 409 if deleting the last enabled admin |
 | POST | `/api/v2/users/me/password` | any authenticated users.json user | `{"old", "new"}` | `{"ok": true}`; 403 wrong old password |
 | GET | `/login` | public | — | `static/login.html` |
 | GET | `/api/v2/invites` | admin | — | `{"invites": [open invites], "accept_url": "<app root>/invite/{token}"}`; expired entries are pruned, used ones hidden |
-| POST | `/api/v2/invites` | admin | `Invite` `{"role?": viewer\|editor\|admin (editor), "projects?": {name: viewer\|editor}, "ttl_hours?": 72, "note?"}` | 201 the stored invite `{token, role, projects, created_by, created, expires, note, used_by, used_at}` + `"url"` (absolute: `FATHOM_PUBLIC_URL` or the request origin + `/invite/<token>`); 400 bad role / projects / ttl |
+| POST | `/api/v2/invites` | admin | `Invite` `{"role?": none\|viewer\|editor\|admin (editor), "inventory_role?", "projects?": {name: viewer\|editor}, "ttl_hours?": 72, "note?"}` | 201 the stored invite `{token, role, projects, created_by, created, expires, note, used_by, used_at}` + `"url"` (absolute: `FATHOM_PUBLIC_URL` or the request origin + `/invite/<token>`); 400 bad role / projects / ttl |
 | DELETE | `/api/v2/invites/<token>` | admin | — | `{"ok": true}`; 404 |
 | GET | `/invite/<token>` | public | — | `static/invite.html` (200 whatever the token; the page asks the API). App CSP; assets via `../static/…`, a trailing slash is redirected away |
 | GET | `/api/v2/invites/<token>/check` | public | — | `{"ok": true, "role", "expires", "auth_enabled"}`; 404 `invalid_invite` (unknown, used, expired, revoked) |
@@ -2009,21 +2018,21 @@ While it is on, `POST …/shares` and `POST …/make-private/undo` answer 409 `m
 
 ### 5.19 Equipment shelf (server section "equipment shelf", FR-SHELF)
 
-Shelf reads need the global viewer role, writes the global editor role (a per-project override never grants shelf rights), purge needs admin. Errors use the common shape; shelf-specific codes: `duplicate_unit`, `location_in_use`, `in_use`, `archived`, `serialized_quantity`, `over_allocated`, `double_booked` (the last two with `details: {quantity, allocated, available, requested}`), `bad_spec`, `not_deployable`, `not_ready`, `pool_checkout`, `checked_out`, `not_checked_out`.
+Shelf routes need an inventory capability (FR-AIM-05; `inv:<cap>` in the Role column): reads `view`, writes `edit`, check-out / in `circulate`, purge `configure`. A per-project override never grants shelf rights. Callers without `financial` get items and history without financial fields (FR-AIM-06). Errors use the common shape; shelf-specific codes: `duplicate_unit`, `location_in_use`, `in_use`, `archived`, `serialized_quantity`, `over_allocated`, `double_booked` (the last two with `details: {quantity, allocated, available, requested}`), `bad_spec`, `not_deployable`, `not_ready`, `pool_checkout`, `checked_out`, `not_checked_out`.
 
 | Method | Path | Role | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/v2/shelf` | viewer | `{items, locations, totals: {items, units, allocated, installed, reserved, available, conflicts, archived, checked_out, overdue}, role, conditions, location_kinds, categories: [{id, label, default_kind, fields: [{key, label, type, options?, unit?}]}], lifecycles: [{id, label}]}`; `?archived=1` includes archived items. Items carry `allocation`, `location_path`, `serialized`, `category`, `lifecycle`. |
-| POST | `/api/v2/shelf/items` | editor | Create (§4.14 fields). 201 the item. |
-| GET | `/api/v2/shelf/items/{item}` | viewer | One item with `allocation`. |
-| PATCH | `/api/v2/shelf/items/{item}` | editor | Partial update; `null` or `""` clears a field; `{archived: true}` archives. |
-| DELETE | `/api/v2/shelf/items/{item}` | admin | Purge. 409 `in_use` (`details.units`) while any project still places it; archive instead. 204. |
-| POST | `/api/v2/shelf/items/{item}/checkout` | editor | `{to, user?, location?, due?, note?, force?}` → the item (FR-SHELF-11). |
-| POST | `/api/v2/shelf/items/{item}/checkin` | editor | `{location?, condition?, note?}` → the item. |
-| GET | `/api/v2/shelf/items/{item}/history` | viewer | `{item, events}` newest first, `?limit=` 1–500 (default 200), redacted per FR-SHELF-12. |
-| PUT | `/api/v2/shelf/locations` | editor | `{locations: [Location]}` replaces the tree. |
-| POST | `/api/v2/projects/{name}/shelf/place` | editor on the project + global viewer | `{item, count?, room?, name?, status? (planned \| spare \| installed, default planned), force?}` → 201 `{device, value, revision, mode, allocation}` with `ETag`. One `/changes`-style revision (source `shelf`, summary "Placed X from the shelf"); 423 while the project is locked. |
-| POST | `/api/v2/projects/{name}/shelf/unassign` | editor on the project + global viewer | `{device, mode?: unlink \| remove}` → `{device, item, mode, value (null after remove), revision, allocation}` with `ETag`. 404 unknown device, 409 `not_linked` (no `inventory.item`), 409 `device_in_use` (`details: {cables, markers, racked, contents, cards}`) for `remove`; 423 while locked. |
+| GET | `/api/v2/shelf` | inv:view | `{items, locations, totals: {items, units, allocated, installed, reserved, available, conflicts, archived, checked_out, overdue}, role, inventory_role, inventory_caps, conditions, location_kinds, categories: [{id, label, default_kind, fields: [{key, label, type, options?, unit?}]}], lifecycles: [{id, label}]}`; `?archived=1` includes archived items. Items carry `allocation`, `location_path`, `serialized`, `category`, `lifecycle`. |
+| POST | `/api/v2/shelf/items` | inv:edit | Create (§4.14 fields). 201 the item. |
+| GET | `/api/v2/shelf/items/{item}` | inv:view | One item with `allocation`. |
+| PATCH | `/api/v2/shelf/items/{item}` | inv:edit | Partial update; `null` or `""` clears a field; `{archived: true}` archives. |
+| DELETE | `/api/v2/shelf/items/{item}` | inv:configure | Purge. 409 `in_use` (`details.units`) while any project still places it; archive instead. 204. |
+| POST | `/api/v2/shelf/items/{item}/checkout` | inv:circulate | `{to, user?, location?, due?, note?, force?}` → the item (FR-SHELF-11). |
+| POST | `/api/v2/shelf/items/{item}/checkin` | inv:circulate | `{location?, condition?, note?}` → the item. |
+| GET | `/api/v2/shelf/items/{item}/history` | inv:view | `{item, events}` newest first, `?limit=` 1–500 (default 200), redacted per FR-SHELF-12. |
+| PUT | `/api/v2/shelf/locations` | inv:edit | `{locations: [Location]}` replaces the tree. |
+| POST | `/api/v2/projects/{name}/shelf/place` | editor on the project + inventory `view` | `{item, count?, room?, name?, status? (planned \| spare \| installed, default planned), force?}` → 201 `{device, value, revision, mode, allocation}` with `ETag`. One `/changes`-style revision (source `shelf`, summary "Placed X from the shelf"); 423 while the project is locked. |
+| POST | `/api/v2/projects/{name}/shelf/unassign` | editor on the project + inventory `view` | `{device, mode?: unlink \| remove}` → `{device, item, mode, value (null after remove), revision, allocation}` with `ETag`. 404 unknown device, 409 `not_linked` (no `inventory.item`), 409 `device_in_use` (`details: {cables, markers, racked, contents, cards}`) for `remove`; 423 while locked. |
 | GET | `/shelf/{item}` | viewer | 302 to `#/<first visible project>/*/shelf/<item>` (to `/` without a visible project); 404 page for an unknown item. |
 
 
@@ -2033,14 +2042,22 @@ Errors use the common shape; codes `exists`, `bad_ref`, `field_removed`, `field_
 
 | Method | Path | Role | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/v2/shelf/catalog` | viewer | `{categories: [{id, label, path, parent, top, depth, tracking, tracking_own, tag_prefix, tag_prefix_own, default_kind, builtin, retired, retired_own, fields, all_fields}], picklists: {name: {values, extensible}}, settings, manufacturers, vendors, departments, field_types, link_targets, tracking}` in tree order. |
-| POST | `/api/v2/shelf/categories` | admin | `{id, label, parent?, tracking?, tag_prefix?, default_kind?, fields?}` → 201 the category. |
-| PATCH | `/api/v2/shelf/categories/{cat}` | admin | Any of `label, parent, tracking, tag_prefix, default_kind, retired, fields` (the whole own field list). |
-| PUT | `/api/v2/shelf/picklists/{pick}` | admin | `{values: [{id, label, retired?}]}` → `{values}`. |
-| PATCH | `/api/v2/shelf/settings` | admin | Any of `tags {pad, separator, auto}`, `serialize_threshold`, `currency`, `checkout_days` → the settings. |
-| POST | `/api/v2/shelf/{rec_kind}` | editor | `rec_kind` ∈ `manufacturers, vendors, departments` → 201 the record. |
-| PATCH | `/api/v2/shelf/{rec_kind}/{rec_id}` | editor | Partial update → the record. |
-| DELETE | `/api/v2/shelf/{rec_kind}/{rec_id}` | editor | 204; 409 `in_use` (`details.count`). |
+| GET | `/api/v2/shelf/catalog` | inv:view | `{categories: [{id, label, path, parent, top, depth, tracking, tracking_own, tag_prefix, tag_prefix_own, default_kind, builtin, retired, retired_own, fields, all_fields}], picklists: {name: {values, extensible}}, settings, manufacturers, vendors, departments, field_types, link_targets, tracking}` in tree order. |
+| POST | `/api/v2/shelf/categories` | inv:configure | `{id, label, parent?, tracking?, tag_prefix?, default_kind?, fields?}` → 201 the category. |
+| PATCH | `/api/v2/shelf/categories/{cat}` | inv:configure | Any of `label, parent, tracking, tag_prefix, default_kind, retired, fields` (the whole own field list). |
+| PUT | `/api/v2/shelf/picklists/{pick}` | inv:configure | `{values: [{id, label, retired?}]}` → `{values}`. |
+| PATCH | `/api/v2/shelf/settings` | inv:configure | Any of `tags {pad, separator, auto}`, `serialize_threshold`, `currency`, `checkout_days` → the settings. |
+| POST | `/api/v2/shelf/{rec_kind}` | inv:edit | `rec_kind` ∈ `manufacturers, vendors, departments` → 201 the record. |
+| PATCH | `/api/v2/shelf/{rec_kind}/{rec_id}` | inv:edit | Partial update → the record. |
+| DELETE | `/api/v2/shelf/{rec_kind}/{rec_id}` | inv:edit | 204; 409 `in_use` (`details.count`). |
+
+### 5.21 People (FR-AIM-07)
+
+| Method | Path | Role | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/v2/shelf/people` | inv:view | `{people}` sorted by name; `?archived=1` includes archived people. |
+| POST | `/api/v2/shelf/people` | inv:circulate | `Person` `{name, email?, phone?, department?, username?, notes?}` → 201 `{person}`; 409 `exists` (login taken). |
+| PATCH | `/api/v2/shelf/people/{person}` | inv:edit | Partial update, `{archived: true}` archives → `{person}`; 404. |
 
 ---
 

@@ -30,6 +30,21 @@ class InventoryError(Exception):
         self.details = details
 
 
+def text_value(raw: Dict[str, Any], key: str, cap: int, required: bool = False, field: str = "") -> str:
+    """``raw[key]`` as a stripped string of at most ``cap`` characters; InventoryError 400 otherwise."""
+    v = raw.get(key)
+    if v is None:
+        v = ""
+    if not isinstance(v, (str, int, float)) or isinstance(v, bool):
+        raise InventoryError(400, f"{key} must be a string", "bad_type", {"field": field or key})
+    s = str(v).strip()
+    if len(s) > cap:
+        raise InventoryError(400, f"{key} is longer than {cap} characters", "bad_value", {"field": field or key})
+    if required and not s:
+        raise InventoryError(400, f"{key} is required", "bad_value", {"field": field or key})
+    return s
+
+
 def shelf_dir() -> Path:
     return data_root() / "inventory"
 
