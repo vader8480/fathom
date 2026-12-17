@@ -23,6 +23,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .. import asset_types
+
 Doc = Dict[str, Any]
 Op = Dict[str, Any]
 
@@ -35,13 +37,14 @@ _TEMPLATE_KEYS = (
     "id", "manufacturer", "model", "name", "kind", "discipline", "brand", "ru", "width", "depth_mm", "power_w",
     "weight_kg", "cost", "currency", "dante", "routing", "dmx_footprint", "ports", "dante_channels", "checks",
     "tags", "source_url", "notes", "full_depth", "airflow", "rack_category", "image_front", "image_rear",
-    "part_number",
+    "part_number", "category", "specs", "ai_suggested",
 )
 _STR_KEYS = ("airflow", "rack_category", "image_front", "image_rear", "part_number")
 _SUMMARY_EXTRA = (
     "full_depth", "airflow", "rack_category", "image_front", "image_rear", "part_number", "weight_kg", "power_w",
-    "width", "depth_mm",
+    "width", "depth_mm", "category", "ai_suggested",
 )
+AI_SUGGESTED_KEYS = {"provider": 40, "model": 200, "host": 260, "at": 20, "by": 120}
 _CATALOG_MAX_BYTES = 32 * 1024 * 1024
 
 _cache: Dict[str, Any] = {"sig": None, "lib": {}}
@@ -369,6 +372,29 @@ def _safe_image_path(p: str) -> bool:
     return all(seg not in ("", ".", "..") for seg in p.split("/"))
 
 
+def _asset_problems(t: Dict[str, Any]) -> List[str]:
+    """``category`` / ``specs`` follow the shelf's asset types (§4.14); ``ai_suggested`` is a flat provenance record."""
+    errs: List[str] = []
+    cat = t.get("category")
+    if cat is not None and cat not in asset_types.CATEGORY_IDS:
+        errs.append(f"unknown category {cat!r}")
+    specs = t.get("specs")
+    if specs is not None:
+        try:
+            if asset_types.clean_specs(cat if cat in asset_types.CATEGORY_IDS else asset_types.category_for_kind(str(t.get("kind") or "")), specs) != specs:
+                errs.append("specs must use the category's fields and stored value types")
+        except asset_types.SpecError as exc:
+            errs.append(f"specs: {exc}")
+    ai = t.get("ai_suggested")
+    if ai is not None and not (isinstance(ai, dict) and all(k in AI_SUGGESTED_KEYS and isinstance(v, str) and len(v) <= AI_SUGGESTED_KEYS[k]
+                                                         for k, v in ai.items())):
+        errs.append("ai_suggested must be an object of short strings (" + ", ".join(AI_SUGGESTED_KEYS) + ")")
+    src = t.get("source_url")
+    if src is not None and not (isinstance(src, str) and (not src or (re.match(r"^https?://[^\s]+$", src) and len(src) <= 500))):
+        errs.append("source_url must be an http(s) URL")
+    return errs
+
+
 def validate_template(t: Dict[str, Any]) -> List[str]:
     """Problems with a template (empty list = valid)."""
     from ..vocab import DISCIPLINES, KINDS, MEDIA, PORT_DIRS, ROUTING_MODES
@@ -405,6 +431,7 @@ def validate_template(t: Dict[str, Any]) -> List[str]:
         v = t.get(k)
         if isinstance(v, str) and v and not _safe_image_path(v):
             errs.append(f"{k} must be a relative path under static/rack-images/")
+    errs.extend(_asset_problems(t))
     ports = t.get("ports")
     if not isinstance(ports, list):
         errs.append("ports must be a list of groups")

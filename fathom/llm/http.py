@@ -7,6 +7,7 @@ at import time).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -31,6 +32,23 @@ def timeout_default() -> float:
         return 20.0
 
 
+METADATA_HOSTS = ("metadata.google.internal", "metadata.goog", "metadata")
+
+
+def blocked_host(hostname: str) -> bool:
+    """Cloud metadata and link-local addresses: never an LLM endpoint, a classic SSRF target. LAN and loopback stay allowed (Ollama, LM Studio)."""
+    name = (hostname or "").strip("[]").rstrip(".").lower()
+    if name in METADATA_HOSTS:
+        return True
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    ip = mapped or ip
+    return ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip == ipaddress.ip_address("fd00:ec2::254")
+
+
 def check_url(url: str) -> str:
     try:
         parts = urllib.parse.urlsplit(url)
@@ -38,7 +56,20 @@ def check_url(url: str) -> str:
         raise LLMError("bad URL", code="bad_url") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise LLMError("the LLM base URL must be an http(s) URL", code="bad_url")
+    if blocked_host(parts.hostname):
+        raise LLMError("the LLM base URL must not point at a link-local or cloud metadata address", code="bad_url")
     return url
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would follow a 3xx and resend the Authorization / x-api-key header to the new host; refuse instead."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise LLMError("the LLM endpoint answered with a redirect (HTTP %d); set the base URL to the final address" % code, status=code,
+                       code="redirect")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _secrets(headers: Dict[str, str]) -> List[str]:
@@ -67,7 +98,7 @@ def _request(method: str, url: str, body: Optional[Dict[str, Any]], headers: Dic
 
 def _open(req: urllib.request.Request, timeout: Optional[float], secrets: List[str]) -> Any:
     try:
-        return urllib.request.urlopen(req, timeout=timeout if timeout is not None else timeout_default())
+        return _OPENER.open(req, timeout=timeout if timeout is not None else timeout_default())
     except urllib.error.HTTPError as exc:
         return exc  # an HTTPError is also a response: the caller reads its body and status
     except (socket.timeout, TimeoutError):
@@ -204,4 +235,4 @@ def post_stream(url: str, body: Dict[str, Any], headers: Dict[str, str], timeout
     return iter_sse(lines())
 
 
-__all__ = ["DETAIL_CHARS", "MAX_REQUEST", "MAX_RESPONSE", "check_url", "get_json", "iter_sse", "post_json", "post_stream", "timeout_default"]
+__all__ = ["DETAIL_CHARS", "MAX_REQUEST", "MAX_RESPONSE", "blocked_host", "check_url", "get_json", "iter_sse", "post_json", "post_stream", "timeout_default"]
