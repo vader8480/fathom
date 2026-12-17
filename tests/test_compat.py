@@ -285,11 +285,11 @@ class CompatAPI(unittest.TestCase):
         import fathom
 
         self.assertTrue(callable(server.app), "2.3 item 7: fathom.server:app")
-        self.assertEqual(fathom.__version__, "0.3.1", "7.2 W1 version")
+        self.assertEqual(fathom.__version__, "0.3.2", "7.2 W1 version")
         with temp_data_dir():
             st, h, body = call(server.app, "GET", "/healthz")
             self.assertEqual(st, 200)
-            self.assertEqual(jbody(body), {"ok": True, "version": "0.3.1"}, "2.3 item 7 /healthz")
+            self.assertEqual(jbody(body), {"ok": True, "version": "0.3.2"}, "2.3 item 7 /healthz")
         dockerfile = REPO / "Dockerfile"
         if dockerfile.exists():
             text = dockerfile.read_text()
