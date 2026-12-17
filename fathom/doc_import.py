@@ -1146,6 +1146,7 @@ def read_assistant(doc: Dict[str, Any], files: List[Dict[str, Any]], *, role: st
         lines.append("%d image%s attached, in the order numbered below." % (len(images), "s" if len(images) != 1 else ""))
     messages = [Message("system", SYSTEM_PROMPT), Message("user", "\n".join(lines) + "\n\n" + body, images=list(images))]
     provider = make(cfg)
+    provider.retry_without_temperature = False
     try:
         reply = provider.chat(messages, [TOOL], model=dest["model"], temperature=0.0, max_tokens=max(int(cfg.get("max_tokens") or 0), MIN_MAX_TOKENS),
                               tool_choice=TOOL.name, timeout=max(float(cfg.get("timeout") or 0), MIN_TIMEOUT))

@@ -251,6 +251,7 @@ def extract(doc: Dict[str, Any], images: List[ImagePart], *, role: str, consent:
     if not assistant_tools.reserve_request(cfg.get("daily_cap")):
         raise PhotoImportError(429, "the daily model request cap for this server is reached", "cap")
     provider = make(cfg)
+    provider.retry_without_temperature = False
     messages = [Message("system", SYSTEM_PROMPT), Message("user", _user_text(hint, room_name), images=list(images))]
     # Exactly one provider request per call: a model that refuses tools is reported (422 tools_unsupported),
     # never retried here; the user may then send again with consent.plain_text (no tools, JSON in the text).

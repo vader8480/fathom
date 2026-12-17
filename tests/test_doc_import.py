@@ -14,6 +14,7 @@ import json
 import shutil
 import unittest
 import zipfile
+from unittest import mock
 
 from _helpers import FIXTURES, call, get_app, install_sunday, jbody, png_bytes, requires, sunday_doc, temp_data_dir
 from test_photo_import import guard, recording
@@ -551,6 +552,24 @@ class Helper(unittest.TestCase):
                         self.assertEqual((st, jbody(b)["code"]), (409, "consent_used"), "a retry needs a fresh consent")
                         self.assertEqual(len(rec.calls), 1)
             self.assertEqual(requires("assistant_tools").usage_today()["count"], 3, "each send counts, also the failed ones")
+
+    def test_temperature_rejection_is_not_retried_but_the_next_consent_omits_it(self):
+        openai_mod = requires("llm.providers.openai")
+        rejected = (400, {"error": {"message": "Unsupported parameter: 'temperature' is not supported with this model.",
+                                    "type": "invalid_request_error", "param": "temperature", "code": "unsupported_parameter"}})
+        with temp_data_dir() as data, mock.patch.object(openai_mod, "_NO_TEMPERATURE_MODELS", set()):
+            install_sunday(data, "proj")
+            configure(model="acme-reasoner-doc")
+            with recording(rejected, openai_reply(ARGS)) as rec:
+                st, _, b = self.read(self.FILES, consent(self.app, self.FILES))
+                self.assertEqual((st, jbody(b)["code"]), (502, "upstream"), b)
+                self.assertIn("temperature", jbody(b)["error"])
+                self.assertEqual(len(rec.calls), 1, "one provider request per consent")
+                self.assertEqual(rec.calls[0]["body"]["temperature"], 0.0)
+                st, _, b = self.read(self.FILES, consent(self.app, self.FILES))
+                self.assertEqual(st, 200, b)
+                self.assertEqual(len(rec.calls), 2)
+                self.assertNotIn("temperature", rec.calls[1]["body"])
 
     def test_daily_cap(self):
         with temp_data_dir() as data:

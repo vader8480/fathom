@@ -169,6 +169,8 @@ class OpenAIProvider(ChatCompletions):
     lists_models = True
     apis = ("chat", "responses")
     max_tokens_field = "max_completion_tokens"
+    # False where one consent allows exactly one provider request; the rejection is still remembered for the next send.
+    retry_without_temperature = True
 
     def build_body(self, messages: Sequence[Message], tools: Sequence[ToolSpec], model: str, temperature: float, max_tokens: int,
                    tool_choice: Any, stream: bool) -> Dict[str, Any]:
@@ -188,6 +190,8 @@ class OpenAIProvider(ChatCompletions):
             if temperature is None or not is_temperature_rejection(exc):
                 raise
             _NO_TEMPERATURE_MODELS.add(use_model.lower())
+            if not self.retry_without_temperature:
+                raise
         return self._chat_once(messages, tools, use_model, None, max_tokens, tool_choice, timeout, stream, on_delta)
 
     def _chat_once(self, messages: Sequence[Any], tools: Sequence[Any], use_model: str, temperature: Optional[float], max_tokens: int,
