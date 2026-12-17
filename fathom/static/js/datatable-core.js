@@ -414,6 +414,31 @@ export function applyState(rows, columns, state, opts) {
   };
 }
 
+// View of one server page for remote tables: `result` is {rows, total} where
+// rows is the page the server returned and total counts every matching row.
+// Same shape as applyState; page is clamped to the pages that total allows.
+export function remoteView(result, s) {
+  const r = result && typeof result === 'object' ? result : {};
+  const list = Array.isArray(r.rows) ? r.rows : [];
+  const filtered = Number(r.total) >= 0 ? Math.floor(Number(r.total)) : list.length;
+  const total = Number(r.all) >= filtered ? Math.floor(Number(r.all)) : filtered;
+  const size = s && Number(s.pageSize) > 0 ? Math.floor(Number(s.pageSize)) : DEFAULT_PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(filtered / size));
+  let page = parseInt(s && s.page, 10);
+  if (!(page >= 1)) page = 1;
+  if (page > pages) page = pages;
+  return { rows: list, total: total, filtered: filtered, pageRows: list.slice(0, size), page: page, pages: pages, pageSize: size, start: (page - 1) * size };
+}
+
+// The part of the state a remote table sends to its server; equal keys mean the
+// page on screen is still current.
+export function remoteKey(s) {
+  const st = s || {};
+  const f = {};
+  Object.keys(st.filters || {}).sort().forEach(function (k) { if ((st.filters[k] || []).length) f[k] = st.filters[k].slice().sort(); });
+  return JSON.stringify([String(st.q || '').trim(), st.sort || null, f, Number(st.page) || 1, Number(st.pageSize) || DEFAULT_PAGE_SIZE]);
+}
+
 // Sorted distinct filter values of `column` over `rows`; '' is reported once as
 // EMPTY, after the other values.
 export function distinctValues(rows, column, index) {

@@ -27,7 +27,7 @@ import os
 import re
 import secrets
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -1166,10 +1166,65 @@ def _sort_value(it: Dict[str, Any], key: str, tree: Dict[str, Any], locations: D
     return (0 if v else 1, v.lower() if isinstance(v, str) else v)
 
 
+WARRANTY_SOON_DAYS = 90
+
+
+def _statuses(it: Dict[str, Any], today: str) -> set:
+    """Every ``f.status`` value the item matches: ``checked_out`` (and ``overdue``) or its lifecycle,
+    plus ``disposal_requested`` and ``warranty_expiring`` (ends within 90 days, not yet ended)."""
+    out = set()
+    a = it.get("assignment") or {}
+    if a:
+        out.add("checked_out")
+        if str(a.get("due") or "9999") < today:
+            out.add("overdue")
+    else:
+        out.add(str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE))
+    if (it.get("disposal") or {}).get("state") == "requested":
+        out.add("disposal_requested")
+    w = str(it.get("warranty_until") or "")
+    if w and today <= w <= _days_after(today, WARRANTY_SOON_DAYS):
+        out.add("warranty_expiring")
+    return out
+
+
+def _days_after(day: str, n: int) -> str:
+    return (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def dashboard(limit: int = 10) -> Dict[str, Any]:
+    """Counts for the inventory dashboard over live (not archived) items, and the most overdue loans."""
+    data = snapshot()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    counts = {"assets": 0, "units": 0, "checked_out": 0, "overdue": 0, "disposal_requested": 0, "warranty_expiring": 0,
+              "damaged": 0, "archived": 0}
+    lifecycles: Dict[str, int] = {}
+    overdue: List[Dict[str, Any]] = []
+    for it in data["items"]:
+        if it.get("archived"):
+            counts["archived"] += 1
+            continue
+        counts["assets"] += 1
+        counts["units"] += max(1, int(it.get("quantity") or 1))
+        st = _statuses(it, today)
+        for k in ("checked_out", "overdue", "disposal_requested", "warranty_expiring"):
+            counts[k] += 1 if k in st else 0
+        counts["damaged"] += 1 if it.get("condition") == "broken" else 0
+        lc = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
+        lifecycles[lc] = lifecycles.get(lc, 0) + 1
+        if "overdue" in st:
+            a = it["assignment"]
+            overdue.append({"id": it["id"], "name": it.get("name") or "", "asset_tag": it.get("asset_tag") or "",
+                            "to": a.get("to") or "", "due": a.get("due") or ""})
+    overdue.sort(key=lambda r: (r["due"], r["name"].lower()))
+    return {"counts": counts, "lifecycles": lifecycles, "overdue": overdue[:limit], "today": today}
+
+
 def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool = True) -> Dict[str, Any]:
     """One page of items for the asset list: ``q`` (every word must match the tag, serial, name, model,
-    hostname, IP, MAC, spec values, owner, borrower or notes), ``f.<key>`` filters (category and location
-    include their descendants; ``status`` is ``checked_out``, ``overdue`` or a lifecycle), ``archived``
+    hostname, IP, MAC, spec values, owner, borrower or notes), ``f.<key>`` filters (``a|b`` matches either;
+    category and location include their descendants; ``status`` is ``checked_out``, ``overdue``,
+    ``disposal_requested``, ``warranty_expiring`` or a lifecycle), ``archived``
     (``0`` default, ``1`` all, ``only``), ``sort`` (``-key`` descending), ``page`` (1-based), ``size`` (≤ 500).
     Without ``financial`` the cost sort is ignored."""
     data = snapshot()
@@ -1178,32 +1233,27 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     by_loc = {loc["id"]: loc for loc in data["locations"]}
     arch = str(params.get("archived") or "0")
     rows = [it for it in items if (arch == "1") or (arch == "only" and it.get("archived")) or (arch not in ("1", "only") and not it.get("archived"))]
-    filters = {k[2:]: str(v) for k, v in params.items() if k.startswith("f.") and k[2:] in FILTER_KEYS and str(v) != ""}
+    every = len(rows)
+    filters = {k[2:]: [x for x in str(v).split("|") if x][:50] for k, v in params.items()
+               if k.startswith("f.") and k[2:] in FILTER_KEYS and str(v) != ""}
     if "category" in filters:
-        cats = _descendants(tree, filters["category"], lambda n: str(n.get("parent") or ""))
+        cats = set().union(*(_descendants(tree, c, lambda n: str(n.get("parent") or "")) for c in filters["category"]))
         rows = [it for it in rows if asset_types.effective_category(it, tree) in cats]
     if "location" in filters:
-        locs = _descendants(by_loc, filters["location"], lambda n: str(n.get("parent") or ""))
+        locs = set().union(*(_descendants(by_loc, x, lambda n: str(n.get("parent") or "")) for x in filters["location"]))
         rows = [it for it in rows if it.get("location") in locs]
     if "status" in filters:
-        want = filters["status"]
+        wants = set(filters["status"])
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        if want == "checked_out":
-            rows = [it for it in rows if it.get("assignment")]
-        elif want == "overdue":
-            rows = [it for it in rows if str((it.get("assignment") or {}).get("due") or "9999") < today]
-        elif want == "disposal_requested":
-            rows = [it for it in rows if (it.get("disposal") or {}).get("state") == "requested"]
-        else:
-            rows = [it for it in rows if not it.get("assignment") and str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) == want]
+        rows = [it for it in rows if wants & _statuses(it, today)]
     if "lifecycle" in filters:
-        rows = [it for it in rows if str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) == filters["lifecycle"]]
+        rows = [it for it in rows if str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) in filters["lifecycle"]]
     for key in ("condition", "department", "assigned_person", "vendor_id"):
         if key in filters:
-            rows = [it for it in rows if str(it.get(key) or "") == filters[key]]
+            rows = [it for it in rows if str(it.get(key) or "") in filters[key]]
     if "manufacturer" in filters:
-        m = filters["manufacturer"].lower()
-        rows = [it for it in rows if str(it.get("manufacturer") or "").lower() == m]
+        ms = {m.lower() for m in filters["manufacturer"]}
+        rows = [it for it in rows if str(it.get("manufacturer") or "").lower() in ms]
     words = [w for w in str(params.get("q") or "").lower().split() if w][:10]
     if words:
         hay = _haystacks(items)
@@ -1213,7 +1263,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     key = sort.lstrip("-")
     if key not in SORT_KEYS or (key == "cost" and not financial):
         key, desc = "name", False
-    keyed = sorted(((_sort_value(it, key, tree, by_loc), it) for it in rows), key=lambda p: (str(p[1].get("name") or "").lower(), p[1]["id"]))
+    keyed = sorted(((_sort_value(it, key, tree, by_loc), it) for it in rows), key=lambda p: (str(p[1].get("name") or "").lower(), str(p[1].get("asset_tag") or ""), p[1]["id"]))
     keyed.sort(key=lambda p: p[0][1], reverse=desc)
     keyed.sort(key=lambda p: p[0][0])
     rows = [it for _, it in keyed]
@@ -1227,7 +1277,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     chunk = rows[(page - 1) * size:page * size]
     place = _placements() if chunk else {}
     return {"items": [_view(it, data["locations"], place.get(it["id"], []), role_for) for it in chunk],
-            "total": total, "page": page, "size": size, "pages": pages, "sort": ("-" if desc else "") + key}
+            "total": total, "all": every, "page": page, "size": size, "pages": pages, "sort": ("-" if desc else "") + key}
 
 
 # ------------------------------------------------------------------ placing an item in a project

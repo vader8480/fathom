@@ -394,7 +394,7 @@ class ShelfApi(unittest.TestCase):
             _, _, it = self.req("POST", "/api/v2/shelf/items", {"name": "SM58"})
             st, h, _ = call(self.app, "GET", "/shelf/" + it["id"], None, basic("vic", PW["vic"]))
             self.assertEqual(st, 302)
-            self.assertEqual(h["location"], "/#/other/*/shelf/" + it["id"])
+            self.assertEqual(h["location"], "/assets#/assets/" + it["id"])
             st, _, _ = call(self.app, "GET", "/shelf/it-00000000", None, basic("vic", PW["vic"]))
             self.assertEqual(st, 404)
 

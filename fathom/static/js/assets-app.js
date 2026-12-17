@@ -1,0 +1,816 @@
+// Asset inventory page (/assets, SPEC §6.18): dashboard, the server-paged asset
+// list, an asset's page, people and the catalog. Org-wide, so it needs no project
+// and works for inventory-only accounts (global role none). Routes, query mapping
+// and labels live in assets-core.js.
+import { h, on } from './dom.js';
+import { createApi } from './api.js';
+import { createTable } from './datatable.js';
+import {
+  VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
+  formFields, formPatch, eventLine, itemActions, isOverdue,
+} from './assets-core.js';
+
+const THEME_KEY = 'fathom.ui.theme';
+const NOUN = { one: 'asset', many: 'assets' };
+const S = {
+  api: null, session: null, dash: null, catalog: null, route: null, caps: [], view: null, offs: [],
+  labels: { category: {}, lifecycle: {}, condition: {}, department: {}, location: {}, disposal: {} },
+};
+
+function $(id) { return document.getElementById(id); }
+function errMsg(e) { return (e && (e.message || String(e))) || 'Something went wrong'; }
+function can(cap) { return S.caps.indexOf(cap) >= 0; }
+function list(v) { return Array.isArray(v) ? v : []; }
+
+function appRoot() {
+  return location.pathname.replace(/assets\/?$/, '');
+}
+
+function smokeParam() {
+  try { return new URLSearchParams(location.search).get('smoke') === '1'; } catch (e) { return false; }
+}
+
+let rendered = false;
+function markRendered() {
+  if (rendered || !smokeParam()) return;
+  rendered = true;
+  setTimeout(function () {
+    document.documentElement.setAttribute('data-smoke', JSON.stringify({ ready: true, errors: window.__fathomErrors || [] }));
+  }, 300);
+}
+
+function installErrorCapture() {
+  if (window.__fathomErrors) return;
+  window.__fathomErrors = [];
+  function push(m) { window.__fathomErrors.push(String(m).slice(0, 500)); }
+  window.addEventListener('error', function (e) { push((e && e.message) || 'error'); });
+  window.addEventListener('unhandledrejection', function (e) { push('unhandled: ' + errMsg(e && e.reason)); });
+}
+
+function applyTheme() {
+  let t = 'dark';
+  try { t = window.localStorage.getItem(THEME_KEY) || 'dark'; } catch (e) { /* private mode */ }
+  document.documentElement.setAttribute('data-theme', ['dark', 'light', 'system'].indexOf(t) >= 0 ? t : 'dark');
+}
+
+function toast(message, level) {
+  const host = $('app-toasts');
+  if (!host) return;
+  const lv = level || 'info';
+  const el = h('div', { class: 'app-toast ' + lv, role: lv === 'err' ? 'alert' : 'status' }, String(message));
+  el.addEventListener('click', function () { el.remove(); });
+  host.appendChild(el);
+  setTimeout(function () { el.remove(); }, lv === 'err' ? 7000 : 4000);
+}
+
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+// Modal with the shell's dialog classes. Each button: {label, primary, danger,
+// run}; run() may return a promise, and a rejected one keeps the dialog open
+// with the error shown above the buttons.
+function dialog(o) {
+  const opener = document.activeElement;
+  const host = $('app-dialog');
+  const titleId = 'as-dlg-' + Math.random().toString(36).slice(2, 8);
+  const err = h('p', { class: 'as-dlg-err', role: 'alert', hidden: true });
+  const footer = h('footer');
+  const box = h('div', { class: 'app-dialog' + (o.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, id: o.id || null }, [
+    h('header', null, [h('h2', { id: titleId }, o.title || ''), h('button', { class: 'icon ghost', type: 'button', 'aria-label': 'Close', onclick: function () { close(); } }, '\u00d7')]),
+    h('div', { class: 'body' }, [o.body || null, err]),
+    footer,
+  ]);
+  const back = h('div', { class: 'app-dialog-backdrop' }, box);
+  function close() {
+    document.removeEventListener('keydown', onKey, true);
+    back.remove();
+    if (opener && opener.focus) { try { opener.focus(); } catch (e) { /* gone */ } }
+  }
+  function onKey(e) {
+    if (host.lastElementChild !== back) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key === 'Tab') {
+      const f = Array.prototype.filter.call(box.querySelectorAll(FOCUSABLE), function (x) { return x.offsetParent !== null; });
+      if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    }
+  }
+  (o.buttons || [{ label: 'Close' }]).forEach(function (b) {
+    const btn = h('button', { type: 'button', class: (b.primary ? 'primary' : '') + (b.danger ? ' danger' : ''), 'data-act': b.act || null }, b.label);
+    btn.addEventListener('click', function () {
+      if (!b.run) { close(); return; }
+      err.hidden = true;
+      btn.disabled = true;
+      Promise.resolve().then(b.run).then(function (keep) {
+        btn.disabled = false;
+        if (keep !== true) close();
+      }, function (e) {
+        btn.disabled = false;
+        err.textContent = errMsg(e);
+        err.hidden = false;
+      });
+    });
+    footer.appendChild(btn);
+  });
+  back.addEventListener('pointerdown', function (e) { if (e.target === back) close(); });
+  document.addEventListener('keydown', onKey, true);
+  host.appendChild(back);
+  setTimeout(function () {
+    const auto = box.querySelector('[autofocus]') || box.querySelector('.body input,.body select,.body textarea') || box.querySelector('footer button.primary');
+    if (auto) auto.focus();
+  }, 20);
+  return { close: close, box: box };
+}
+
+function field(label, control, hint) {
+  return h('label', { class: 'as-field' }, [h('span', { class: 'as-field-l' }, label), control, hint ? h('span', { class: 'as-field-hint' }, hint) : null]);
+}
+
+function select(options, value, attrs) {
+  const el = h('select', attrs || null, options.map(function (o) { return h('option', { value: o.value }, o.label); }));
+  el.value = value == null ? '' : String(value);
+  return el;
+}
+
+function blank(label) { return [{ value: '', label: label || '\u2014' }]; }
+
+// ------------------------------------------------------------ catalog lookups
+
+function categoryOptions() {
+  return list(S.dash && S.catalog && S.catalog.categories).filter(function (c) { return !c.retired; })
+    .map(function (c) { return { value: c.id, label: c.path || c.label }; })
+    .sort(function (a, b) { return a.label.localeCompare(b.label); });
+}
+
+function locationOptions() {
+  return list(S.dash && S.dash.locations).map(function (l) { return { value: l.id, label: S.labels.location[l.id] || l.name }; })
+    .sort(function (a, b) { return a.label.localeCompare(b.label); });
+}
+
+function picklist(name) {
+  const p = S.catalog && S.catalog.picklists && S.catalog.picklists[name];
+  return list(p && p.values).filter(function (v) { return !v.retired; }).map(function (v) { return { value: v.id, label: v.label }; });
+}
+
+function recordOptions(kind) {
+  return list(S.catalog && S.catalog[kind]).filter(function (r) { return !r.archived; }).map(function (r) { return { value: r.id, label: r.name }; });
+}
+
+function locationPaths(locs) {
+  const byId = {};
+  locs.forEach(function (l) { byId[l.id] = l; });
+  const out = {};
+  locs.forEach(function (l) {
+    const names = [];
+    let cur = l;
+    const seen = {};
+    while (cur && !seen[cur.id]) { seen[cur.id] = true; names.unshift(cur.name); cur = byId[cur.parent]; }
+    out[l.id] = names.join(' \u203A ');
+  });
+  return out;
+}
+
+function refreshLabels() {
+  const cat = S.catalog || {};
+  S.labels.category = labelMap(cat.categories, 'id', 'path');
+  S.labels.lifecycle = labelMap(cat.picklists && cat.picklists.lifecycle && cat.picklists.lifecycle.values);
+  S.labels.condition = labelMap(cat.picklists && cat.picklists.condition && cat.picklists.condition.values);
+  S.labels.disposal = labelMap(cat.picklists && cat.picklists.disposal_method && cat.picklists.disposal_method.values);
+  S.labels.department = labelMap(cat.departments, 'id', 'name');
+  S.labels.location = locationPaths(list(S.dash && S.dash.locations));
+}
+
+function loadShared() {
+  return Promise.all([S.api.shelfDashboard(), S.api.shelfCatalog()]).then(function (res) {
+    S.dash = res[0];
+    S.catalog = res[1];
+    S.caps = list(S.dash.inventory_caps);
+    refreshLabels();
+  });
+}
+
+// ------------------------------------------------------------ shell
+
+function navigate(route, replace) {
+  const hash = buildHash(route);
+  if (replace) { history.replaceState(null, '', hash); onHash(); } else location.hash = hash;
+}
+
+function renderNav() {
+  const nav = $('as-nav');
+  nav.innerHTML = '';
+  VIEWS.forEach(function (v) {
+    const cur = S.route && S.route.view === v.key;
+    nav.appendChild(h('a', { href: buildHash({ view: v.key }), class: 'as-nav-a' + (cur ? ' on' : ''), 'aria-current': cur ? 'page' : null, 'data-view': v.key }, v.label));
+  });
+  $('as-projects').hidden = !(S.dash && S.dash.projects);
+  $('as-projects').setAttribute('href', appRoot());
+  const who = $('as-who');
+  who.textContent = S.dash ? (S.dash.username ? S.dash.username + ' \u00B7 ' : '') + (S.dash.inventory_role_label || S.dash.inventory_role) : '';
+  $('as-signout').hidden = !(S.session && S.session.auth_enabled && S.session.user);
+}
+
+function unmount() {
+  if (S.view && typeof S.view.destroy === 'function') { try { S.view.destroy(); } catch (e) { console.error(e); } }
+  S.view = null;
+  S.offs.forEach(function (f) { f(); });
+  S.offs = [];
+}
+
+function onHash() {
+  S.route = parseHash(location.hash);
+  renderNav();
+  unmount();
+  const main = $('as-main');
+  main.innerHTML = '';
+  const r = S.route;
+  let p;
+  if (r.view === 'assets' && r.id) p = viewAsset(main, r);
+  else if (r.view === 'assets') p = viewAssets(main, r);
+  else if (r.view === 'people') p = viewPeople(main);
+  else if (r.view === 'catalog') p = viewCatalog(main, r);
+  else p = viewDashboard(main);
+  Promise.resolve(p).then(markRendered, function (e) {
+    main.innerHTML = '';
+    main.appendChild(errorCard(e, onHash));
+    markRendered();
+  });
+}
+
+function errorCard(e, retry) {
+  return h('div', { class: 'as-card as-error', role: 'alert' }, [
+    h('p', null, errMsg(e)),
+    retry ? h('button', { type: 'button', onclick: retry }, 'Retry') : null,
+  ]);
+}
+
+function head(title, sub, actions) {
+  return h('div', { class: 'as-head' }, [
+    h('div', { class: 'as-head-text' }, [h('h1', { class: 'as-title' }, title), sub ? h('p', { class: 'as-sub' }, sub) : null]),
+    actions && actions.length ? h('div', { class: 'as-head-actions' }, actions) : null,
+  ]);
+}
+
+// ------------------------------------------------------------ dashboard
+
+function viewDashboard(main) {
+  return S.api.shelfDashboard().then(function (d) {
+    S.dash = d;
+    refreshLabels();
+    renderNav();
+    const grid = h('div', { class: 'as-tiles', id: 'as-tiles' }, tiles(d).map(function (t) {
+      return h('a', { class: 'as-tile' + (t.warn ? ' warn' : ''), href: t.href, 'data-k': t.key }, [
+        h('span', { class: 'as-tile-n' }, String(t.n)), h('span', { class: 'as-tile-l' }, t.label),
+      ]);
+    }));
+    const actions = [];
+    if (can('edit')) actions.push(h('button', { type: 'button', class: 'primary', id: 'as-new', onclick: function () { newAsset(); } }, 'New asset'));
+    main.appendChild(head('Inventory', d.counts.units + ' units across ' + d.counts.assets + ' assets', actions));
+    main.appendChild(grid);
+    main.appendChild(h('h2', { class: 'as-h2' }, 'Overdue'));
+    const host = h('div', { class: 'as-tablehost' });
+    main.appendChild(host);
+    S.view = createTable(host, {
+      key: 'as-overdue', scope: 'org', caption: 'Overdue check-outs', persist: false, search: false, csv: false, pageSizes: [10, 25],
+      pageSize: 10, noun: { one: 'loan', many: 'loans' }, ids: { table: 'as-overdue' },
+      empty: 'Nothing is overdue.',
+      rows: d.overdue,
+      columns: [
+        { key: 'asset_tag', header: 'Tag' }, { key: 'name', header: 'Asset' }, { key: 'to', header: 'Borrower' }, { key: 'due', header: 'Due' },
+      ],
+      onRow: function (r) { navigate({ view: 'assets', id: r.id }); },
+    });
+  });
+}
+
+// ------------------------------------------------------------ asset list
+
+function assetColumns() {
+  const today = S.dash && S.dash.today;
+  const cols = [
+    { key: 'asset_tag', header: 'Tag', width: 110 },
+    { key: 'name', header: 'Name', cell: function (r) { return h('a', { class: 'as-name', href: buildHash({ view: 'assets', id: r.id }) }, r.name || '(unnamed)'); }, value: function (r) { return r.name; } },
+    { key: 'category', header: 'Category', filterable: true, options: categoryOptions(), value: function (r) { return S.labels.category[r.category] || r.category; } },
+    { key: 'manufacturer', header: 'Manufacturer', hideOnMobile: true },
+    { key: 'model', header: 'Model', hideOnMobile: true },
+    { key: 'serial', header: 'Serial', hideOnMobile: true, hidden: true },
+    { key: 'location', header: 'Location', filterable: true, options: locationOptions(), value: function (r) { return r.location_path || ''; } },
+    { key: 'status', header: 'Status', filterable: true, options: statusOptions(S.catalog && S.catalog.picklists && S.catalog.picklists.lifecycle && S.catalog.picklists.lifecycle.values),
+      cell: function (r) { const st = statusOf(r, S.labels.lifecycle, today); return h('span', { class: 'as-chip ' + st.tone }, st.text); },
+      value: function (r) { return statusOf(r, S.labels.lifecycle, today).text; } },
+    { key: 'condition', header: 'Condition', filterable: true, options: picklist('condition'), hideOnMobile: true,
+      value: function (r) { return S.labels.condition[r.condition] || r.condition || ''; } },
+    { key: 'department', header: 'Department', filterable: true, options: recordOptions('departments'), sortable: false, hidden: true,
+      value: function (r) { return S.labels.department[r.department] || r.department || ''; } },
+    { key: 'warranty_until', header: 'Warranty until', hidden: true },
+    { key: 'updated', header: 'Updated', hidden: true, value: function (r) { return String(r.updated || '').slice(0, 10); } },
+  ];
+  if (can('financial')) cols.push({ key: 'cost', header: 'Cost', align: 'right', hidden: true, value: function (r) { return money(r.cost, S.dash && S.dash.currency); } });
+  return cols;
+}
+
+function viewAssets(main, r) {
+  const archived = h('input', { type: 'checkbox', id: 'as-archived' });
+  archived.checked = r.query.archived === '1';
+  const actions = [h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')])];
+  if (can('edit')) actions.unshift(h('button', { type: 'button', class: 'primary', id: 'as-new', onclick: function () { newAsset(); } }, 'New asset'));
+  main.appendChild(head('Assets', null, null));
+  const host = h('div', { class: 'as-tablehost' });
+  main.appendChild(host);
+  let table = null;
+  const bulk = can('edit') ? [
+    { label: 'Move to\u2026', run: function (rows) { return batchMove(rows, function () { table.reload(); }); } },
+    { label: 'Archive', danger: true, run: function (rows) {
+      return S.api.batchShelfItems({ ids: rows.map(function (x) { return x.id; }), set: { archived: true } }).then(function (res) {
+        toast('Archived ' + res.updated + ' ' + (res.updated === 1 ? 'asset' : 'assets'), 'ok');
+        table.clearSelection();
+        table.reload();
+      }, function (e) { toast(errMsg(e), 'err'); });
+    } },
+  ] : [];
+  table = createTable(host, {
+    key: 'as-assets', scope: 'org', caption: 'Assets', columns: assetColumns(), noun: NOUN, cards: true,
+    selectable: can('edit'), bulkActions: bulk, actions: actions,
+    ids: { table: 'as-table', search: 'as-search', selectAll: 'as-select-all' },
+    searchPlaceholder: 'Search tag, serial, name, model, borrower\u2026',
+    rowAttrs: function (row) { return { 'data-item': row.id }; },
+    url: {
+      get: function () { return S.route.query; },
+      set: function (patch) {
+        const q = Object.assign({}, S.route.query);
+        Object.keys(patch).forEach(function (k) { if (patch[k] === null || patch[k] === undefined || patch[k] === '') delete q[k]; else q[k] = patch[k]; });
+        S.route.query = q;
+        history.replaceState(null, '', buildHash(S.route));
+      },
+    },
+    urlFilters: 'authoritative',
+    remote: function (state) {
+      return S.api.shelfItems(itemsQuery(state, { archived: archived.checked ? '1' : '' })).then(function (res) {
+        return { rows: res.items, total: res.total, all: res.all };
+      });
+    },
+    empty: function (st, info) {
+      if (info.total === 0) return h('div', { class: 'as-empty' }, [h('p', null, 'No assets yet.'), can('edit') ? h('button', { type: 'button', class: 'primary', onclick: function () { newAsset(); } }, 'New asset') : null]);
+      return h('p', null, 'No assets match. Clear the search or filters.');
+    },
+    onRow: function (row) { navigate({ view: 'assets', id: row.id }); },
+  });
+  S.view = table;
+  S.offs.push(on(archived, 'change', function () {
+    S.route.query = Object.assign({}, S.route.query, { archived: archived.checked ? '1' : '' });
+    history.replaceState(null, '', buildHash(S.route));
+    table.reload();
+  }));
+}
+
+function batchMove(rows, done) {
+  const loc = select(blank('Choose a location').concat(locationOptions()), '', { id: 'as-move-loc' });
+  dialog({
+    title: 'Move ' + rows.length + ' ' + (rows.length === 1 ? 'asset' : 'assets'),
+    body: field('Location', loc),
+    buttons: [{ label: 'Cancel' }, { label: 'Move', primary: true, act: 'move', run: function () {
+      if (!loc.value) return Promise.reject(new Error('Choose a location'));
+      return S.api.batchShelfItems({ ids: rows.map(function (x) { return x.id; }), set: { location: loc.value } }).then(function (res) {
+        toast('Moved ' + res.updated + ' ' + (res.updated === 1 ? 'asset' : 'assets'), 'ok');
+        done();
+      });
+    } }],
+  });
+}
+
+// ------------------------------------------------------------ asset form
+
+function control(f, value) {
+  const attrs = { name: f.key, 'data-field': f.key, id: 'as-f-' + f.key };
+  if (f.kind === 'category') return select(blank('From the model or kind').concat(categoryOptions()), value, attrs);
+  if (f.kind === 'location') return select(blank().concat(locationOptions()), value, attrs);
+  if (f.kind === 'department') return select(blank().concat(recordOptions('departments')), value, attrs);
+  if (f.kind === 'condition') return select(blank().concat(picklist('condition')), value, attrs);
+  if (f.kind === 'lifecycle') {
+    const opts = picklist('lifecycle').filter(function (o) { return o.value !== 'disposed' || can('manage') || value === 'disposed'; });
+    return select(opts, value || 'in_stock', attrs);
+  }
+  if (f.kind === 'textarea') { const t = h('textarea', Object.assign({ rows: 3 }, attrs)); t.value = value == null ? '' : String(value); return t; }
+  const input = h('input', Object.assign({
+    type: f.kind === 'date' ? 'date' : 'text', inputmode: f.kind === 'int' ? 'numeric' : f.kind === 'money' ? 'decimal' : null,
+    autocomplete: 'off', required: f.required || null,
+  }, attrs));
+  input.value = value == null ? '' : String(value);
+  return input;
+}
+
+function readForm(box, fields) {
+  const out = {};
+  fields.forEach(function (f) {
+    const el = box.querySelector('[data-field="' + f.key + '"]');
+    if (el) out[f.key] = el.value;
+  });
+  return out;
+}
+
+function assetForm(item) {
+  const fields = formFields(S.caps);
+  const grid = h('div', { class: 'as-form' }, fields.map(function (f) {
+    const wrap = field(f.label + (f.required ? ' *' : ''), control(f, item ? item[f.key] : (f.key === 'quantity' ? 1 : null)), f.hint);
+    if (f.kind === 'textarea') wrap.classList.add('as-wide');
+    return wrap;
+  }));
+  return { fields: fields, node: grid };
+}
+
+function newAsset() {
+  const form = assetForm(null);
+  const count = h('input', { type: 'text', inputmode: 'numeric', id: 'as-f-count', value: '1', autocomplete: 'off' });
+  const extra = h('div', { class: 'as-form' }, [field('How many units', count, 'More than one adds that many units, each with its own tag.')]);
+  const d = dialog({
+    title: 'New asset', wide: true, id: 'as-new-dlg', body: h('div', null, [form.node, extra]),
+    buttons: [{ label: 'Cancel' }, { label: 'Add', primary: true, act: 'add', run: function () {
+      const res = formPatch(form.fields, readForm(d.box, form.fields), null);
+      if (res.error) return Promise.reject(new Error('Check ' + res.error.replace(/_/g, ' ')));
+      const n = parseInt(count.value, 10) || 1;
+      const call = n > 1 ? S.api.bulkShelfItems({ item: res.patch, count: n }) : S.api.createShelfItem(res.patch);
+      return call.then(function (out) {
+        const first = Array.isArray(out.items) ? out.items[0] : out;
+        toast(n > 1 ? 'Added ' + n + ' assets' : 'Added ' + (first.asset_tag || first.name), 'ok');
+        navigate({ view: 'assets', id: first.id });
+      });
+    } }],
+  });
+}
+
+function editAsset(item, done) {
+  const form = assetForm(item);
+  const d = dialog({
+    title: 'Edit ' + (item.asset_tag || item.name), wide: true, id: 'as-edit-dlg', body: form.node,
+    buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, act: 'save', run: function () {
+      const res = formPatch(form.fields, readForm(d.box, form.fields), item);
+      if (res.error) return Promise.reject(new Error('Check ' + res.error.replace(/_/g, ' ')));
+      if (!Object.keys(res.patch).length) return null;
+      return S.api.updateShelfItem(item.id, res.patch).then(function () { toast('Saved', 'ok'); done(); });
+    } }],
+  });
+}
+
+// ------------------------------------------------------------ one asset
+
+function dl(rows) {
+  const out = h('dl', { class: 'as-dl' });
+  rows.forEach(function (r) {
+    if (r[1] === '' || r[1] === null || r[1] === undefined) return;
+    out.appendChild(h('dt', null, r[0]));
+    out.appendChild(h('dd', { 'data-k': r[2] || null }, r[1]));
+  });
+  return out;
+}
+
+function viewAsset(main, r) {
+  return S.api.shelfItem(r.id).then(function (it) {
+    const acts = itemActions(it, S.caps);
+    const today = S.dash && S.dash.today;
+    const st = statusOf(it, S.labels.lifecycle, today);
+    const reload = function () { onHash(); };
+    const buttons = [];
+    function btn(id, label, fn, cls) { buttons.push(h('button', { type: 'button', id: id, class: cls || '', onclick: fn }, label)); }
+    if (acts.checkout) btn('as-checkout', 'Check out', function () { checkoutDialog(it, reload); }, 'primary');
+    if (acts.checkin) btn('as-checkin', 'Check in', function () { checkinDialog(it, reload); }, 'primary');
+    if (acts.edit) btn('as-edit', 'Edit', function () { editAsset(it, reload); });
+    if (acts.damage) btn('as-damage', 'Report damage', function () { damageDialog(it, reload); });
+    if (acts.decide) btn('as-decide', 'Decide disposal', function () { decideDialog(it, reload); });
+    if (acts.dispose) btn('as-dispose', 'Request disposal', function () { disposeDialog(it, reload); });
+    if (acts.clone) btn('as-clone', 'Duplicate', function () { cloneDialog(it); });
+    if (acts.archive) btn('as-archive', 'Archive', function () { S.api.updateShelfItem(it.id, { archived: true }).then(reload, function (e) { toast(errMsg(e), 'err'); }); });
+    if (acts.restore) btn('as-restore', 'Restore', function () { S.api.updateShelfItem(it.id, { archived: false }).then(reload, function (e) { toast(errMsg(e), 'err'); }); });
+    btn('as-copy-link', 'Copy link', function () {
+      const link = S.api.shelfLink(it.id);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { toast('Link copied', 'ok'); }, function () { toast(link); });
+      else toast(link);
+    });
+
+    main.appendChild(h('a', { class: 'as-back', href: buildHash({ view: 'assets' }) }, '\u2039 Assets'));
+    const title = h('div', { class: 'as-asset-head', id: 'as-asset', 'data-item': it.id }, [
+      h('div', { class: 'as-head-text' }, [
+        h('h1', { class: 'as-title' }, [it.asset_tag ? h('span', { class: 'as-tag' }, it.asset_tag) : null, it.name || '(unnamed)']),
+        h('p', { class: 'as-sub' }, [h('span', { class: 'as-chip ' + st.tone, id: 'as-status' }, st.text), it.archived ? h('span', { class: 'as-chip muted' }, 'Archived') : null,
+          ' ', [it.manufacturer, it.model].filter(Boolean).join(' ')]),
+      ]),
+      h('div', { class: 'as-head-actions' }, buttons),
+    ]);
+    main.appendChild(title);
+    const tabs = h('nav', { class: 'as-tabs', 'aria-label': 'Asset sections' }, ASSET_TABS.map(function (t) {
+      const cur = r.tab === t.key;
+      return h('a', { href: buildHash({ view: 'assets', id: it.id, tab: t.key }), class: 'as-tab' + (cur ? ' on' : ''), 'aria-current': cur ? 'page' : null, 'data-tab': t.key }, t.label);
+    }));
+    main.appendChild(tabs);
+    const body = h('div', { class: 'as-tabbody' });
+    main.appendChild(body);
+    if (r.tab === 'history') return historyTab(body, it);
+    overviewTab(body, it);
+    return null;
+  }, function (e) {
+    if (e && e.status === 404) {
+      main.appendChild(h('div', { class: 'as-card' }, [h('h1', { class: 'as-title' }, 'No such asset'), h('p', null, 'It may have been deleted.'),
+        h('a', { href: buildHash({ view: 'assets' }) }, 'Back to assets')]));
+      return null;
+    }
+    throw e;
+  });
+}
+
+function overviewTab(body, it) {
+  const a = it.assignment || {};
+  const disp = it.disposal || {};
+  const today = S.dash && S.dash.today;
+  const cur = S.dash && S.dash.currency;
+  body.appendChild(h('div', { class: 'as-cols' }, [
+    h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'Details'), dl([
+      ['Category', S.labels.category[it.category] || it.category, 'category'],
+      ['Serial', it.serial, 'serial'], ['Quantity', (Number(it.quantity) || 1) > 1 ? String(it.quantity) : '', 'quantity'],
+      ['Location', it.location_path, 'location'], ['Department', S.labels.department[it.department] || it.department, 'department'],
+      ['Condition', S.labels.condition[it.condition] || it.condition, 'condition'], ['Owner', it.owner, 'owner'],
+      ['Hostname', it.hostname], ['IP', it.ip], ['MAC', list(it.macs).join(', ')],
+      ['Notes', it.notes, 'notes'],
+    ])]),
+    h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'Dates and money'), dl([
+      ['Purchased', it.purchase_date], ['In service', it.in_service_date], ['Warranty until', it.warranty_until, 'warranty_until'], ['End of life', it.eol_date],
+      ['Cost', money(it.cost, cur), 'cost'], ['Replacement cost', money(it.replacement_cost, cur), 'replacement_cost'],
+      ['Vendor', it.vendor], ['PO', it.po], ['Invoice', it.invoice],
+    ])]),
+  ]));
+  if (it.assignment) {
+    body.appendChild(h('section', { class: 'as-card', id: 'as-loan' }, [h('h2', { class: 'as-h2' }, 'Checked out'), dl([
+      ['To', a.to], ['Since', String(a.since || '').slice(0, 10)], ['Due', a.due ? a.due + (isOverdue(it, today) ? ' (overdue)' : '') : ''], ['Note', a.note],
+    ])]));
+  }
+  if (disp.state) {
+    body.appendChild(h('section', { class: 'as-card', id: 'as-disposal' }, [h('h2', { class: 'as-h2' }, 'Disposal'), dl([
+      ['State', disp.state === 'requested' ? 'Waiting for a manager' : disp.state === 'approved' ? 'Approved' : 'Rejected'],
+      ['Method', S.labels.disposal[disp.method] || disp.method], ['Reason', disp.reason], ['Requested by', disp.requested_by],
+      ['Decided by', disp.decided_by], ['Date', disp.date], ['Note', disp.note],
+    ])]));
+  }
+  const specs = it.specs || {};
+  const keys = Object.keys(specs);
+  if (keys.length) {
+    const cat = list(S.catalog && S.catalog.categories).filter(function (c) { return c.id === it.category; })[0];
+    const labels = labelMap(cat && cat.fields, 'key', 'label');
+    body.appendChild(h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'Specifications'), dl(keys.map(function (k) {
+      const v = specs[k];
+      return [labels[k] || k.replace(/_/g, ' '), Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v)];
+    }))]));
+  }
+  const deps = list(it.allocation && it.allocation.deployments);
+  if (deps.length || (it.allocation && it.allocation.hidden)) {
+    body.appendChild(h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'In projects'), h('ul', { class: 'as-deps' }, deps.map(function (d) {
+      return h('li', null, d.count + ' \u00D7 ' + (d.title || d.project) + (d.status ? ' (' + d.status + ')' : ''));
+    }).concat(it.allocation.hidden ? [h('li', { class: 'as-muted' }, it.allocation.hidden + ' in projects you cannot see')] : []))]));
+  }
+}
+
+function historyTab(body, it) {
+  return S.api.shelfHistory(it.id).then(function (res) {
+    const labels = {};
+    formFields(S.caps).forEach(function (f) { labels[f.key] = f.label; });
+    const rows = list(res.events).map(function (ev, i) { const l = eventLine(ev, labels); l.id = 'ev' + i; return l; });
+    S.view = createTable(body, {
+      key: 'as-history', scope: 'org', caption: 'History', persist: false, csv: false, rows: rows, noun: { one: 'event', many: 'events' },
+      ids: { table: 'as-history' }, empty: 'No history yet.',
+      columns: [{ key: 'when', header: 'When', width: 150 }, { key: 'title', header: 'What' }, { key: 'detail', header: 'Details', sortable: false }],
+    });
+  });
+}
+
+function checkoutDialog(it, done) {
+  const days = Number(S.catalog && S.catalog.settings && S.catalog.settings.checkout_days) || 7;
+  const due = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  const to = h('input', { type: 'text', id: 'as-co-to', autocomplete: 'off', list: 'as-co-people', required: true });
+  const people = h('datalist', { id: 'as-co-people' });
+  const dueIn = h('input', { type: 'date', id: 'as-co-due', value: due });
+  const note = h('input', { type: 'text', id: 'as-co-note', autocomplete: 'off' });
+  S.api.people().then(function (res) {
+    list(res.people).forEach(function (p) { people.appendChild(h('option', { value: p.name })); });
+  }, function () { /* free text still works */ });
+  dialog({
+    title: 'Check out ' + (it.asset_tag || it.name), id: 'as-co-dlg',
+    body: h('div', { class: 'as-form' }, [field('To', to), people, field('Due back', dueIn), field('Note', note)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Check out', primary: true, act: 'checkout', run: function () {
+      const body = { to: to.value.trim(), due: dueIn.value, note: note.value.trim() };
+      return S.api.checkoutShelfItem(it.id, body).catch(function (e) {
+        if (e && e.code === 'double_booked' && window.confirm(errMsg(e) + '\n\nCheck it out anyway?')) return S.api.checkoutShelfItem(it.id, Object.assign(body, { force: true }));
+        throw e;
+      }).then(function () { toast('Checked out to ' + body.to, 'ok'); done(); });
+    } }],
+  });
+}
+
+function checkinDialog(it, done) {
+  const loc = select(blank('Where it was').concat(locationOptions()), '', { id: 'as-ci-loc' });
+  const cond = select(blank('Unchanged').concat(picklist('condition')), '', { id: 'as-ci-cond' });
+  const note = h('input', { type: 'text', id: 'as-ci-note', autocomplete: 'off' });
+  dialog({
+    title: 'Check in ' + (it.asset_tag || it.name), id: 'as-ci-dlg',
+    body: h('div', { class: 'as-form' }, [field('Location', loc), field('Condition', cond), field('Note', note)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Check in', primary: true, act: 'checkin', run: function () {
+      return S.api.checkinShelfItem(it.id, { location: loc.value, condition: cond.value, note: note.value.trim() }).then(function () { toast('Checked in', 'ok'); done(); });
+    } }],
+  });
+}
+
+function damageDialog(it, done) {
+  const note = h('textarea', { id: 'as-dmg-note', rows: 3 });
+  dialog({
+    title: 'Report damage', id: 'as-dmg-dlg',
+    body: h('div', null, [h('p', { class: 'as-muted' }, 'Marks it Damaged and In repair.'), field('What happened', note)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Report', primary: true, act: 'damage', run: function () {
+      return S.api.reportDamage(it.id, { note: note.value.trim() }).then(function () { toast('Damage reported', 'ok'); done(); });
+    } }],
+  });
+}
+
+function disposeDialog(it, done) {
+  const method = select(blank('Choose').concat(picklist('disposal_method')), '', { id: 'as-dsp-method' });
+  const reason = h('textarea', { id: 'as-dsp-reason', rows: 3 });
+  dialog({
+    title: 'Request disposal', id: 'as-dsp-dlg',
+    body: h('div', null, [h('p', { class: 'as-muted' }, 'A manager approves or rejects the request.'), field('Method', method), field('Reason', reason)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Request', primary: true, act: 'dispose', run: function () {
+      return S.api.disposeShelfItem(it.id, { method: method.value, reason: reason.value.trim() }).then(function () { toast('Disposal requested', 'ok'); done(); });
+    } }],
+  });
+}
+
+function decideDialog(it, done) {
+  const disp = it.disposal || {};
+  const note = h('input', { type: 'text', id: 'as-dec-note', autocomplete: 'off' });
+  function decide(approve) {
+    return function () {
+      return S.api.decideDisposal(it.id, { approve: approve, note: note.value.trim() }).then(function () { toast(approve ? 'Disposal approved' : 'Disposal rejected', 'ok'); done(); });
+    };
+  }
+  dialog({
+    title: 'Disposal request', id: 'as-dec-dlg',
+    body: h('div', null, [dl([['Method', S.labels.disposal[disp.method] || disp.method], ['Reason', disp.reason], ['Requested by', disp.requested_by]]), field('Note', note)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Reject', act: 'reject', run: decide(false) }, { label: 'Approve', primary: true, act: 'approve', run: decide(true) }],
+  });
+}
+
+function cloneDialog(it) {
+  const count = h('input', { type: 'text', inputmode: 'numeric', id: 'as-cl-count', value: '1', autocomplete: 'off' });
+  dialog({
+    title: 'Duplicate ' + (it.asset_tag || it.name), id: 'as-cl-dlg',
+    body: h('div', null, [h('p', { class: 'as-muted' }, 'Copies the model, category, location and specs; serial, tag and check-out stay behind.'), field('Copies', count)]),
+    buttons: [{ label: 'Cancel' }, { label: 'Duplicate', primary: true, act: 'clone', run: function () {
+      return S.api.cloneShelfItem(it.id, { count: parseInt(count.value, 10) || 1 }).then(function (res) {
+        const items = list(res.items);
+        toast('Added ' + items.length + ' ' + (items.length === 1 ? 'copy' : 'copies'), 'ok');
+        if (items[0]) navigate({ view: 'assets', id: items[0].id });
+      });
+    } }],
+  });
+}
+
+// ------------------------------------------------------------ people
+
+function personDialog(p, done) {
+  const name = h('input', { type: 'text', id: 'as-p-name', autocomplete: 'off', required: true });
+  const email = h('input', { type: 'email', id: 'as-p-email', autocomplete: 'off' });
+  const phone = h('input', { type: 'tel', id: 'as-p-phone', autocomplete: 'off' });
+  const dept = select(blank().concat(recordOptions('departments')), p ? p.department : '', { id: 'as-p-dept' });
+  const notes = h('textarea', { id: 'as-p-notes', rows: 2 });
+  name.value = (p && p.name) || '';
+  email.value = (p && p.email) || '';
+  phone.value = (p && p.phone) || '';
+  notes.value = (p && p.notes) || '';
+  const buttons = [{ label: 'Cancel' }];
+  if (p && can('edit')) {
+    buttons.push({ label: p.archived ? 'Restore' : 'Archive', act: 'archive', run: function () {
+      return S.api.updatePerson(p.id, { archived: !p.archived }).then(done);
+    } });
+  }
+  buttons.push({ label: p ? 'Save' : 'Add', primary: true, act: 'save', run: function () {
+    const body = { name: name.value.trim(), email: email.value.trim(), phone: phone.value.trim(), department: dept.value, notes: notes.value.trim() };
+    return (p ? S.api.updatePerson(p.id, body) : S.api.createPerson(body)).then(function () { toast('Saved', 'ok'); done(); });
+  } });
+  dialog({
+    title: p ? p.name : 'Add a person', id: 'as-person-dlg',
+    body: h('div', { class: 'as-form' }, [field('Name *', name), field('Email', email), field('Phone', phone), field('Department', dept), field('Notes', notes)]),
+    buttons: buttons,
+  });
+}
+
+function viewPeople(main) {
+  const archived = h('input', { type: 'checkbox', id: 'as-people-archived' });
+  const actions = [h('label', { class: 'as-toggle' }, [archived, h('span', null, 'Archived too')])];
+  if (can('circulate')) actions.unshift(h('button', { type: 'button', class: 'primary', id: 'as-add-person', onclick: function () { personDialog(null, load); } }, 'Add a person'));
+  main.appendChild(head('People', 'Borrowers and assignees. A person may have a Fathom login or not.', null));
+  const host = h('div', { class: 'as-tablehost' });
+  main.appendChild(host);
+  const table = createTable(host, {
+    key: 'as-people', scope: 'org', caption: 'People', noun: { one: 'person', many: 'people' }, actions: actions, rows: [],
+    ids: { table: 'as-people' }, rowAttrs: function (p) { return { 'data-person': p.id }; },
+    columns: [
+      { key: 'name', header: 'Name' }, { key: 'email', header: 'Email' }, { key: 'phone', header: 'Phone', hideOnMobile: true },
+      { key: 'department', header: 'Department', filterable: true, value: function (p) { return S.labels.department[p.department] || p.department || ''; } },
+      { key: 'username', header: 'Login', hideOnMobile: true },
+      { key: 'archived', header: 'Archived', hidden: true, value: function (p) { return p.archived ? 'Archived' : ''; } },
+    ],
+    empty: 'No people yet.',
+    onRow: can('edit') ? function (p) { personDialog(p, load); } : null,
+  });
+  S.view = table;
+  function load() {
+    table.setLoading(true);
+    return S.api.people({ archived: archived.checked }).then(function (res) { table.setRows(list(res.people)); }, function (e) { table.setError(e, load); });
+  }
+  S.offs.push(on(archived, 'change', load));
+  return load();
+}
+
+// ------------------------------------------------------------ catalog
+
+const CATALOG_TABS = [
+  { key: 'categories', label: 'Categories' }, { key: 'departments', label: 'Departments' },
+  { key: 'vendors', label: 'Vendors' }, { key: 'manufacturers', label: 'Manufacturers' },
+];
+
+function viewCatalog(main, r) {
+  const tab = CATALOG_TABS.some(function (t) { return t.key === r.query.t; }) ? r.query.t : 'categories';
+  return S.api.shelfCatalog().then(function (cat) {
+    S.catalog = cat;
+    refreshLabels();
+    main.appendChild(head('Catalog', 'Categories, departments, vendors and manufacturers used by the asset register.', null));
+    main.appendChild(h('nav', { class: 'as-tabs', 'aria-label': 'Catalog sections' }, CATALOG_TABS.map(function (t) {
+      return h('a', { href: buildHash({ view: 'catalog', query: { t: t.key } }), class: 'as-tab' + (t.key === tab ? ' on' : ''), 'aria-current': t.key === tab ? 'page' : null, 'data-tab': t.key }, t.label);
+    })));
+    const host = h('div', { class: 'as-tablehost' });
+    main.appendChild(host);
+    if (tab === 'categories') {
+      S.view = createTable(host, {
+        key: 'as-categories', scope: 'org', caption: 'Categories', rows: list(cat.categories), noun: { one: 'category', many: 'categories' },
+        ids: { table: 'as-categories' }, pageSize: 100,
+        columns: [
+          { key: 'path', header: 'Category' }, { key: 'tag_prefix', header: 'Tag prefix' }, { key: 'tracking', header: 'Tracking', filterable: true },
+          { key: 'fields', header: 'Own fields', align: 'right', value: function (c) { return list(c.fields).length; } },
+          { key: 'retired', header: 'Retired', value: function (c) { return c.retired ? 'Retired' : ''; } },
+        ],
+      });
+      return;
+    }
+    const addBtn = can('edit') ? h('button', { type: 'button', class: 'primary', id: 'as-add-record', onclick: function () { recordDialog(tab); } }, 'Add') : null;
+    S.view = createTable(host, {
+      key: 'as-' + tab, scope: 'org', caption: CATALOG_TABS.filter(function (t) { return t.key === tab; })[0].label, rows: list(cat[tab]),
+      ids: { table: 'as-records' }, actions: addBtn ? [addBtn] : [],
+      columns: [
+        { key: 'name', header: 'Name' }, { key: 'id', header: 'Id', hideOnMobile: true },
+        { key: 'contact', header: 'Contact', hideOnMobile: true, value: function (x) { return [x.email, x.phone, x.website].filter(Boolean).join(' \u00B7 '); } },
+        { key: 'archived', header: 'Archived', value: function (x) { return x.archived ? 'Archived' : ''; } },
+      ],
+      empty: 'None yet.',
+    });
+  });
+}
+
+function recordDialog(kind) {
+  const name = h('input', { type: 'text', id: 'as-rec-name', autocomplete: 'off', required: true });
+  dialog({
+    title: 'Add to ' + kind, id: 'as-rec-dlg', body: field('Name', name),
+    buttons: [{ label: 'Cancel' }, { label: 'Add', primary: true, act: 'add', run: function () {
+      return S.api.createCatalogRecord(kind, { name: name.value.trim() }).then(function () { toast('Added', 'ok'); onHash(); });
+    } }],
+  });
+}
+
+// ------------------------------------------------------------ boot
+
+function noAccess(main, e) {
+  main.innerHTML = '';
+  main.appendChild(h('div', { class: 'as-card as-noaccess', id: 'as-noaccess' }, [
+    h('h1', { class: 'as-title' }, 'No inventory access'),
+    h('p', null, e && e.status === 403 ? 'Your account has no inventory role. Ask an administrator to give you one.' : errMsg(e)),
+  ]));
+}
+
+export function bootAssets() {
+  installErrorCapture();
+  applyTheme();
+  S.api = createApi({ base: appRoot() });
+  $('as-signout').addEventListener('click', function () {
+    S.api.logout().then(function () { location.href = appRoot() + 'login'; }, function () { location.href = appRoot() + 'login'; });
+  });
+  return S.api.session().then(function (s) {
+    S.session = s;
+    if (s.auth_enabled && !s.authenticated) {
+      location.href = appRoot() + 'login?next=' + encodeURIComponent(location.pathname + location.hash);
+      return null;
+    }
+    return loadShared().then(function () {
+      window.addEventListener('hashchange', onHash);
+      onHash();
+    });
+  }).catch(function (e) {
+    renderNav();
+    noAccess($('as-main'), e);
+    markRendered();
+  });
+}
+
+if (typeof document !== 'undefined' && document.body && document.body.hasAttribute('data-fathom-assets')) bootAssets();

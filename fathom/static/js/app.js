@@ -1970,6 +1970,7 @@ function userMenu() {
     if (A.role !== 'viewer') items.push({ label: 'New project\u2026', action: newProjectDialog });
     items.push({ sep: true });
   }
+  items.push({ label: 'Asset inventory', id: 'app-menu-assets', action: function () { location.href = appRoot() + 'assets'; } });
   const theme = readTheme();
   items.push({ label: 'Theme: ' + THEME_LABELS[theme] + ' \u25B8 ' + THEME_LABELS[nextTheme(theme)], id: 'app-menu-theme', action: function () { setTheme(nextTheme(readTheme())); } });
   items.push({ label: 'Make available offline', action: makeOffline });

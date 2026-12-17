@@ -27,6 +27,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   Server-side search, filters, sort and paging (`GET /api/v2/shelf/items`, gzip), with a 25k-asset
   performance test; the shelf now holds up to 50 000 items. A new single unit now gets an asset
   tag (pass `auto_tag: false` to skip), and setting lifecycle Disposed directly needs a manager.
+- **Asset inventory page** (FR-AIM-81): `/assets` with a dashboard, the server-paged asset list
+  (search, filters, bulk move and archive), an asset page (check-out and in, damage, disposal
+  request and decision, duplicate, history), people and catalog lists. Accounts with global role
+  `none` land there from `/`, `/shelf/<item>` links open the asset's page instead of a project's
+  shelf view, and `GET /api/v2/shelf/dashboard` serves the counts. The shared DataTable gains a
+  `remote` mode for server paging, and item filters accept `a|b`.
 
 ## 0.3.2
 

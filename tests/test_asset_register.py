@@ -7,6 +7,7 @@ from __future__ import annotations
 import gzip
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 
 try:
     from _helpers import basic, call, get_app, jbody, requires, temp_data_dir
@@ -196,6 +197,51 @@ class Query(unittest.TestCase):
                 self.assertEqual(json.loads(gzip.decompress(b))["total"], 4)
             st, _, b = call(app, "GET", "/api/v2/shelf/items?page=x", headers=ada)
             self.assertEqual(st, 400)
+            both = q("f.location=booth|van")
+            self.assertEqual(([i["name"] for i in both["items"]], both["all"]), (["FOH console", "Monitor console"], 4), "a|b matches either")
+            self.assertEqual(q("f.status=overdue|in_stock")["total"], 4)
+
+    def test_dashboard_counts(self):
+        app = get_app()
+        users = requires("users")
+        S = requires("shelf")
+        with temp_data_dir():
+            users.add_user("val", "val-password-1", role="none", inventory_role="volunteer")
+            val = dict(JSON_H, **basic("val", "val-password-1"))
+            S.set_locations([{"id": "hq", "name": "HQ"}])
+            soon = (datetime.now(timezone.utc) + timedelta(days=30)).strftime("%Y-%m-%d")
+            S.create_item({"name": "Projector", "category": "video", "warranty_until": soon})
+            S.create_item({"name": "Old projector", "category": "video", "warranty_until": "2001-01-01"})
+            S.create_item({"name": "Cable pool", "category": "cable", "quantity": 40})
+            lap = S.create_item({"name": "Laptop", "category": "computer"})
+            S.checkout(lap["id"], {"to": "Jordan", "due": "2020-01-01"})
+            mic = S.create_item({"name": "Mic", "category": "audio"})
+            S.report_damage(mic["id"], {})
+            S.request_disposal(S.create_item({"name": "Dead amp", "category": "audio"})["id"], {"method": "recycled"})
+            S.update_item(S.create_item({"name": "Gone", "category": "audio"})["id"], {"archived": True})
+            st, _, b = call(app, "GET", "/api/v2/shelf/dashboard", headers=val)
+            self.assertEqual(st, 200, b)
+            d = jbody(b)
+            self.assertEqual(d["counts"], {"assets": 6, "units": 45, "checked_out": 1, "overdue": 1, "disposal_requested": 1, "warranty_expiring": 1,
+                                           "damaged": 1, "archived": 1})
+            self.assertEqual(d["lifecycles"].get("in_repair"), 1)
+            self.assertEqual([(o["name"], o["to"], o["due"]) for o in d["overdue"]], [("Laptop", "Jordan", "2020-01-01")])
+            self.assertEqual((d["inventory_role"], d["projects"], [x["id"] for x in d["locations"]]), ("volunteer", False, ["hq"]))
+            st, _, b = call(app, "GET", "/api/v2/shelf/items?f.status=warranty_expiring", headers=val)
+            self.assertEqual([i["name"] for i in jbody(b)["items"]], ["Projector"])
+            users.add_user("nobody", "nobody-password-1", role="none")
+            st, _, _ = call(app, "GET", "/api/v2/shelf/dashboard", headers=dict(JSON_H, **basic("nobody", "nobody-password-1")))
+            self.assertEqual(st, 403)
+
+    def test_stable_link_opens_the_asset_page(self):
+        app = get_app()
+        users = requires("users")
+        S = requires("shelf")
+        with temp_data_dir():
+            users.add_user("val", "val-password-1", role="none", inventory_role="volunteer")
+            it = S.create_item({"name": "Mic", "category": "audio"})
+            st, h, _ = call(app, "GET", "/shelf/" + it["id"], headers=dict(basic("val", "val-password-1"), Accept="text/html"))
+            self.assertEqual((st, h["location"]), (302, "/assets#/assets/" + it["id"]))
 
 
 if __name__ == "__main__":
