@@ -1,0 +1,48 @@
+{
+  "id": "allen-heath-m-dl-dant128",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-DANT128",
+  "name": "dLive Dante 128x128 Card",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dante": true,
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Dante",
+      "dir": "io",
+      "medium": "dante",
+      "names": [
+        "Primary",
+        "Secondary"
+      ],
+      "channels": 128
+    },
+    {
+      "group": "Control Network",
+      "dir": "io",
+      "medium": "network"
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "dante_channels": {
+    "tx": 128,
+    "rx": 128
+  },
+  "tags": [
+    "option-card",
+    "dante",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40487771409937-M-DL-DANT64-M-DL-DANT128-Fitting-Note",
+  "notes": "128x128 Dante at 48 or 96 kHz, AES67 compatible. Primary / Secondary run redundant or switched (set in Dante Controller); the Control Network port carries Dante Controller traffic, not audio. The fitting note does not name the connectors. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-DANT128"
+}

@@ -1,0 +1,34 @@
+{
+  "id": "allen-heath-m-dl-waves3",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-WAVES3",
+  "name": "dLive Waves V3 Card",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "SoundGrid",
+      "dir": "io",
+      "medium": "network",
+      "connector": "etherCON",
+      "count": 3
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "tags": [
+    "option-card",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40488232359569-M-DL-WAVES3-fitting-note",
+  "notes": "128x128 Waves SoundGrid at 48 / 96 kHz for plugin servers, multitrack recording and distribution. The three SoundGrid ports are a built-in Gigabit switch, so up to three devices connect without an external switch. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-WAVES3"
+}

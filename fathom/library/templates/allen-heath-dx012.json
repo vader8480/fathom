@@ -1,0 +1,41 @@
+{
+  "id": "allen-heath-dx012",
+  "manufacturer": "Allen & Heath",
+  "model": "DX012",
+  "name": "DX012",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "ru": 1,
+  "width": "full",
+  "cost": null,
+  "currency": "USD",
+  "routing": "indexed",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 12
+    },
+    {
+      "group": "DX",
+      "dir": "io",
+      "medium": "snake",
+      "connector": "etherCON",
+      "names": [
+        "A",
+        "B"
+      ],
+      "channels": 32
+    }
+  ],
+  "tags": [
+    "stagebox",
+    "dx",
+    "dlive"
+  ],
+  "source_url": "https://www.allen-heath.com/hardware/everything-i-o/dx012/",
+  "notes": "DX expander (32x32, 96 kHz over Cat5e up to 100 m). DX A goes to the mixer (a MixRack / Surface DX socket, a DX Link card or a DX Hub); DX B is either the redundant second cable (dLive S Class, DX Link) or the cascade link to a second expander, which then patches as sockets 17-32. Output-only, 1U with integrated ears. Outputs 5-12 can be switched to stereo AES: 12 analogue, 8 analogue + 4 stereo AES, or 4 analogue + 8 stereo AES (up to 16 channels); modelled as 12 analogue outputs."
+}

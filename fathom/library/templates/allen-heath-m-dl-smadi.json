@@ -1,0 +1,53 @@
+{
+  "id": "allen-heath-m-dl-smadi",
+  "manufacturer": "Allen & Heath",
+  "model": "M-DL-SMADI",
+  "name": "dLive superMADI Card",
+  "kind": "converter",
+  "discipline": "audio",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Link In",
+      "dir": "in",
+      "medium": "madi",
+      "connector": "BNC",
+      "count": 4,
+      "channels": 64
+    },
+    {
+      "group": "Link Out",
+      "dir": "out",
+      "medium": "madi",
+      "connector": "BNC",
+      "count": 4,
+      "channels": 64
+    },
+    {
+      "group": "Link SFP",
+      "dir": "io",
+      "medium": "madi",
+      "connector": "SFP",
+      "count": 4,
+      "start": 5,
+      "channels": 64
+    },
+    {
+      "group": "Host I/O Port",
+      "dir": "io",
+      "medium": "other",
+      "channels": 128
+    }
+  ],
+  "tags": [
+    "option-card",
+    "madi",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40502416581905-M-DL-SMADI-fitting-note",
+  "notes": "128x128 MADI (AES10) at 48 / 96 kHz (SMux or HiSpeed). Links 1-4 are coaxial BNC (an In and an Out per link, up to 150 m to A&H gear), Links 5-8 are SFP cages for fibre modules (125 Mbit/s MADI; LC on the recommended Broadcom module). The 128 channels map to links in blocks of 32 with redundancy and rate per link pair; 64 channels per link is the 48 kHz figure. dLive I/O Port option card (also fits Avantis): add it as its own device and cable Host I/O Port to the MixRack or Surface I/O Port it is fitted in.",
+  "part_number": "M-DL-SMADI"
+}

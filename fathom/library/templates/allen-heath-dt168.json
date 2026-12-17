@@ -1,0 +1,51 @@
+{
+  "id": "allen-heath-dt168",
+  "manufacturer": "Allen & Heath",
+  "model": "DT168",
+  "name": "DT168",
+  "kind": "stage_io",
+  "brand": "allen-heath",
+  "cost": null,
+  "currency": "USD",
+  "dante": true,
+  "routing": "indexed",
+  "dmx_footprint": null,
+  "ports": [
+    {
+      "group": "Mic In",
+      "dir": "in",
+      "medium": "analog",
+      "connector": "XLR3F",
+      "count": 16
+    },
+    {
+      "group": "Line Out",
+      "dir": "out",
+      "medium": "analog",
+      "connector": "XLR3M",
+      "count": 8
+    },
+    {
+      "group": "Dante",
+      "dir": "io",
+      "medium": "dante",
+      "connector": "etherCON",
+      "names": [
+        "Primary",
+        "Secondary"
+      ],
+      "channels": 16
+    }
+  ],
+  "dante_channels": {
+    "tx": 16,
+    "rx": 8
+  },
+  "tags": [
+    "stagebox",
+    "dante",
+    "dlive"
+  ],
+  "source_url": "https://support.allen-heath.com/hc/en-gb/articles/40225664374289-DT168-Getting-Started-Guide",
+  "notes": "Dante I/O expander (96 / 48 kHz). Preamp gain, pad and 48 V are controlled from dLive through a dLive Dante card (M-DL-DANT64 / M-DL-DANT128); the iLive / GLD M-Dante card is not supported. Secondary is redundant or switched (daisy chain / second console), set in Dante Controller. Dante channel counts follow the socket counts. Portable stagebox; an optional AB1608-RK19 rack kit is available, so no RU is set."
+}
