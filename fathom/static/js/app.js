@@ -255,7 +255,8 @@ export function openDialog(o) {
       resolve(v);
     }
     function onKey(e) {
-      if (!host.contains(e.target) && e.target !== document.body) { /* still trap */ }
+      // Stacked dialogs (a picker over a drill-down): only the topmost handles Escape and Tab.
+      if (host.lastElementChild !== back) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); return; }
       if (e.key === 'Tab') {
         const f = Array.prototype.filter.call(box.querySelectorAll(FOCUSABLE), function (x) { return x.offsetParent !== null || x === document.activeElement; });
@@ -655,7 +656,7 @@ function makePickTemplate(getCtx) {
     }).then(function (id) {
       if (!id) return null;
       if (typeof id === 'object' && id.shelf) {
-        return import('./shelf-place.js').then(function (m) { return m.openPlaceDialog(ctx, id.shelf, { room: ctx.store && ctx.store.room }); }).then(function (dev) {
+        return import('./shelf-place.js').then(function (m) { return m.openPlaceDialog(ctx, id.shelf, { room: opts.room !== undefined ? opts.room : ctx.store && ctx.store.room }); }).then(function (dev) {
           if (dev && typeof ctx.select === 'function') ctx.select({ type: 'device', id: dev });
           return null;
         });

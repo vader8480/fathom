@@ -9,6 +9,7 @@ viewer role, and d/t/m layout without page horizontal scroll. Skips without Chro
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -535,6 +536,151 @@ class RoomSaveStarterUi(UiCase):
             pg.goto(SAVE_P + "main/rooms")
             pg.wait_for("document.querySelectorAll('.dt-root[data-table=rooms] tbody tr.dt-row').length >= 3")
             self.assertFalse(pg.js("!!document.querySelector('.dt-root[data-table=rooms] button.pr-save-starter')"))
+
+
+# ---------------------------------------------------------------- add device in room context (FR-ROOM-12)
+
+ADD_P = "#/roomadd-ui/"
+PICK = "allen-heath-dlive-dm32"
+HL_ROW = "(function (k) { var r = document.querySelector('.dt-root[data-table=\"' + k + '\"] tr.dt-row.dt-hl'); return r ? r.dataset.id : null; })(%s)"
+
+
+class RoomAddDeviceUi(UiCase):
+    """**Add device** without leaving the room (FR-ROOM-12): the Devices tab toolbar, the devices drill-down
+    dialog (stays open, refreshes in place, Escape in the picker leaves it open) and the Rooms landing row,
+    each through the Devices view's Add gear picker with the room pre-filled; viewers see none of them. Runs on
+    its own ``roomadd-ui`` copy of campus-demo."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super(RoomAddDeviceUi, cls).setUpClass()
+        req = urllib.request.Request(cls.base + "/api/v2/projects", method="POST",
+                                     data=json.dumps({"name": "roomadd-ui", "template": "campus-demo"}).encode(),
+                                     headers={"Content-Type": "application/json", "X-Fathom": "1"})
+        with urllib.request.urlopen(req) as r:
+            assert r.status == 201, r.status
+
+    def doc(self):
+        raw = json.loads(urllib.request.urlopen(self.base + "/api/v2/projects/roomadd-ui").read().decode())
+        return raw.get("doc", raw)
+
+    def pick_template(self, pg) -> None:
+        """In the Add gear dialog: the Library tab, search, pick the dLive DM32."""
+        pg.wait_for("!!document.querySelector('.app-dialog .pf-root')")
+        pg.js("(function () { var t = Array.prototype.filter.call(document.querySelectorAll('.app-dialog .pf-tab'), function (b) { return b.textContent === 'Library'; })[0];"
+              " if (t) t.click(); })()")
+        pg.js("(function (i) { i.value = 'dLive DM32'; i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector(\"input[aria-label='Search templates']\"))")
+        pg.wait_for("!!document.querySelector('li[data-pick=\"%s\"]')" % PICK, 20)
+        pg.click("li[data-pick=\"%s\"]" % PICK)
+
+    def wait_saved(self, dev_id: str, room: str) -> dict:
+        for _ in range(150):
+            dev = [d for d in self.doc().get("devices", []) if d["id"] == dev_id]
+            if dev:
+                self.assertEqual(dev[0].get("room"), room)
+                self.assertEqual(dev[0].get("template"), PICK)
+                return dev[0]
+            time.sleep(0.1)
+        self.fail("device %s was not saved" % dev_id)
+
+    def test_devices_tab_adds_highlights_and_opens_the_device(self):
+        with self.open(ADD_P + "chapel/rooms/chapel/devices", "d") as pg:
+            self.assertEqual(pg.smoke["errors"], [])
+            pg.wait_for("!!document.querySelector('.pr-panel[data-tab=devices] .dt-actions button.pr-add-device')")
+            before = pg.js(ROW_IDS % "room.devices")
+            count = pg.js("document.querySelector('.eh-tab[data-tab=devices] .eh-count').textContent")
+            self.assertEqual(int(count), len(before))
+            self.assertEqual(pg.js("[].map.call(document.querySelectorAll('.pr-panel .dt-actions button'), function (b) { return b.dataset.action; })"),
+                             ["add-device", "bulk-add"])
+            pg.shot("room-add-device-tab-d")
+            pg.click(".pr-panel .dt-actions button.pr-add-device")
+            self.pick_template(pg)
+            pg.wait_for("!document.querySelector('.app-dialog')", 20)
+            pg.wait_for("document.querySelectorAll('.dt-root[data-table=\"room.devices\"] tbody tr.dt-row').length === %d" % (len(before) + 1))
+            new_id = pg.wait_for(HL_ROW % json.dumps("room.devices"))
+            self.assertNotIn(new_id, before)
+            self.assertEqual(pg.js("document.querySelector('.eh-tab[data-tab=devices] .eh-count').textContent"), str(len(before) + 1))
+            pg.wait_for("location.hash.indexOf('sel=device:%s') > 0" % new_id)
+            pg.wait_for(DRAWER_OPEN)
+            self.assertTrue(pg.hash.startswith(ADD_P + "chapel/rooms/chapel/devices"), pg.hash)
+            pg.shot("room-add-device-tab-after-d")
+            self.assertEqual(pg.smoke["errors"], [])
+            self.wait_saved(new_id, "chapel")
+
+    def test_drill_dialog_stays_open_and_refreshes_in_place(self):
+        with self.open(ADD_P + "broadcast/rooms/broadcast/overview", "d") as pg:
+            self.assertEqual(pg.smoke["errors"], [])
+            pg.wait_for("!!document.querySelector('.pr-card[data-card=devices] .pr-card-main')")
+            n = int(pg.js("document.querySelector('.pr-card[data-card=devices] .pr-card-n').textContent"))
+            pg.click(".pr-card[data-card=devices] .pr-card-main")
+            pg.wait_for("!!document.querySelector('.app-dialog.dt-dialog .dt-actions button.pr-add-device')")
+            self.assertEqual(pg.js("document.querySelector('.app-dialog.dt-dialog h2').textContent"), "%d devices \u00b7 Broadcast Suite" % n)
+            pg.shot("room-add-device-dialog-d")
+            # Escape in the stacked picker closes only the picker.
+            pg.click(".app-dialog.dt-dialog .dt-actions button.pr-add-device")
+            pg.wait_for("document.querySelectorAll('.app-dialog').length === 2")
+            pg.wait_for("!!document.querySelector('.app-dialog .pf-root')")
+            pg.press("Escape")
+            pg.wait_for("document.querySelectorAll('.app-dialog').length === 1")
+            self.assertTrue(pg.js("!!document.querySelector('.app-dialog.dt-dialog')"), "the drill-down stays open")
+            pg.click(".app-dialog.dt-dialog .dt-actions button.pr-add-device")
+            self.pick_template(pg)
+            pg.wait_for("document.querySelectorAll('.app-dialog').length === 1 && !document.querySelector('.app-dialog .pf-root')", 20)
+            pg.wait_for("document.querySelector('.app-dialog.dt-dialog h2').textContent === %s" % json.dumps("%d devices \u00b7 Broadcast Suite" % (n + 1)))
+            pg.wait_for("/ of %d$/.test(document.querySelector('.app-dialog.dt-dialog .dt-range').textContent)" % (n + 1))
+            new_id = pg.wait_for("(function () { var r = document.querySelector('.app-dialog.dt-dialog tr.dt-row.dt-hl'); return r ? r.dataset.id : null; })()")
+            pg.shot("room-add-device-dialog-after-d")
+            # The overview card behind it follows too; a row pick still closes the dialog and opens the drawer.
+            pg.wait_for("document.querySelector('.pr-card[data-card=devices] .pr-card-n').textContent === '%d'" % (n + 1))
+            pg.click(".app-dialog.dt-dialog tr.dt-row[data-id='%s'] td" % new_id)
+            pg.wait_for("!document.querySelector('.app-dialog')")
+            pg.wait_for("location.hash.indexOf('sel=device:%s') > 0" % new_id)
+            pg.wait_for(DRAWER_OPEN)
+            self.assertEqual(pg.smoke["errors"], [])
+            self.wait_saved(new_id, "broadcast")
+
+    def test_landing_row_adds_and_opens_the_room_devices_tab(self):
+        with self.open(ADD_P + "main/rooms", "d") as pg:
+            self.assertEqual(pg.smoke["errors"], [])
+            pg.wait_for("document.querySelectorAll('.dt-root[data-table=rooms] tbody tr.dt-row').length === 3")
+            self.assertEqual(pg.js("document.querySelectorAll('.dt-root[data-table=rooms] button.pr-add-device').length"), 3)
+            self.assertEqual(pg.js("[].map.call(document.querySelectorAll('.dt-root[data-table=rooms] tr[data-id=chapel] td[data-col=actions] button'), function (b) { return b.dataset.action; })"),
+                             ["add-device", "save-starter"])
+            pg.shot("rooms-landing-add-device-d")
+            pg.click(".dt-root[data-table=rooms] tr[data-id=chapel] button.pr-add-device")
+            pg.wait_for("!!document.querySelector('.app-dialog .pf-root')")
+            self.assertEqual(pg.hash, ADD_P + "main/rooms", "the row button does not navigate")
+            self.pick_template(pg)
+            pg.wait_for("location.hash.indexOf('/rooms/chapel/devices') > 0", 20)
+            new_id = pg.wait_for(HL_ROW % json.dumps("room.devices"))
+            self.assertIn("sel=device:" + new_id, pg.hash)
+            pg.wait_for(DRAWER_OPEN)
+            pg.wait_for("document.getElementById('app-room').value === 'chapel'")
+            self.assertEqual(pg.smoke["errors"], [])
+            self.wait_saved(new_id, "chapel")
+
+    def test_phone_targets_and_viewer_has_no_add(self):
+        with self.open(ADD_P + "main/rooms/main/devices", "m") as pg:
+            pg.wait_for("!!document.querySelector('.pr-panel .dt-actions button.pr-add-device')")
+            self.assertLessEqual(pg.page_hscroll(), 0)
+            for t in pg.js(TARGETS % json.dumps(".pr-panel .dt-actions button")):
+                self.assertGreaterEqual(min(t["w"], t["h"]), 44, t)
+            pg.shot("room-add-device-tab-m")
+        raw = json.loads(urllib.request.urlopen(self.base + "/api/v2/projects/roomadd-ui").read().decode())
+        raw["role"] = "viewer"
+        with self.open(ADD_P + "main/rooms/main/devices", "d", intercepts=[("/api/v2/projects/roomadd-ui", 200, raw, "GET")]) as pg:
+            pg.wait_for("document.querySelectorAll('.dt-root[data-table=\"room.devices\"] tbody tr.dt-row').length > 0")
+            self.assertFalse(pg.js("!!document.querySelector('button.pr-add-device, button.pr-bulk-add')"))
+            pg.goto(ADD_P + "main/rooms/main/overview")
+            pg.wait_for("!!document.querySelector('.pr-card[data-card=devices] .pr-card-main')")
+            pg.click(".pr-card[data-card=devices] .pr-card-main")
+            pg.wait_for("!!document.querySelector('.app-dialog.dt-dialog .dt-root')")
+            self.assertFalse(pg.js("!!document.querySelector('.app-dialog button.pr-add-device')"))
+            pg.press("Escape")
+            pg.goto(ADD_P + "main/rooms")
+            pg.wait_for("document.querySelectorAll('.dt-root[data-table=rooms] tbody tr.dt-row').length === 3")
+            self.assertFalse(pg.js("!!document.querySelector('.dt-root[data-table=rooms] button.pr-add-device')"))
+            self.assertFalse(pg.js("!!document.querySelector('.dt-root[data-table=rooms] th[data-col=actions]')"))
 
 
 if __name__ == "__main__":  # pragma: no cover
