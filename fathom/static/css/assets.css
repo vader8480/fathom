@@ -172,3 +172,14 @@
 @media (pointer: coarse) {
   .as-pick-row input[type=text], #as-settings input, #as-settings select { min-height: 44px; }
 }
+
+/* Maintenance tab (FR-AIM-50) */
+.as-mt-sum { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.as-mt-damage { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-color: var(--warn); }
+.as-mt-damage p { margin: 0; }
+.as-mt-lamp { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+#as-mt-dlg .as-toggle { margin-top: 10px; white-space: normal; }
+.as-row-acts { display: inline-flex; gap: 4px; }
+@media (pointer: coarse) {
+  .as-row-acts button { min-height: 44px; }
+}

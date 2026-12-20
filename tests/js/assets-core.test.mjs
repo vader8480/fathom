@@ -8,6 +8,7 @@ import {
   codeFromScan, labelsUrl, quickActions,
   importMapping, importSummary, importDetail, exportUrl, VIEWS,
   slugKey, categoryBody, modelChoices, picklistBody, settingsPatch, tagPreview, PICKLIST_NAMES,
+  maintenanceBody, maintenanceSummary, ASSET_TABS,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -96,6 +97,9 @@ test('item actions follow capabilities and state', () => {
   assert.equal(itemActions({ lifecycle: 'disposed' }, tech).checkout, false);
   assert.equal(itemActions({ archived: true }, tech).restore, true);
   assert.equal(itemActions({ archived: true }, tech).edit, false);
+  assert.equal(itemActions({ lifecycle: 'in_repair' }, tech).repair, true);
+  assert.equal(itemActions({ condition: 'broken' }, vol).repair, false, 'logging a repair needs edit');
+  assert.equal(itemActions({}, tech).repair, false);
 });
 
 test('money formats numbers only', () => {
@@ -293,4 +297,32 @@ test('tagPreview pads and joins like the server', () => {
   assert.equal(tagPreview({ pad: 5, separator: '-' }, 'AV', 42), 'AV-00042');
   assert.equal(tagPreview({ pad: 3, separator: '' }, 'LX', 7), 'LX007');
   assert.equal(tagPreview({}, 'IT'), 'IT-00001');
+});
+
+test('maintenance form body: new records, corrections and validation', () => {
+  const form = { date: '2026-12-01', type: 'repair', description: ' Fan replaced ', performed_by: 'Bench', downtime_days: '3', cost: '42.50', vendor_id: '' };
+  assert.deepEqual(maintenanceBody(form, null).body,
+    { date: '2026-12-01', type: 'repair', description: 'Fan replaced', downtime_days: 3, cost: 42.5, performed_by: { text: 'Bench' } });
+  assert.equal(maintenanceBody(Object.assign({}, form, { type: '' })).field, 'type');
+  assert.equal(maintenanceBody(Object.assign({}, form, { description: ' ' })).field, 'description');
+  assert.equal(maintenanceBody(Object.assign({}, form, { cost: '4,2' })).field, 'cost');
+  assert.equal(maintenanceBody(Object.assign({}, form, { downtime_days: '1.5' })).field, 'downtime_days');
+  assert.equal(maintenanceBody(Object.assign({}, form, { date: '12/01/2026' })).field, 'date');
+  const prev = { id: 'mt-aaaaaaaa', date: '2026-12-01', type: 'repair', description: 'Fan replaced', downtime_days: 3, cost: 42.5, vendor: 'Bench Co',
+    performed_by: { text: 'Bench' } };
+  const same = Object.assign({}, form, { vendor: 'Bench Co' });
+  assert.equal(maintenanceBody(same, prev).error, 'Nothing changed.');
+  assert.deepEqual(maintenanceBody(Object.assign({}, same, { cost: '', performed_by: '' }), prev).body,
+    { cost: null, performed_by: null, supersedes: 'mt-aaaaaaaa' });
+  assert.deepEqual(maintenanceBody(Object.assign({}, same, { description: 'Fan and filter' }), prev).body,
+    { description: 'Fan and filter', supersedes: 'mt-aaaaaaaa' });
+});
+
+test('maintenance summary and the Maintenance tab route', () => {
+  assert.equal(maintenanceSummary({ count: 3, downtime_days: 13, cost: 140.5 }, 'USD'), '3 records \u00B7 13 days down \u00B7 $140.50');
+  assert.equal(maintenanceSummary({ count: 1, downtime_days: 0 }, ''), '1 record');
+  assert.equal(maintenanceSummary(null), '0 records');
+  assert.ok(ASSET_TABS.some((t) => t.key === 'maintenance'));
+  assert.equal(parseHash('#/assets/it-abcdefgh/maintenance').tab, 'maintenance');
+  assert.equal(buildHash({ view: 'assets', id: 'it-abcdefgh', tab: 'maintenance' }), '#/assets/it-abcdefgh/maintenance');
 });

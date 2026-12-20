@@ -240,6 +240,20 @@ def _components() -> Dict[str, Any]:
         "ShelfCheckin": {"type": "object", "properties": {
             "location": {"type": "string"}, "condition": {"type": "string"}, "note": {"type": "string", "maxLength": 500},
             "damaged": {"type": "boolean", "description": "return it Damaged and In repair; needs a note"}}},
+        "MaintenanceRecord": {"type": "object", "description": "a new record needs type and description; a correction sends supersedes and the changed keys", "properties": {
+            "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "default today"},
+            "type": {"type": "string", "description": "maintenance_type picklist id"}, "description": {"type": "string", "maxLength": 2000},
+            "vendor_id": {"type": "string"}, "vendor": {"type": "string", "maxLength": 120}, "cost": {"type": "number", "minimum": 0},
+            "downtime_days": {"type": "integer", "minimum": 0, "maximum": 3650},
+            "performed_by": {"type": "object", "properties": {"person": {"type": "string"}, "text": {"type": "string", "maxLength": 120}}},
+            "supersedes": {"type": "string", "description": "the record version this one corrects or voids"},
+            "void": {"type": "boolean", "description": "with supersedes: void the record (a lamp issue is reversed)"},
+            "reason": {"type": "string", "maxLength": 500},
+            "issue_lamp": {"type": "boolean", "default": True, "description": "lamp_change: issue the linked lamp stock item"},
+            "reset_hours": {"type": "boolean", "default": True, "description": "lamp_change: set specs.lamp_hours to 0"},
+            "lamp": {"type": "object", "properties": {"location": {"type": "string"}, "qty": {"type": "integer", "minimum": 1, "maximum": 100}}},
+            "back_in_service": {"type": "boolean", "description": "an asset in repair goes back to In stock; a damaged one to condition (default good)"},
+            "condition": {"type": "string"}}},
         "ShelfLocations": {"type": "object", "required": ["locations"], "properties": {"locations": {"type": "array", "items": {
             "type": "object", "required": ["id", "name"], "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},

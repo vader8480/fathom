@@ -331,7 +331,7 @@ def _ref(raw: Dict[str, Any]) -> Dict[str, str]:
         return {}
     if not isinstance(r, dict):
         raise InventoryError(400, "ref must be an object", "bad_type", {"field": "ref"})
-    return {k: text_value(r, k, 120, field="ref." + k) for k in ("po", "event") if text_value(r, k, 120, field="ref." + k)}
+    return {k: text_value(r, k, 120, field="ref." + k) for k in ("po", "event", "maintenance") if text_value(r, k, 120, field="ref." + k)}
 
 
 def _issued_to(raw: Dict[str, Any]) -> Dict[str, str]:

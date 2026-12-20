@@ -11,6 +11,14 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   built-in values can be renamed but not retired), and Catalog › **Settings** edits the asset tag
   format with a preview, the default loan and overdue grace days, the currency and the tracking
   threshold. Both were API-only in 0.4.0; non-admins see them read-only.
+- **Maintenance records** (FR-AIM-50, 52): the asset page's **Maintenance** tab logs repairs,
+  inspections, lamp changes, firmware updates and the like with date, who did it, downtime, cost and
+  vendor (`<data>/inventory/maintenance.jsonl`, append-only: corrections and voids add lines), with
+  per-asset totals. After a damaged check-in or damage report the asset page offers **Log repair**,
+  prefilled with the damage note, which can put the asset back in service.
+- **Lamp change** (FR-AIM-46): logging a lamp change on a fixture linked to a lamp stock item takes
+  one lamp from stock (the ledger line names the record) and resets the lamp hours; voiding the
+  record puts the lamp back.
 
 ## 0.4.0
 

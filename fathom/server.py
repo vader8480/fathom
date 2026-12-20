@@ -1813,6 +1813,40 @@ def r_shelf_history(req: Request) -> Response:
     return Response.json({"item": req.params["item"], "events": _inv_redact_events(req, item_history(req.params["item"], req.role_for, limit=max(1, min(limit, 500))))})
 
 
+def _maint_redact(req: "Request", out: Dict[str, Any]) -> Dict[str, Any]:
+    from .inventory_access import can
+    from .maintenance import FINANCIAL_KEYS
+
+    if can(req.inv_role, "financial"):
+        return out
+    out = dict(out, records=[{k: v for k, v in r.items() if k not in FINANCIAL_KEYS} for r in out["records"]])
+    out["totals"] = {k: v for k, v in out["totals"].items() if k != "cost"}
+    return out
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/maintenance", role="inv:view",
+       summary="An asset's maintenance records (latest version of each), totals and an open damage report", tags=["shelf"])
+def r_shelf_maintenance(req: Request) -> Response:
+    from .maintenance import view
+
+    return Response.json(_maint_redact(req, view(req.params["item"])))
+
+
+@route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/maintenance", role="inv:edit",
+       summary="Log a maintenance record; supersedes corrects one, supersedes + void voids it; a lamp change issues the lamp",
+       tags=["shelf"], body="MaintenanceRecord")
+def r_shelf_maintenance_add(req: Request) -> Response:
+    from .inventory_access import can
+    from .maintenance import FINANCIAL_KEYS, add, view
+
+    body = req.json()
+    if not can(req.inv_role, "financial") and any(body.get(k) not in (None, "") for k in FINANCIAL_KEYS):
+        raise ApiError(403, "needs the inventory financial permission to record a cost or vendor", "forbidden")
+    rec = add(req.params["item"], body, author=req.username)
+    return Response.json(dict(_maint_redact(req, view(req.params["item"])), record=rec if can(req.inv_role, "financial")
+                              else {k: v for k, v in rec.items() if k not in FINANCIAL_KEYS}), 201)
+
+
 @route("PUT", "/api/v2/shelf/locations", role="inv:edit", summary="Replace the shelf's location tree", tags=["shelf"], body="ShelfLocations")
 def r_shelf_locations(req: Request) -> Response:
     from .inventory_store import lock

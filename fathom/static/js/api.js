@@ -217,6 +217,8 @@ export function createApi(opts) {
     checkoutShelfItem: function (id, body) { return send('POST', 'api/v2/shelf/items/' + enc(id) + '/checkout', body); },
     checkinShelfItem: function (id, body) { return send('POST', 'api/v2/shelf/items/' + enc(id) + '/checkin', body || {}); },
     shelfHistory: function (id) { return get('api/v2/shelf/items/' + enc(id) + '/history'); },
+    shelfMaintenance: function (id) { return get('api/v2/shelf/items/' + enc(id) + '/maintenance'); },
+    logMaintenance: function (id, body) { return send('POST', 'api/v2/shelf/items/' + enc(id) + '/maintenance', body); },
     shelfItems: function (params) { return get('api/v2/shelf/items', params || {}); },
     shelfDashboard: function () { return get('api/v2/shelf/dashboard'); },
     shelfCatalog: function () { return get('api/v2/shelf/catalog'); },
