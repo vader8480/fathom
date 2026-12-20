@@ -9,6 +9,7 @@ import {
   VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
   RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays, FIELD_TYPES, categoryBody, modelChoices,
+  PICKLIST_NAMES, picklistBody, settingsPatch, tagPreview,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
@@ -959,6 +960,7 @@ function viewPeople(main) {
 const CATALOG_TABS = [
   { key: 'categories', label: 'Categories' }, { key: 'departments', label: 'Departments' },
   { key: 'vendors', label: 'Vendors' }, { key: 'manufacturers', label: 'Manufacturers' },
+  { key: 'picklists', label: 'Picklists' }, { key: 'settings', label: 'Settings' },
 ];
 
 function viewCatalog(main, r) {
@@ -966,10 +968,12 @@ function viewCatalog(main, r) {
   return S.api.shelfCatalog().then(function (cat) {
     S.catalog = cat;
     refreshLabels();
-    main.appendChild(head('Catalog', 'Categories, departments, vendors and manufacturers used by the asset register.', null));
+    main.appendChild(head('Catalog', 'Categories, records, picklists and settings used by the asset register.', null));
     main.appendChild(h('nav', { class: 'as-tabs', 'aria-label': 'Catalog sections' }, CATALOG_TABS.map(function (t) {
       return h('a', { href: buildHash({ view: 'catalog', query: { t: t.key } }), class: 'as-tab' + (t.key === tab ? ' on' : ''), 'aria-current': t.key === tab ? 'page' : null, 'data-tab': t.key }, t.label);
     })));
+    if (tab === 'picklists') { picklistEditor(main, cat, r.query.p); return; }
+    if (tab === 'settings') { settingsForm(main, cat); return; }
     const host = h('div', { class: 'as-tablehost' });
     main.appendChild(host);
     if (tab === 'categories') {
@@ -1000,6 +1004,111 @@ function viewCatalog(main, r) {
       empty: 'None yet.',
     });
   });
+}
+
+// Picklist values: relabel, add (extensible lists) and retire; system values carry behaviour and stay.
+function picklistEditor(main, cat, wanted) {
+  const name = PICKLIST_NAMES.some(function (p) { return p.key === wanted; }) ? wanted : PICKLIST_NAMES[0].key;
+  const cur = (cat.picklists || {})[name] || { values: [] };
+  const admin = can('configure');
+  const pick = select(PICKLIST_NAMES.map(function (p) { return { value: p.key, label: p.label }; }), name, { id: 'as-pick-name' });
+  S.offs.push(on(pick, 'change', function () { navigate({ view: 'catalog', query: { t: 'picklists', p: pick.value } }, true); }));
+  const rowsEl = h('div', { class: 'as-pick-rows', id: 'as-pick-values', role: 'list' });
+  const msg = h('p', { class: 'as-muted', id: 'as-pick-msg', role: 'status' });
+  function addRow(v) {
+    const label = h('input', { type: 'text', 'data-f': 'label', maxlength: 60, value: v ? v.label : '', disabled: !admin, 'aria-label': 'Label' });
+    const retired = h('input', { type: 'checkbox', 'data-f': 'retired', disabled: !admin || !!(v && v.system) });
+    retired.checked = !!(v && v.retired);
+    const row = h('div', { class: 'as-pick-row', role: 'listitem', 'data-id': v ? v.id : '' }, [
+      label,
+      h('span', { class: 'as-pick-id as-muted' }, v ? v.id : 'new'),
+      v && v.system ? h('span', { class: 'as-chip', title: 'Fathom relies on this value; it can be renamed but not retired.' }, 'Built in')
+        : h('label', { class: 'as-toggle' }, [retired, h('span', null, 'Retired')]),
+    ]);
+    rowsEl.appendChild(row);
+    return label;
+  }
+  list(cur.values).forEach(addRow);
+  const buttons = [];
+  if (admin && cur.extensible) {
+    buttons.push(h('button', { type: 'button', id: 'as-pick-add', onclick: function () { addRow(null).focus(); } }, 'Add value'));
+  }
+  if (admin) {
+    buttons.push(h('button', { type: 'button', class: 'primary', id: 'as-pick-save', onclick: function (ev) {
+      const rows = Array.prototype.map.call(rowsEl.querySelectorAll('.as-pick-row'), function (row) {
+        return { id: row.getAttribute('data-id'), label: row.querySelector('[data-f=label]').value,
+          retired: !!(row.querySelector('[data-f=retired]') && row.querySelector('[data-f=retired]').checked) };
+      });
+      const res = picklistBody(cur, rows);
+      if (res.error) { msg.textContent = res.error; return; }
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      S.api.setPicklist(name, res.body).then(function () {
+        toast('Saved', 'ok');
+        return loadShared().then(onHash);
+      }, function (e) { msg.textContent = (e && e.message) || 'Could not save.'; btn.disabled = false; });
+    } }, 'Save'));
+  }
+  main.appendChild(h('section', { class: 'as-card as-pick', id: 'as-picklists' }, [
+    field('List', pick),
+    h('p', { class: 'as-muted' }, cur.extensible ? 'Rename values, add new ones or retire those you no longer use. Retired values stay on existing records.'
+      : 'This list has fixed values that Fathom relies on; you can rename them.'),
+    rowsEl, msg, h('div', { class: 'as-imp-actions' }, buttons),
+  ]));
+}
+
+function settingsForm(main, cat) {
+  const cur = cat.settings || {};
+  const tags = cur.tags || {};
+  const admin = can('configure');
+  function num(id, value, min, max) { return h('input', { type: 'number', id: id, min: min, max: max, step: 1, value: value, disabled: !admin, inputmode: 'numeric' }); }
+  const pad = num('as-set-pad', tags.pad, 3, 8);
+  const sep = select([{ value: '-', label: 'Dash (AV-00001)' }, { value: '.', label: 'Dot (AV.00001)' }, { value: '', label: 'None (AV00001)' }],
+    tags.separator === undefined ? '-' : tags.separator, { id: 'as-set-sep', disabled: !admin });
+  const auto = h('input', { type: 'checkbox', id: 'as-set-auto', disabled: !admin });
+  auto.checked = tags.auto !== false;
+  const threshold = h('input', { type: 'number', id: 'as-set-threshold', min: 0, step: 'any', value: cur.serialize_threshold, disabled: !admin, inputmode: 'decimal' });
+  const currency = h('input', { type: 'text', id: 'as-set-currency', maxlength: 3, value: cur.currency || 'USD', disabled: !admin, autocomplete: 'off', style: 'text-transform: uppercase' });
+  const checkout = num('as-set-checkout', cur.checkout_days, 1, 365);
+  const grace = num('as-set-grace', cur.overdue_grace_days, 0, 90);
+  const preview = h('span', { class: 'as-muted', id: 'as-set-preview' });
+  const msg = h('p', { class: 'as-muted', id: 'as-set-msg', role: 'status' });
+  function values() {
+    return { pad: pad.value, separator: sep.value, auto: auto.checked, serialize_threshold: threshold.value, currency: currency.value,
+      checkout_days: checkout.value, overdue_grace_days: grace.value };
+  }
+  function showPreview() { preview.textContent = 'Next tag looks like ' + tagPreview({ pad: Number(pad.value) || tags.pad, separator: sep.value }, 'AV', 42); }
+  [pad, sep].forEach(function (el) { S.offs.push(on(el, 'input', showPreview)); S.offs.push(on(el, 'change', showPreview)); });
+  showPreview();
+  const save = admin ? h('button', { type: 'button', class: 'primary', id: 'as-set-save', onclick: function (ev) {
+    const res = settingsPatch(cur, values());
+    if (res.error) { msg.textContent = res.error; return; }
+    if (!Object.keys(res.patch).length) { msg.textContent = 'Nothing changed.'; return; }
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    S.api.updateInventorySettings(res.patch).then(function () {
+      toast('Settings saved', 'ok');
+      return loadShared().then(onHash);
+    }, function (e) { msg.textContent = (e && e.message) || 'Could not save.'; btn.disabled = false; });
+  } }, 'Save settings') : null;
+  main.appendChild(h('section', { class: 'as-card', id: 'as-settings' }, [
+    h('h2', { class: 'as-h2' }, 'Asset tags'),
+    h('div', { class: 'as-form' }, [
+      field('Digits', pad, 'Zero-padded sequence length, 3 to 8.'), field('Separator', sep),
+      h('label', { class: 'as-toggle as-wide' }, [auto, h('span', null, 'New assets get the next tag automatically')]), preview,
+    ]),
+    h('h2', { class: 'as-h2' }, 'Check-out'),
+    h('div', { class: 'as-form' }, [
+      field('Default loan (days)', checkout, 'The due date offered when checking an item out.'),
+      field('Overdue grace (days)', grace, 'Days after the due date before a loan counts as overdue.'),
+    ]),
+    h('h2', { class: 'as-h2' }, 'Money'),
+    h('div', { class: 'as-form' }, [
+      field('Currency', currency, 'A 3-letter code such as USD.'),
+      field('Track individually from', threshold, 'Guidance shown when adding models: items costing at least this much are usually tracked as assets rather than stock.'),
+    ]),
+    msg, save ? h('div', { class: 'as-imp-actions' }, [save]) : h('p', { class: 'as-muted' }, 'Only inventory admins can change these settings.'),
+  ]));
 }
 
 function recordDialog(kind) {

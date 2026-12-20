@@ -555,3 +555,88 @@ export function modelChoices(templates) {
   rows.forEach(function (r) { if (seen[r.label] > 1) r.label += ' (' + r.id + ')'; });
   return rows.sort(function (a, b) { return a.label.localeCompare(b.label); });
 }
+
+export const PICKLIST_NAMES = [
+  { key: 'lifecycle', label: 'Status (lifecycle)' }, { key: 'condition', label: 'Condition' },
+  { key: 'funding_source', label: 'Funding source' }, { key: 'disposal_method', label: 'Disposal method' },
+  { key: 'maintenance_type', label: 'Maintenance type' }, { key: 'unit_of_measure', label: 'Unit of measure' },
+];
+
+// The PUT body for a picklist editor. `cur` is the stored list ({values, extensible}); `rows` are the
+// editor's rows ({id, label, retired}, id empty for a new value). Stored ids are kept (values are
+// retired, never removed); a new value's id comes from its label.
+export function picklistBody(cur, rows) {
+  const stored = (cur && cur.values) || [];
+  const out = [];
+  const ids = {};
+  stored.forEach(function (v) { ids[v.id] = true; });
+  for (let i = 0; i < (rows || []).length; i++) {
+    const r = rows[i] || {};
+    const label = str(r.label).trim();
+    let id = str(r.id);
+    if (!id) {
+      if (!label) continue;
+      if (!(cur && cur.extensible)) return { error: 'This list has fixed values; you can only rename them.' };
+      id = slugKey(label, 32).replace(/^f_/, 'v_');
+      if (!id) return { error: '\u201C' + label + '\u201D needs letters or digits.' };
+      if (ids[id]) return { error: 'There is already a value like \u201C' + label + '\u201D.' };
+      ids[id] = true;
+    } else if (!label) {
+      return { error: 'Every value needs a label.' };
+    }
+    const ent = { id: id, label: label };
+    if (r.retired) ent.retired = true;
+    out.push(ent);
+  }
+  const kept = {};
+  out.forEach(function (v) { kept[v.id] = true; });
+  const lost = stored.filter(function (v) { return !kept[v.id]; });
+  if (lost.length) return { error: 'Values cannot be removed; retire them instead.' };
+  if (!out.some(function (v) { return !v.retired; })) return { error: 'Keep at least one value in use.' };
+  return { body: { values: out } };
+}
+
+function intIn(v, lo, hi) {
+  const s = str(v).trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n >= lo && n <= hi ? n : null;
+}
+
+// PATCH body with only the changed settings; {error} names the field to fix.
+export function settingsPatch(cur, form) {
+  const c = cur || {};
+  const ct = c.tags || {};
+  const f = form || {};
+  const patch = {};
+  const tags = {};
+  const pad = intIn(f.pad, 3, 8);
+  if (pad === null) return { error: 'Tag digits must be 3 to 8.', field: 'pad' };
+  if (pad !== ct.pad) tags.pad = pad;
+  const sep = str(f.separator);
+  if (['-', '.', ''].indexOf(sep) < 0) return { error: 'Pick a tag separator.', field: 'separator' };
+  if (sep !== ct.separator) tags.separator = sep;
+  if (!!f.auto !== !!ct.auto) tags.auto = !!f.auto;
+  if (Object.keys(tags).length) patch.tags = tags;
+  const th = str(f.serialize_threshold).trim();
+  if (!/^\d+(\.\d+)?$/.test(th)) return { error: 'The tracking threshold is an amount of 0 or more.', field: 'serialize_threshold' };
+  if (Number(th) !== c.serialize_threshold) patch.serialize_threshold = Number(th);
+  const cur3 = str(f.currency).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(cur3)) return { error: 'The currency is a 3-letter code such as USD.', field: 'currency' };
+  if (cur3 !== c.currency) patch.currency = cur3;
+  const days = intIn(f.checkout_days, 1, 365);
+  if (days === null) return { error: 'Check-out days must be 1 to 365.', field: 'checkout_days' };
+  if (days !== c.checkout_days) patch.checkout_days = days;
+  const grace = intIn(f.overdue_grace_days, 0, 90);
+  if (grace === null) return { error: 'Grace days must be 0 to 90.', field: 'overdue_grace_days' };
+  if (grace !== c.overdue_grace_days) patch.overdue_grace_days = grace;
+  return { patch: patch };
+}
+
+export function tagPreview(tags, prefix, n) {
+  const t = tags || {};
+  const pad = Number(t.pad) || 5;
+  let num = String(n || 1);
+  while (num.length < pad) num = '0' + num;
+  return (prefix || 'AV') + (t.separator === undefined ? '-' : t.separator) + num;
+}

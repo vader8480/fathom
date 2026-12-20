@@ -221,6 +221,8 @@ export function createApi(opts) {
     shelfDashboard: function () { return get('api/v2/shelf/dashboard'); },
     shelfCatalog: function () { return get('api/v2/shelf/catalog'); },
     createCategory: function (body) { return send('POST', 'api/v2/shelf/categories', body); },
+    setPicklist: function (name, body) { return send('PUT', 'api/v2/shelf/picklists/' + enc(name), body); },
+    updateInventorySettings: function (body) { return send('PATCH', 'api/v2/shelf/settings', body); },
     updateCategory: function (id, body) { return send('PATCH', 'api/v2/shelf/categories/' + enc(id), body); },
     bulkShelfItems: function (body) { return send('POST', 'api/v2/shelf/items/bulk', body); },
     batchShelfItems: function (body) { return send('POST', 'api/v2/shelf/items/batch', body); },

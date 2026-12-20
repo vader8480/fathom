@@ -176,7 +176,8 @@ components) and §6.14 (storage keys).
 - **Every list uses `datatable.js`** (`createTable`, `openTableDialog`).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
   inspector editor grids, the documentation-import selection grids, the
-  inventory import mapping grid `#as-imp-map`, picker
+  inventory import mapping grid `#as-imp-map`, the picklist editor
+  `#as-pick-values`, picker
  dialogs (including the rack palette list and the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer
