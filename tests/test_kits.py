@@ -138,6 +138,11 @@ class Kits(unittest.TestCase):
         self.assertEqual((st, b["code"]), (409, "insufficient_stock"))
         self.assertIn("assignment", self.item(self.kit["id"]), "nothing written")
         self.assertEqual(self.req("POST", "/api/v2/shelf/items/%s/checkin" % self.kit["id"], {"missing": ["it-00000000"]}, "val")[0], 400)
+        twice = [{"item": self.xlr, "returned": 0}, {"item": self.xlr, "returned": 0}]
+        st, _, b = self.req("POST", "/api/v2/shelf/items/%s/checkin" % self.kit["id"], {"stock": twice, "restock_location": "store"}, "val")
+        self.assertEqual((st, b["code"]), (400, "bad_value"), "a stock line is reported once, so its shortfall is issued once")
+        self.assertIn("assignment", self.item(self.kit["id"]))
+        self.assertEqual(self.req("GET", "/api/v2/shelf/stock/" + self.xlr)[2]["on_hand"], 20)
 
     def test_move_archive_clone_and_my_items(self):
         self.fill()

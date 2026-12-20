@@ -314,9 +314,13 @@ def _shortfalls(kit: Dict[str, Any], raw: Dict[str, Any]) -> List[Dict[str, Any]
     if not isinstance(rep, list):
         raise InventoryError(400, "stock must be [{item, returned}]", "bad_type", {"field": "stock"})
     out = []
+    seen = set()
     for r in rep:
         if not isinstance(r, dict) or str(r.get("item") or "") not in lines:
             raise InventoryError(400, "stock names an item that is not in this kit", "bad_ref", {"field": "stock"})
+        if r["item"] in seen:
+            raise InventoryError(400, "each stock line is reported once", "bad_value", {"field": "stock", "item": r["item"]})
+        seen.add(r["item"])
         got = r.get("returned")
         if isinstance(got, bool) or not isinstance(got, (int, float)) or got < 0:
             raise InventoryError(400, "returned must be a number ≥ 0", "bad_value", {"field": "stock", "item": r["item"]})
@@ -352,7 +356,12 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         if loc and short:
             if loc not in {x["id"] for x in shelf.snapshot()["locations"]}:
                 raise InventoryError(400, f"unknown location '{loc}'", "bad_ref", {"field": "restock_location"})
+            # Lines are unique and the lock is held, so each issue below succeeds once these pass.
             for s in short:
+                sk = stock.get_item(s["item"])
+                if sk is None or sk.get("archived"):
+                    raise InventoryError(409, f"{s['sku'] or s['item']} is archived; return it without restocking", "archived",
+                                         {"item": s["item"]})
                 have = float(stock.levels(s["item"]).get(s["item"], {}).get(loc, 0))
                 if have < float(s["short"]):
                     raise InventoryError(409, f"only {stock._tidy(have)} {s['sku']} at {loc} to restock the kit", "insufficient_stock",
