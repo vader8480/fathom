@@ -2,6 +2,16 @@
 
 Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work is listed at the top.
 
+## Unreleased
+
+### Asset and inventory management (Phase 2)
+
+- **Picklists and settings screens**: Catalog › **Picklists** renames, adds and retires picklist
+  values (status, condition, funding source, disposal method, maintenance type, unit of measure;
+  built-in values can be renamed but not retired), and Catalog › **Settings** edits the asset tag
+  format with a preview, the default loan and overdue grace days, the currency and the tracking
+  threshold. Both were API-only in 0.4.0; non-admins see them read-only.
+
 ## 0.4.0
 
 ### Asset and inventory management (Phase 1)

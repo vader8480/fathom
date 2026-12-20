@@ -156,3 +156,19 @@
   .as-cat-field { grid-template-columns: 1fr 1fr; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   .as-cat-field input[hidden] { display: none; }
 }
+
+/* Catalog › Picklists and Settings */
+.as-pick, #as-settings { max-width: 760px; }
+.as-pick-rows { display: grid; gap: 6px; margin: 8px 0; }
+.as-pick-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(90px, 140px) 110px; gap: 8px; align-items: center; }
+.as-pick-id { font-family: var(--mono, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+#as-settings .as-h2 { margin-top: 14px; }
+#as-settings .as-h2:first-child { margin-top: 0; }
+#as-settings .as-form > .as-toggle, #as-set-preview { grid-column: 1 / -1; }
+@media (max-width: 699px) {
+  .as-pick-row { grid-template-columns: 1fr auto; }
+  .as-pick-id { display: none; }
+}
+@media (pointer: coarse) {
+  .as-pick-row input[type=text], #as-settings input, #as-settings select { min-height: 44px; }
+}

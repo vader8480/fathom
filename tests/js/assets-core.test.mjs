@@ -7,7 +7,7 @@ import {
   addRecent, matchPerson, checkoutBody, addDays, RECENT_PEOPLE_MAX,
   codeFromScan, labelsUrl, quickActions,
   importMapping, importSummary, importDetail, exportUrl, VIEWS,
-  slugKey, categoryBody, modelChoices,
+  slugKey, categoryBody, modelChoices, picklistBody, settingsPatch, tagPreview, PICKLIST_NAMES,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -259,4 +259,38 @@ test('catalog: model choices read "Manufacturer Model" and stay unique', () => {
   const out = modelChoices([{ id: 'b', manufacturer: 'Shure', model: 'SM58' }, { id: 'a', manufacturer: 'Shure', model: 'SM58' },
     { id: 'c', name: 'Projector' }, { id: 'd', manufacturer: 'Epson', model: 'EB-PU2010' }, null]);
   assert.deepEqual(out.map((c) => c.label), ['Epson EB-PU2010', 'Projector', 'Shure SM58 (a)', 'Shure SM58 (b)']);
+});
+
+test('picklistBody keeps stored ids, adds new values from labels and refuses removals', () => {
+  const cur = { extensible: true, values: [{ id: 'budget', label: 'Budget' }, { id: 'grant', label: 'Grant' }] };
+  const ok = picklistBody(cur, [{ id: 'budget', label: 'Operating budget' }, { id: 'grant', label: 'Grant', retired: true }, { id: '', label: 'Capital campaign' }, { id: '', label: '  ' }]);
+  assert.deepEqual(ok.body.values, [{ id: 'budget', label: 'Operating budget' }, { id: 'grant', label: 'Grant', retired: true }, { id: 'capital_campaign', label: 'Capital campaign' }]);
+  assert.match(picklistBody(cur, [{ id: 'budget', label: 'Budget' }]).error, /retire/);
+  assert.match(picklistBody(cur, [{ id: 'budget', label: '' }, { id: 'grant', label: 'Grant' }]).error, /label/);
+  assert.match(picklistBody(cur, [{ id: 'budget', label: 'B' }, { id: 'grant', label: 'G' }, { id: '', label: 'Budget' }]).error, /already/);
+  assert.match(picklistBody(cur, [{ id: 'budget', label: 'B', retired: true }, { id: 'grant', label: 'G', retired: true }]).error, /at least one/);
+  const fixed = { extensible: false, values: [{ id: 'new', label: 'New' }] };
+  assert.match(picklistBody(fixed, [{ id: 'new', label: 'New' }, { id: '', label: 'Mint' }]).error, /fixed/);
+  assert.equal(picklistBody({ extensible: true, values: [] }, [{ id: '', label: '1st class' }]).body.values[0].id, 'v_1st_class');
+  assert.equal(PICKLIST_NAMES.length, 6);
+});
+
+test('settingsPatch sends only what changed and names the bad field', () => {
+  const cur = { tags: { pad: 5, separator: '-', auto: true }, serialize_threshold: 250, currency: 'USD', checkout_days: 7, overdue_grace_days: 0 };
+  const same = { pad: '5', separator: '-', auto: true, serialize_threshold: '250', currency: 'usd', checkout_days: '7', overdue_grace_days: '0' };
+  assert.deepEqual(settingsPatch(cur, same), { patch: {} });
+  assert.deepEqual(settingsPatch(cur, Object.assign({}, same, { pad: '6', auto: false, currency: 'cad', checkout_days: '14' })).patch,
+    { tags: { pad: 6, auto: false }, currency: 'CAD', checkout_days: 14 });
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { pad: '9' })).field, 'pad');
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { currency: 'US' })).field, 'currency');
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { checkout_days: '0' })).field, 'checkout_days');
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { overdue_grace_days: '1.5' })).field, 'overdue_grace_days');
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { serialize_threshold: '-1' })).field, 'serialize_threshold');
+  assert.equal(settingsPatch(cur, Object.assign({}, same, { separator: '/' })).field, 'separator');
+});
+
+test('tagPreview pads and joins like the server', () => {
+  assert.equal(tagPreview({ pad: 5, separator: '-' }, 'AV', 42), 'AV-00042');
+  assert.equal(tagPreview({ pad: 3, separator: '' }, 'LX', 7), 'LX007');
+  assert.equal(tagPreview({}, 'IT'), 'IT-00001');
 });

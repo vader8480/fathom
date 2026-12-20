@@ -339,7 +339,8 @@ shows what changes.
   numbers, yes / no, dates, single and multi select, IP, MAC and links).
   Admins add categories and fields, relabel picklists (lifecycle,
   condition, funding source, disposal method, maintenance type, unit of
-  measure) and set tag and check-out defaults; editors keep the
+  measure) and set tag and check-out defaults under Catalog › Picklists
+  and Catalog › Settings; editors keep the
   manufacturer, vendor and department lists
   (`<data>/inventory/catalog.json`, `GET /api/v2/shelf/catalog`). Fields,
   categories and picklist values are retired, never deleted, so stored

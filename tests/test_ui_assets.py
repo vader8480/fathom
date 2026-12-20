@@ -393,6 +393,52 @@ class AssetsUi(UiCase):
             pg.wait_for("!!document.getElementById('as-file-kind')")
             self.assertEqual(pg.js("Array.prototype.map.call(document.getElementById('as-file-kind').options, function (o) { return o.value; })"), ["damage"])
             self.assertFalse(pg.js("!!document.querySelector('#as-files [data-act=delete]')"))
+            pg.goto("#/catalog?t=settings")
+            pg.wait_for("!!document.getElementById('as-settings')")
+            self.assertTrue(pg.js("document.getElementById('as-set-checkout').disabled"))
+            self.assertFalse(pg.js("!!document.getElementById('as-set-save')"))
+            pg.goto("#/catalog?t=picklists")
+            pg.wait_for("!!document.getElementById('as-pick-values')")
+            self.assertFalse(pg.js("!!document.getElementById('as-pick-save') || !!document.getElementById('as-pick-add')"))
+
+    def test_picklists_and_settings(self):
+        with self.open("/assets#/catalog?t=picklists&p=funding_source", "d") as pg:
+            self._ok(pg)
+            pg.wait_for("document.querySelectorAll('#as-pick-values .as-pick-row').length >= 4")
+            self.assertEqual(pg.js("document.getElementById('as-pick-name').value"), "funding_source")
+            pg.click("#as-pick-add")
+            pg.js("var rows = document.querySelectorAll('#as-pick-values .as-pick-row'); rows[rows.length - 1].querySelector('[data-f=label]').value = 'Capital campaign';"
+                  "document.querySelector('#as-pick-values [data-id=grant] [data-f=retired]').checked = true")
+            pg.click("#as-pick-save")
+            pg.wait_for("!!document.querySelector('#as-pick-values [data-id=capital_campaign]')")
+            vals = {v["id"]: v for v in self._api("GET", "/api/v2/shelf/catalog")["picklists"]["funding_source"]["values"]}
+            self.assertEqual(vals["capital_campaign"]["label"], "Capital campaign")
+            self.assertTrue(vals["grant"].get("retired"))
+            pg.shot("assets-picklists-d")
+            pg.js("var s = document.getElementById('as-pick-name'); s.value = 'lifecycle'; s.dispatchEvent(new Event('change'))")
+            pg.wait_for("!!document.querySelector('#as-pick-values [data-id=in_stock]')")
+            self.assertFalse(pg.js("!!document.getElementById('as-pick-add')"), "lifecycle has fixed values")
+            self.assertFalse(pg.js("!!document.querySelector('#as-pick-values [data-id=in_stock] [data-f=retired]')"), "system values cannot be retired")
+            pg.js("document.querySelector('#as-pick-values [data-id=in_stock] [data-f=label]').value = 'On the shelf'")
+            pg.click("#as-pick-save")
+            pg.wait_for("document.querySelector('#as-pick-values [data-id=in_stock] [data-f=label]').value === 'On the shelf'")
+            pg.goto("#/catalog?t=settings")
+            pg.wait_for("!!document.getElementById('as-set-save')")
+            self.assertIn("AV-00042", pg.js("document.getElementById('as-set-preview').textContent"))
+            pg.js("document.getElementById('as-set-checkout').value = '0'")
+            pg.click("#as-set-save")
+            pg.wait_for("/1 to 365/.test(document.getElementById('as-set-msg').textContent)")
+            pg.js("document.getElementById('as-set-checkout').value = '14'; var p = document.getElementById('as-set-pad'); p.value = '6';"
+                  "p.dispatchEvent(new Event('input'))")
+            self.assertIn("AV-000042", pg.js("document.getElementById('as-set-preview').textContent"))
+            pg.shot("assets-settings-d")
+            pg.click("#as-set-save")
+            pg.wait_for("document.getElementById('as-set-checkout') && document.getElementById('as-set-checkout').value === '14' && !document.getElementById('as-set-msg').textContent")
+            st = self._api("GET", "/api/v2/shelf/catalog")["settings"]
+            self.assertEqual((st["checkout_days"], st["tags"]["pad"]), (14, 6))
+            self._api("PATCH", "/api/v2/shelf/settings", {"checkout_days": 7, "tags": {"pad": 5}})
+            life = self._api("GET", "/api/v2/shelf/catalog")["picklists"]["lifecycle"]["values"]
+            self._api("PUT", "/api/v2/shelf/picklists/lifecycle", {"values": [dict(v, label="Available") if v["id"] == "in_stock" else v for v in life]})
 
 
 if __name__ == "__main__":

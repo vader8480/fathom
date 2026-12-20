@@ -56,10 +56,19 @@ addresses). Only top-level categories have a **tag prefix**; sub-categories use 
 prefix. Click a category to rename it, change its prefix or add fields. Fields are retired, never
 deleted, so values already stored keep their meaning.
 
-Departments, vendors and manufacturers are on the other Catalog tabs. Picklists (lifecycle,
-condition, funding source, disposal method, units) and settings (tag padding, check-out days,
-overdue grace, currency) are set through the API (`PUT /api/v2/shelf/picklists/<name>`,
-`PATCH /api/v2/shelf/settings`; see `/api/docs`).
+Departments, vendors and manufacturers are on the other Catalog tabs.
+
+**Catalog › Picklists** (inventory admins) renames the values offered in drop-downs: status,
+condition, funding source, disposal method, maintenance type and unit of measure. Lists without
+built-in meaning also take new values, and a value you no longer use is retired (it stays on the
+records that have it). Values marked *Built in* drive behaviour (for example Damaged sends an item
+to repair), so they can be renamed but not retired; status and condition have a fixed set of
+values.
+
+**Catalog › Settings** (inventory admins) sets the asset tag format (digits, separator, whether
+new assets get the next tag automatically, with a preview), the default loan length and overdue
+grace days, the currency and the cost from which items are usually tracked as assets rather than
+stock. Everyone else sees both screens read-only.
 
 ## 4. Locations
 
