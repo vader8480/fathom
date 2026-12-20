@@ -15,7 +15,8 @@ export const VIEWS = [
   { key: 'import', label: 'Import', cap: 'edit' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
-export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
+export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'maintenance', label: 'Maintenance' }, { key: 'files', label: 'Files' },
+  { key: 'history', label: 'History' }];
 
 function own(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
 function str(v) { return v === undefined || v === null ? '' : String(v); }
@@ -228,6 +229,7 @@ const ACTIONS = {
   created: 'Added', updated: 'Edited', moved: 'Moved', archived: 'Archived', restored: 'Restored', checked_out: 'Checked out',
   checked_in: 'Checked in', placed: 'Placed in a project', removed: 'Removed from a project', disposal_requested: 'Disposal requested',
   disposal_approved: 'Disposal approved', disposal_rejected: 'Disposal rejected', damage_reported: 'Damage reported', purged: 'Deleted',
+  maintenance_logged: 'Maintenance logged', maintenance_corrected: 'Maintenance corrected', maintenance_voided: 'Maintenance voided',
 };
 
 // One history line: {when, title, detail}.
@@ -269,6 +271,7 @@ export function itemActions(item, caps) {
     checkout: has('circulate') && live && single && !it.assignment && !gone && lc !== 'in_repair' && lc !== 'on_order',
     checkin: has('circulate') && !!it.assignment,
     damage: has('circulate') && live && it.condition !== 'broken',
+    repair: has('edit') && live && (lc === 'in_repair' || it.condition === 'broken'),
     dispose: has('edit') && live && !pending && lc !== 'disposed' && !it.assignment,
     decide: has('manage') && pending,
     clone: has('edit') && live,
@@ -639,4 +642,60 @@ export function tagPreview(tags, prefix, n) {
   let num = String(n || 1);
   while (num.length < pad) num = '0' + num;
   return (prefix || 'AV') + (t.separator === undefined ? '-' : t.separator) + num;
+}
+
+// Maintenance records (FR-AIM-50). The POST body from the log / correct form: a new record sends every
+// filled key; a correction (`prev` = the record shown) sends supersedes and only what changed.
+// {error, field} names what to fix.
+const MAINT_KEYS = ['date', 'type', 'description', 'vendor_id', 'vendor', 'cost', 'downtime_days'];
+
+export function maintenanceBody(form, prev) {
+  const f = form || {};
+  const out = {};
+  const date = str(f.date).trim();
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'Use a date like 2026-12-20.', field: 'date' };
+  if (!str(f.type)) return { error: 'Choose a type.', field: 'type' };
+  if (!str(f.description).trim()) return { error: 'Say what was done.', field: 'description' };
+  const nums = {};
+  const cost = str(f.cost).trim();
+  if (cost) {
+    if (!/^\d+(\.\d{1,2})?$/.test(cost)) return { error: 'Cost must be an amount like 42.50.', field: 'cost' };
+    nums.cost = Number(cost);
+  }
+  const down = str(f.downtime_days).trim();
+  if (down) {
+    const n = intIn(down, 0, 3650);
+    if (n === null) return { error: 'Downtime is a whole number of days.', field: 'downtime_days' };
+    nums.downtime_days = n;
+  }
+  const vals = { date: date, type: str(f.type), description: str(f.description).trim(), vendor_id: str(f.vendor_id), vendor: str(f.vendor).trim() };
+  Object.keys(nums).forEach(function (k) { vals[k] = nums[k]; });
+  const who = str(f.performed_by).trim();
+  const p = prev || null;
+  MAINT_KEYS.forEach(function (k) {
+    const v = own(vals, k) ? vals[k] : '';
+    if (p) {
+      const old = own(p, k) ? p[k] : '';
+      if (String(old) !== String(v)) out[k] = v === '' && (k === 'cost' || k === 'downtime_days') ? null : v;
+    } else if (v !== '') {
+      out[k] = v;
+    }
+  });
+  const oldWho = p && p.performed_by ? str(p.performed_by.text) : '';
+  if (who !== oldWho && (p || who)) out.performed_by = who ? { text: who } : null;
+  if (p) {
+    if (!Object.keys(out).length) return { error: 'Nothing changed.', field: '' };
+    out.supersedes = p.id;
+  }
+  return { body: out };
+}
+
+// "3 records · 13 days down · $140.50" (cost only when the caller sees it).
+export function maintenanceSummary(totals, currency) {
+  const t = totals || {};
+  const n = Number(t.count) || 0;
+  const parts = [n + (n === 1 ? ' record' : ' records')];
+  if (Number(t.downtime_days)) parts.push(t.downtime_days + (t.downtime_days === 1 ? ' day' : ' days') + ' down');
+  if (typeof t.cost === 'number' && t.cost) parts.push(money(t.cost, currency));
+  return parts.join(' \u00B7 ');
 }

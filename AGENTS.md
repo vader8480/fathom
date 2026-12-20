@@ -119,6 +119,12 @@ components) and §6.14 (storage keys).
  `stock-ledger.jsonl`; levels are always the ledger replayed (never
  store or edit them) and fixes are reversing lines. UI in
  `assets-stock.js`; API suite `test_stock`.
+ Maintenance (FR-AIM-46, 50, 52) is `fathom/maintenance.py`:
+ append-only `maintenance.jsonl` (corrections `supersedes`, voids
+ `void: true`; never rewrite a line); a lamp change issues the linked
+ lamp through `stock.record` (ledger `ref.maintenance`) inside the same
+ lock. UI in `assets-maint.js`; suites `test_maintenance`,
+ `test_ui_assets_maint`.
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.

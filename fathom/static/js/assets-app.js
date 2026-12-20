@@ -14,6 +14,7 @@ import {
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
 import { exportButton, viewImport } from './assets-io.js';
+import { maintenanceTab, logRepair } from './assets-maint.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -533,6 +534,7 @@ function viewAsset(main, r) {
     if (acts.checkin) btn('as-checkin', 'Check in', function () { checkinDialog(it, reload); }, 'primary');
     if (acts.edit) btn('as-edit', 'Edit', function () { editAsset(it, reload); });
     if (acts.damage) btn('as-damage', 'Report damage', function () { damageDialog(it, reload); });
+    if (acts.repair) btn('as-log-repair', 'Log repair', function () { logRepair(it, stockUi(), reload); });
     if (acts.decide) btn('as-decide', 'Decide disposal', function () { decideDialog(it, reload); });
     if (acts.dispose) btn('as-dispose', 'Request disposal', function () { disposeDialog(it, reload); });
     if (acts.clone) btn('as-clone', 'Duplicate', function () { cloneDialog(it); });
@@ -565,6 +567,7 @@ function viewAsset(main, r) {
     const body = h('div', { class: 'as-tabbody' });
     main.appendChild(body);
     if (r.tab === 'history') return historyTab(body, it);
+    if (r.tab === 'maintenance') return maintenanceTab(body, it, stockUi());
     if (r.tab === 'files') {
       const own = filesPanel(body, 'items', it.id, { photo: it.photo || '', changed: reload });
       if (!it.template) return own;

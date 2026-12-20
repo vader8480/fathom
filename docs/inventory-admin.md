@@ -107,6 +107,14 @@ typed tag.
   ending in 90 days and low stock; each tile opens the matching list.
 - **Check in damaged** sends the unit to repair and keeps the note in its history. Managers
   approve or reject disposal requests from the asset page.
+- **Maintenance**: the asset page's Maintenance tab logs repairs, inspections, lamp changes and
+  other work with the date, who did it, days out of service, cost and vendor, and totals them.
+  After a damage report the asset shows **Log repair**, prefilled with the note; tick *Back in
+  service* when it is fixed. A mistake is corrected with **Edit** or removed with **Void**; the
+  earlier version is kept.
+- **Lamp changes**: give a fixture's *Lamp* field the lamp's stock item (for example HPL-575).
+  Logging a lamp change then takes one lamp from stock and resets the lamp hours to 0; voiding
+  the record puts the lamp back on the shelf.
 - **History** on each asset lists every change with the old and new value, who and when.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.
