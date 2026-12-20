@@ -211,3 +211,9 @@
 .as-au-unknown code { font-family: var(--mono); }
 .as-au-done { display: flex; flex-direction: column; gap: 10px; max-width: 520px; }
 .as-au-actions { justify-content: flex-start; }
+
+/* Contracts and licences (FR-AIM-70..72) */
+.as-cov { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.as-cov li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.as-ct-addrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 8px; }
+#as-ct-key { word-break: break-all; }

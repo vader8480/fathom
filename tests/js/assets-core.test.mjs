@@ -10,6 +10,7 @@ import {
   slugKey, categoryBody, modelChoices, picklistBody, settingsPatch, tagPreview, PICKLIST_NAMES,
   maintenanceBody, maintenanceSummary, ASSET_TABS,
   assetTabs, kitBlockedText, kitReturnBody, kitReturnSummary, auditProgress, auditCompleteBody, AUDIT_RESULTS, tiles as tilesOf,
+  contractBody, contractsQuery, coverageRows, recordKind, CONTRACT_FILTERS,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -379,4 +380,45 @@ test('audits: routes, progress, the complete body and tiles', () => {
   const t = tilesOf({ counts: { not_audited: 4, eol_soon: 1 } });
   assert.equal(t.filter((x) => x.key === 'not_audited')[0].href, '#/assets?f.status=not_audited');
   assert.equal(t.filter((x) => x.key === 'eol_soon')[0].n, 1);
+});
+
+test('contracts: routes, tiles, list query and record kind', () => {
+  assert.deepEqual(parseHash('#/contracts/ct-ab12cd34'), { view: 'contracts', id: 'ct-ab12cd34', tab: '', query: {} });
+  assert.equal(parseHash('#/contracts/li-ab12cd34').id, 'li-ab12cd34');
+  assert.equal(parseHash('#/contracts/xx-ab12cd34').id, '');
+  assert.equal(buildHash({ view: 'contracts', id: 'li-ab12cd34' }), '#/contracts/li-ab12cd34');
+  assert.equal(buildHash({ view: 'contracts', query: { kind: 'licenses', within: '30' } }), '#/contracts?kind=licenses&within=30');
+  assert.equal(recordKind('li-ab12cd34'), 'licenses');
+  assert.equal(recordKind('ct-ab12cd34'), 'contracts');
+  assert.deepEqual(contractsQuery({ within: '60' }), { within: '60' });
+  assert.deepEqual(contractsQuery({ within: 'expired' }), { expired: '1' });
+  assert.deepEqual(contractsQuery({ within: 'archived' }), { archived: 'only' });
+  assert.deepEqual(contractsQuery({ within: '45' }), {});
+  assert.ok(CONTRACT_FILTERS.some((f) => f.value === '90'));
+  const t = tilesOf({ counts: { contracts_expiring: 2, licenses_expiring: 1 } });
+  assert.equal(t.filter((x) => x.key === 'contracts_expiring')[0].href, '#/contracts?within=90');
+  assert.equal(t.filter((x) => x.key === 'licenses_expiring')[0].href, '#/contracts?kind=licenses&within=90');
+});
+
+test('contracts: form body validation and patches', () => {
+  assert.equal(contractBody('contracts', { name: '', kind: 'support' }).field, 'name');
+  assert.equal(contractBody('contracts', { name: 'A', kind: '' }).field, 'kind');
+  assert.equal(contractBody('contracts', { name: 'A', kind: 'lease', end: '2026-02-30' }).field, 'end');
+  assert.equal(contractBody('contracts', { name: 'A', kind: 'lease', start: '2026-05-01', end: '2026-04-01' }).field, 'end');
+  assert.equal(contractBody('contracts', { name: 'A', kind: 'lease', cost: '-3' }).field, 'cost');
+  assert.deepEqual(contractBody('contracts', { name: ' A ', kind: 'lease', cost: '12.5', end: '2027-01-31', provider_id: '', notes: '' }).body,
+    { name: 'A', kind: 'lease', cost: 12.5, end: '2027-01-31' });
+  assert.equal(contractBody('licenses', { name: 'OS', seats: '2.5' }).field, 'seats');
+  assert.deepEqual(contractBody('licenses', { name: 'OS', seats: '10', key: 'K-1' }).body, { name: 'OS', seats: 10, key: 'K-1' });
+  const cur = { name: 'OS', seats: 10, expires: '2027-01-01', key: 'K-1' };
+  assert.deepEqual(contractBody('licenses', { name: 'OS', seats: '', expires: '2027-01-01', key: 'K-1', notes: '' }, cur).body, { seats: null });
+  assert.equal(contractBody('contracts', { end: '2026-01-01' }, { name: 'A', kind: 'lease', start: '2026-06-01' }).field, 'end');
+});
+
+test('contracts: coverage rows', () => {
+  const rows = coverageRows({ contracts: [{ id: 'ct-1', name: 'Care', kind: 'warranty', end: '2027-01-01', status: 'active' }],
+    licenses: [{ id: 'li-1', name: 'OS', expires: '', status: 'open' }] });
+  assert.deepEqual(rows.map((r) => [r.id, r.what, r.ends, r.status]), [['ct-1', 'Warranty', '2027-01-01', 'active'], ['li-1', 'Licence', '', 'open']]);
+  assert.deepEqual(coverageRows(null), []);
+  assert.equal(eventLine({ action: 'updated', key_changed: true }).detail, 'licence key changed');
 });

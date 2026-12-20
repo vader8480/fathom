@@ -38,7 +38,8 @@ _FROM_GLOBAL = {"admin": "admin", "editor": "technician", "viewer": "read_only",
 CAP_DEFAULT_ROLE = {"view": "viewer", "financial": "viewer", "circulate": "editor", "edit": "editor", "manage": "admin", "configure": "admin"}
 
 FINANCIAL: Tuple[str, ...] = ("cost", "currency", "po", "invoice", "vendor", "vendor_id", "funding_source", "replacement_cost",
-                              "depreciation", "purchase_price", "residual_value", "unit_cost", "last_unit_cost", "msrp")
+                              "depreciation", "purchase_price", "residual_value", "unit_cost", "last_unit_cost", "msrp",
+                              "renewal_cost")
 
 
 def check_role(role: Any) -> str:

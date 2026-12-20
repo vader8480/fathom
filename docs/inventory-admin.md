@@ -129,6 +129,14 @@ typed tag.
   strays to this location and marks what was not found as Missing (checked-out items never are).
   The dashboard's **Not audited recently** tile (Catalog › Settings *Audit every*, 180 days by
   default) and **End of life in 12 months** tile show what needs attention.
+- **Contracts and licences**: open **Contracts** and press *New contract* (warranty, support,
+  service or lease) or switch to *Licences* and press *New licence*. Pick the provider from the
+  vendor list or type one, set the dates and cost, then add the covered assets by tag or scan on
+  the record's page and upload the terms or certificate under *Documents*. The filter shows what
+  ends in 30, 60 or 90 days or has expired, and the dashboard tiles count what ends in 90 days.
+  Licence keys are shown only to people who can edit the inventory and never appear in history;
+  costs need financial access. Each asset's Overview lists the contracts and licences that cover
+  it. Records are archived, not deleted.
 - **History** on each asset lists every change with the old and new value, who and when.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.

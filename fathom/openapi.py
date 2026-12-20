@@ -248,6 +248,19 @@ def _components() -> Dict[str, Any]:
             "stock": {"type": "array", "description": "kit: what came back of each stock line", "items": {"type": "object", "required": ["item", "returned"],
                 "properties": {"item": {"type": "string"}, "returned": {"type": "number", "minimum": 0}}}},
             "restock_location": {"type": "string", "description": "kit: issue each stock shortfall from here (else it is only noted)"}}},
+        "Contract": {"type": "object", "description": "kind and name are required on create; cost needs financial", "properties": {
+            "kind": {"type": "string", "enum": ["warranty", "support", "service", "lease"]}, "name": {"type": "string", "maxLength": 120},
+            "provider_id": {"type": "string", "description": "a vendor id (vn-…)"}, "provider": {"type": "string", "maxLength": 120},
+            "number": {"type": "string", "maxLength": 80}, "start": {"type": "string", "format": "date"}, "end": {"type": "string", "format": "date"},
+            "cost": {"type": "number", "minimum": 0}, "renewal": {"type": "string", "enum": ["", "manual", "auto"]},
+            "contact": {"type": "string", "maxLength": 200}, "notes": {"type": "string", "maxLength": 4000},
+            "assets": {"type": "array", "maxItems": 1000, "items": {"type": "string"}}, "archived": {"type": "boolean"}}},
+        "License": {"type": "object", "description": "name is required on create; key is shown only with edit", "properties": {
+            "name": {"type": "string", "maxLength": 120}, "vendor_id": {"type": "string"}, "vendor": {"type": "string", "maxLength": 120},
+            "product": {"type": "string", "maxLength": 120}, "seats": {"type": ["integer", "null"], "minimum": 0},
+            "expires": {"type": "string", "format": "date"}, "renewal_cost": {"type": "number", "minimum": 0},
+            "key": {"type": "string", "maxLength": 2000}, "notes": {"type": "string", "maxLength": 4000},
+            "assets": {"type": "array", "maxItems": 1000, "items": {"type": "string"}}, "archived": {"type": "boolean"}}},
         "AuditStart": {"type": "object", "required": ["location"], "properties": {
             "location": {"type": "string", "description": "a location id; one open audit per location"},
             "include_children": {"type": "boolean", "description": "default true: the location and every location under it"}}},

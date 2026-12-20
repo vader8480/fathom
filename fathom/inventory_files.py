@@ -2,7 +2,8 @@
 
 ``<data>/inventory/files/<att-id>/<safe-name>`` holds the bytes; ``<data>/inventory/files.json`` =
 ``{"files": [{id, entity, owner, name, file, mime, size, sha256, kind, at, by}]}`` is the index.
-``entity`` is ``item`` (owner ``it-…``), ``person`` (``pe-…``) or ``model`` (a library template id).
+``entity`` is ``item`` (owner ``it-…``), ``person`` (``pe-…``), ``model`` (a library template id), ``contract``
+(``ct-…``) or ``license`` (``li-…``).
 An asset's header photo is its ``photo`` field (set with :func:`set_photo`; the first photo uploaded to an
 asset without one becomes it). Every add and delete is logged in ``events.jsonl`` against the owner.
 """
@@ -19,13 +20,13 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import people, shelf
+from . import contracts, people, shelf
 from .inventory_store import InventoryError, lock, log_event, now, read_cached, shelf_dir
 from .library import get_template
 from .project import _atomic_write_json, safe_filename
 
 ATT_RE = re.compile(r"^att-[0-9a-f]{12}$")
-ENTITIES = ("item", "person", "model")
+ENTITIES = ("item", "person", "model", "contract", "license")
 KINDS = ("photo", "manual", "invoice", "receipt", "warranty", "damage", "document", "other")
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".pdf", ".txt", ".csv", ".md", ".xlsx", ".xls", ".docx", ".doc",
               ".pptx", ".zip"}
@@ -62,6 +63,8 @@ def check_owner(entity: str, owner: str) -> None:
     elif entity == "model":
         if get_template(owner) is None:
             raise InventoryError(404, "no such model", "not_found")
+    elif entity in ("contract", "license"):
+        contracts.get(entity + "s", owner)
     else:
         raise InventoryError(400, "unknown record type", "bad_enum")
 
