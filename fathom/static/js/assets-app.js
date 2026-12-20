@@ -6,7 +6,7 @@ import { h, on } from './dom.js';
 import { createApi } from './api.js';
 import { createTable } from './datatable.js';
 import {
-  VIEWS, ASSET_TABS, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
+  VIEWS, assetTabs, kitBlockedText, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
   RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays, FIELD_TYPES, categoryBody, modelChoices,
   PICKLIST_NAMES, picklistBody, settingsPatch, tagPreview,
@@ -15,6 +15,7 @@ import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
 import { exportButton, viewImport } from './assets-io.js';
 import { maintenanceTab, logRepair } from './assets-maint.js';
+import { viewKits, contentsTab, kitReturnDialog } from './assets-kits.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -234,6 +235,7 @@ function onHash() {
   let p;
   if (r.view === 'assets' && r.id) p = viewAsset(main, r);
   else if (r.view === 'assets') p = viewAssets(main, r);
+  else if (r.view === 'kits') p = viewKits(main, stockUi());
   else if (r.view === 'stock' && r.id) p = viewStockItem(main, r, stockUi());
   else if (r.view === 'stock') p = viewStock(main, r, stockUi());
   else if (r.view === 'people') p = viewPeople(main);
@@ -555,11 +557,13 @@ function viewAsset(main, r) {
         h('h1', { class: 'as-title' }, [it.asset_tag ? h('span', { class: 'as-tag' }, it.asset_tag) : null, it.name || '(unnamed)']),
         h('p', { class: 'as-sub' }, [h('span', { class: 'as-chip ' + st.tone, id: 'as-status' }, st.text), it.archived ? h('span', { class: 'as-chip muted' }, 'Archived') : null,
           ' ', [it.manufacturer, it.model].filter(Boolean).join(' ')]),
+        it.kit_of ? h('p', { class: 'as-sub', id: 'as-kit-of' }, ['Part of kit ', h('a', { href: buildHash({ view: 'assets', id: it.kit_of.id, tab: 'contents' }) },
+          [it.kit_of.asset_tag, it.kit_of.name].filter(Boolean).join(' ')), it.kit_of.out ? ' \u00B7 out with the kit' : '']) : null,
       ]),
       h('div', { class: 'as-head-actions' }, buttons),
     ]);
     main.appendChild(title);
-    const tabs = h('nav', { class: 'as-tabs', 'aria-label': 'Asset sections' }, ASSET_TABS.map(function (t) {
+    const tabs = h('nav', { class: 'as-tabs', 'aria-label': 'Asset sections' }, assetTabs(it).map(function (t) {
       const cur = r.tab === t.key;
       return h('a', { href: buildHash({ view: 'assets', id: it.id, tab: t.key }), class: 'as-tab' + (cur ? ' on' : ''), 'aria-current': cur ? 'page' : null, 'data-tab': t.key }, t.label);
     }));
@@ -568,6 +572,7 @@ function viewAsset(main, r) {
     main.appendChild(body);
     if (r.tab === 'history') return historyTab(body, it);
     if (r.tab === 'maintenance') return maintenanceTab(body, it, stockUi());
+    if (r.tab === 'contents' && it.is_kit) return contentsTab(body, it, stockUi());
     if (r.tab === 'files') {
       const own = filesPanel(body, 'items', it.id, { photo: it.photo || '', changed: reload });
       if (!it.template) return own;
@@ -739,6 +744,8 @@ function checkoutDialog(it, done) {
   const note = h('input', { type: 'text', id: 'as-co-note', autocomplete: 'off' });
   let rows = [];
   let picked = null;
+  let leave = null;
+  const kitNote = h('p', { class: 'as-warn-text', id: 'as-co-kit', hidden: true });
   const quick = h('div', { class: 'as-quick', id: 'as-co-recent' });
   function pick(p) { return function () { picked = p; to.value = p.name; to.focus(); }; }
   const me = S.dash && S.dash.me;
@@ -753,15 +760,22 @@ function checkoutDialog(it, done) {
   }, function () { /* free text still works */ });
   dialog({
     title: 'Check out ' + (it.asset_tag || it.name), id: 'as-co-dlg',
-    body: h('div', null, [quick.childNodes.length ? quick : null, h('div', { class: 'as-form' }, [field('To', to, 'A person on the People list, or any name.'), people, field('Due back', dueIn, 'Clear it for no due date.'), field('Note', note)])]),
+    body: h('div', null, [quick.childNodes.length ? quick : null, h('div', { class: 'as-form' }, [field('To', to, 'A person on the People list, or any name.'), people, field('Due back', dueIn, 'Clear it for no due date.'), field('Note', note)]), kitNote]),
     buttons: [{ label: 'Cancel' }, { label: 'Check out', primary: true, act: 'checkout', run: function () {
       if (!to.value.trim()) return Promise.reject(new Error('Say who it is checked out to'));
       let body;
       return loaded.then(function () {
         const known = picked && to.value.trim() === picked.name ? rows.concat([picked]) : rows;
         body = checkoutBody(known, to.value, dueIn.value, note.value);
+        if (leave) body.leave_behind = leave;
         return S.api.checkoutShelfItem(it.id, body);
       }).catch(function (e) {
+        if (e && e.code === 'kit_not_ready') {
+          leave = (e.details.items || []).map(function (b) { return b.id; });
+          kitNote.textContent = 'Not ready: ' + kitBlockedText(e.details) + '. Press Check out again to leave them behind.';
+          kitNote.hidden = false;
+          throw new Error('Part of the kit is not ready');
+        }
         if (e && e.code === 'double_booked' && window.confirm(errMsg(e) + '\n\nCheck it out anyway?')) return S.api.checkoutShelfItem(it.id, Object.assign(body, { force: true }));
         throw e;
       }).then(function (out) {
@@ -775,6 +789,7 @@ function checkoutDialog(it, done) {
 }
 
 function checkinDialog(it, done) {
+  if (it.is_kit) return kitReturnDialog(it, stockUi(), done);
   const loc = select(blank('Where it was').concat(locationOptions()), '', { id: 'as-ci-loc' });
   const cond = select(blank('Unchanged').concat(picklist('condition')), '', { id: 'as-ci-cond' });
   const damaged = h('input', { type: 'checkbox', id: 'as-ci-damaged' });

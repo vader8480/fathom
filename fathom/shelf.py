@@ -59,10 +59,10 @@ DATE_FIELDS = ("purchase_date", "warranty_until", "in_service_date", "eol_date")
 MONEY_FIELDS = ("cost", "replacement_cost")
 DEPRECIATION_METHODS = ("straight_line", "none")
 # Cleared on clone: what makes a unit this unit, plus its circulation and disposal state.
-IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person")
+IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person", "kit", "kit_contents")
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX_MACS = 8
-READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo")
+READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo", "kit", "kit_contents")
 MAX_HISTORY = 500
 LOCATION_KINDS = ("site", "building", "room", "storage", "rack", "case", "vehicle", "other")
 
@@ -599,6 +599,8 @@ def batch_update(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
         for iid in dict.fromkeys(ids):
             n = index[iid]
             cur = data["items"][n]
+            if patch.get("archived") is True and cur.get("assignment") and cur.get("kit_contents"):
+                raise ShelfError(409, "check the kit in before archiving it", "checked_out", {"item": iid})
             item = clean_item(patch, cur, locs)
             item["id"] = iid
             if assign and not item.get("asset_tag") and int(item.get("quantity") or 1) == 1 and not item.get("archived"):
@@ -613,10 +615,13 @@ def batch_update(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
                 item["by"] = author
             data["items"][n] = _ordered(item)
             logged.append((iid, changes))
+        follow = kit_follow(data, [iid for iid, _ in logged], stamp, author)
         if logged:
             _save(data)
         for iid, changes in logged:
             log_event(iid, "moved" if set(changes) == {"location"} else "updated", author, changes=changes)
+        for iid, action, extra in follow:
+            log_event(iid, action, author, **extra)
         return {"updated": len(logged), "items": [iid for iid, _ in logged]}
 
 
@@ -645,17 +650,22 @@ def update_item(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str
         changes = _diff(cur, item)
         if not changes:
             return cur
+        if item.get("archived") and not cur.get("archived") and cur.get("assignment") and cur.get("kit_contents"):
+            raise ShelfError(409, "check the kit in before archiving it", "checked_out")
         item["updated"] = _now()
         if author:
             item["by"] = author
         data["items"][n] = _ordered(item)
+        follow = kit_follow(data, [item_id], item["updated"], author)
         _save(data)
         archived = changes.pop("archived", None)
         if changes:
             log_event(item_id, "updated", author, changes=changes)
         if archived is not None:
             log_event(item_id, "archived" if item.get("archived") else "restored", author)
-        return item
+        for iid, action, extra in follow:
+            log_event(iid, action, author, **extra)
+        return data["items"][n]
 
 
 def set_photo(item_id: str, att_id: Optional[str], author: str = "") -> Dict[str, Any]:
@@ -689,9 +699,77 @@ def purge_item(item_id: str, author: str = "") -> None:
         if units:
             raise ShelfError(409, "projects still place this item; remove those devices or archive the item", "in_use", {"units": units})
         name = data["items"][n].get("name", "")
-        del data["items"][n]
+        if data["items"][n].get("assignment") and data["items"][n].get("kit_contents"):
+            raise ShelfError(409, "check the kit in before deleting it", "checked_out")
+        data["items"][n]["archived"] = True
+        follow = kit_follow(data, [item_id], _now(), author)
+        del data["items"][_find(data, item_id)]
         _save(data)
         log_event(item_id, "purged", author, note=name)
+        for iid, action, extra in follow:
+            if iid != item_id:
+                log_event(iid, action, author, **extra)
+
+
+# ------------------------------------------------------------------ kits (FR-AIM-20..23)
+
+
+KIT_CATEGORY = "kit"
+
+
+def is_kit(item: Dict[str, Any], tree: Optional[asset_types.Tree] = None) -> bool:
+    """An asset in the built-in Kits and cases category (or one that still holds kit contents)."""
+    if isinstance(item.get("kit_contents"), dict):
+        return True
+    t = tree if tree is not None else inventory_catalog.tree()
+    node = t.get(asset_types.effective_category(item, t))
+    return bool(node) and node.get("top") == KIT_CATEGORY
+
+
+def kit_follow(data: Dict[str, Any], changed: Iterable[str], stamp: str, author: str = "") -> List[Tuple[str, str, Dict[str, Any]]]:
+    """Keep kits and their children consistent after ``changed`` items were edited in ``data`` (caller holds the
+    lock and saves): a kit's children move with it; an archived kit is emptied; an archived child leaves its kit.
+    Returns the events to log after the save as ``(item id, action, extras)``."""
+    by_id = {it["id"]: it for it in data["items"]}
+    out: List[Tuple[str, str, Dict[str, Any]]] = []
+
+    def touch(it: Dict[str, Any]) -> None:
+        it["updated"] = stamp
+        if author:
+            it["by"] = author
+
+    for iid in dict.fromkeys(changed):
+        it = by_id.get(iid)
+        if it is None:
+            continue
+        contents = it.get("kit_contents")
+        if isinstance(contents, dict):
+            kids = [by_id[c] for c in contents.get("assets") or [] if c in by_id]
+            if it.get("archived"):
+                for c in kids:
+                    c.pop("kit", None)
+                    touch(c)
+                    out.append((c["id"], "updated", {"changes": {"kit": [iid, None]}, "note": "kit archived"}))
+                it.pop("kit_contents", None)
+                continue
+            for c in kids:
+                if (c.get("location") or "") != (it.get("location") or ""):
+                    old = c.get("location")
+                    if it.get("location"):
+                        c["location"] = it["location"]
+                    else:
+                        c.pop("location", None)
+                    touch(c)
+                    out.append((c["id"], "moved", {"changes": {"location": [old, it.get("location")]}, "kit": iid}))
+        kid = it.get("kit")
+        if kid and it.get("archived"):
+            kit = by_id.get(kid)
+            it.pop("kit", None)
+            if kit is not None and isinstance(kit.get("kit_contents"), dict):
+                kit["kit_contents"]["assets"] = [c for c in kit["kit_contents"].get("assets") or [] if c != iid]
+                touch(kit)
+                out.append((kid, "updated", {"changes": {"kit_contents.assets": [iid, None]}}))
+    return out
 
 
 # ------------------------------------------------------------------ check-out / check-in
@@ -733,7 +811,22 @@ def _borrower(raw: Dict[str, Any], author: str) -> Dict[str, Any]:
     return out
 
 
-def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+Cascade = Callable[..., List[Tuple[str, str, Dict[str, Any]]]]
+
+
+def _kit_guard(data: Dict[str, Any], cur: Dict[str, Any], cascade: Optional[Cascade]) -> None:
+    """A unit whose kit is checked out moves only with the kit; a kit moves only with its children."""
+    kid = cur.get("kit")
+    if kid:
+        kit = next((x for x in data["items"] if x.get("id") == kid), None)
+        if kit is not None and kit.get("assignment"):
+            raise ShelfError(409, f"this unit belongs to kit {kit.get('asset_tag') or kit.get('name') or kid}, which is checked out; "
+                                  "check the kit in", "in_kit", {"kit": kid})
+    if isinstance(cur.get("kit_contents"), dict) and cascade is None:
+        raise ShelfError(409, "this is a kit; check it out and in as a kit", "is_kit")
+
+
+def checkout(item_id: str, raw: Dict[str, Any], author: str = "", cascade: Optional[Cascade] = None) -> Dict[str, Any]:
     """Assign one unit to a person: ``person`` (a person record id or ``"me"``) or free text ``to`` (optional
     Fathom ``user``), plus ``location``, ``due`` and ``note``. Without ``due`` the loan is due after the
     ``checkout_days`` setting; ``due: ""`` means no due date. A unit placed on a live project is refused
@@ -750,6 +843,7 @@ def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, A
             raise ShelfError(409, "check out a single unit: give the unit its own item (serial or asset tag)", "pool_checkout")
         if cur.get("assignment"):
             raise ShelfError(409, f"already checked out to {cur['assignment'].get('to', '')}", "checked_out", {"to": cur["assignment"].get("to", "")})
+        _kit_guard(data, cur, cascade)
         if cur.get("lifecycle") in asset_types.NOT_DEPLOYABLE:
             raise ShelfError(409, f"this item is {cur['lifecycle']}; change its lifecycle first", "not_deployable", {"lifecycle": cur["lifecycle"]})
         if cur.get("lifecycle") in asset_types.NOT_READY:
@@ -783,12 +877,15 @@ def checkout(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, A
         if author:
             item["by"] = author
         data["items"][n] = _ordered(item)
+        follow = cascade(data, data["items"][n], raw) if cascade else []
         _save(data)
         log_event(item_id, "checked_out", author, to=to, due=due, note=note, person=who.get("person", ""))
-        return item
+        for iid, action, extra in follow:
+            log_event(iid, action, author, **extra)
+        return data["items"][n]
 
 
-def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
+def checkin(item_id: str, raw: Dict[str, Any], author: str = "", cascade: Optional[Cascade] = None) -> Dict[str, Any]:
     """Return a checked-out unit; optional ``location``, ``condition``, ``note``. ``damaged: true`` (or
     condition ``broken``) returns it Damaged and In repair and needs a ``note`` saying what is wrong, which
     is logged as a ``damage_reported`` event after the check-in."""
@@ -801,6 +898,8 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         asg = cur.get("assignment")
         if not asg:
             raise ShelfError(409, "this unit is not checked out", "not_checked_out")
+        if asg.get("kit") or isinstance(cur.get("kit_contents"), dict):
+            _kit_guard(data, cur, cascade)
         patch = {k: raw[k] for k in ("location", "condition") if raw.get(k) not in (None, "")}
         damaged = raw.get("damaged") is True or patch.get("condition") == "broken"
         note = str(raw.get("note") or "").strip()[:500]
@@ -818,6 +917,7 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         if author:
             item["by"] = author
         data["items"][n] = _ordered(item)
+        follow = cascade(data, data["items"][n], raw, asg) if cascade else []
         _save(data)
         if damaged:
             log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""))
@@ -825,7 +925,9 @@ def checkin(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str, An
         else:
             log_event(item_id, "checked_in", author, to=str(asg.get("to") or ""), note=note,
                       changes=_diff({k: cur.get(k) for k in patch}, {k: item.get(k) for k in patch}) or None)
-        return item
+        for iid, action, extra in follow:
+            log_event(iid, action, author, **extra)
+        return data["items"][n]
 
 
 def my_items(username: str) -> Dict[str, Any]:
@@ -834,15 +936,17 @@ def my_items(username: str) -> Dict[str, Any]:
     me = people.person_for_username(username) if username else None
     cutoff = overdue_before()
     rows = []
+    tree = inventory_catalog.tree()
     for it in snapshot()["items"]:
         a = it.get("assignment") or {}
-        if not a or it.get("archived"):
+        if not a or it.get("archived") or a.get("kit"):
             continue
         if not ((me and a.get("person") == me["id"]) or (username and a.get("user") == username)):
             continue
         due = str(a.get("due") or "")
         rows.append({"id": it["id"], "name": it.get("name") or "", "asset_tag": it.get("asset_tag") or "", "category": it.get("category") or "",
-                     "photo": it.get("photo") or "", "since": a.get("since") or "", "due": due, "overdue": bool(due) and due < cutoff})
+                     "photo": it.get("photo") or "", "since": a.get("since") or "", "due": due, "overdue": bool(due) and due < cutoff,
+                     "is_kit": is_kit(it, tree)})
     rows.sort(key=lambda r: (not r["overdue"], r["due"] or "9999", r["name"].lower()))
     return {"person": {"id": me["id"], "name": me.get("name", "")} if me else None, "items": rows}
 
@@ -1025,7 +1129,7 @@ def set_locations(raw: Any) -> List[Dict[str, Any]]:
 
 
 _ORDER = ("id", "name", "category", "kind", "manufacturer", "model", "template", "quantity", "serial", "asset_tag", "hostname", "macs", "ip",
-          "lifecycle", "condition", "location", "owner", "assignment", "vendor", "cost", "currency", "purchase_date", "warranty_until", "po",
+          "lifecycle", "condition", "location", "owner", "assignment", "kit", "kit_contents", "vendor", "cost", "currency", "purchase_date", "warranty_until", "po",
           "specs", "fields", "notes", "archived", "created", "updated", "by")
 
 
@@ -1197,7 +1301,12 @@ def item_view(item_id: str, role_for: Optional[RoleFor]) -> Dict[str, Any]:
     data = snapshot()
     for it in data["items"]:
         if it.get("id") == item_id:
-            return _view(it, data["locations"], _placements().get(item_id, []), role_for)
+            out = _view(it, data["locations"], _placements().get(item_id, []), role_for)
+            out["is_kit"] = is_kit(it)
+            kit = next((x for x in data["items"] if x.get("id") == it.get("kit")), None) if it.get("kit") else None
+            if kit is not None:
+                out["kit_of"] = {"id": kit["id"], "name": kit.get("name") or "", "asset_tag": kit.get("asset_tag") or "", "out": bool(kit.get("assignment"))}
+            return out
     raise ShelfError(404, "no such shelf item", "not_found")
 
 
@@ -1307,7 +1416,7 @@ def dashboard(limit: int = 10) -> Dict[str, Any]:
         counts["damaged"] += 1 if it.get("condition") == "broken" else 0
         lc = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
         lifecycles[lc] = lifecycles.get(lc, 0) + 1
-        if "overdue" in st:
+        if "overdue" in st and not it["assignment"].get("kit"):
             a = it["assignment"]
             overdue.append({"id": it["id"], "name": it.get("name") or "", "asset_tag": it.get("asset_tag") or "",
                             "to": a.get("to") or "", "due": a.get("due") or ""})

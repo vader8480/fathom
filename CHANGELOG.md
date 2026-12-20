@@ -19,6 +19,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
 - **Lamp change** (FR-AIM-46): logging a lamp change on a fixture linked to a lamp stock item takes
   one lamp from stock (the ledger line names the record) and resets the lamp hours; voiding the
   record puts the lamp back.
+- **Kits** (FR-AIM-20..23): a new *Kits and cases* category (tag prefix `KT`) makes an asset a kit;
+  its **Contents** tab adds assets by tag or scan and fixed stock quantities ("6 × XLR-10"), and the
+  new **Kits** view lists every kit with its status. Checking a kit out or in carries its items in
+  one write; items that are not ready are named and can be left behind. Checking a kit in opens a
+  return checklist (scan to tick, damaged notes, stock counts): what is not back is marked Missing,
+  and a stock shortfall can be refilled from a store location.
 
 ## 0.4.0
 

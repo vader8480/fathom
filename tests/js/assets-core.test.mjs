@@ -9,6 +9,7 @@ import {
   importMapping, importSummary, importDetail, exportUrl, VIEWS,
   slugKey, categoryBody, modelChoices, picklistBody, settingsPatch, tagPreview, PICKLIST_NAMES,
   maintenanceBody, maintenanceSummary, ASSET_TABS,
+  assetTabs, kitBlockedText, kitReturnBody, kitReturnSummary,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -325,4 +326,37 @@ test('maintenance summary and the Maintenance tab route', () => {
   assert.ok(ASSET_TABS.some((t) => t.key === 'maintenance'));
   assert.equal(parseHash('#/assets/it-abcdefgh/maintenance').tab, 'maintenance');
   assert.equal(buildHash({ view: 'assets', id: 'it-abcdefgh', tab: 'maintenance' }), '#/assets/it-abcdefgh/maintenance');
+});
+
+test('kits: tabs, nav, actions and the blocked text', () => {
+  assert.deepEqual(assetTabs({ is_kit: false }).map((t) => t.key), ['overview', 'maintenance', 'files', 'history']);
+  assert.equal(assetTabs({ is_kit: true })[1].key, 'contents');
+  assert.equal(parseHash('#/assets/it-0000abcd/contents').tab, 'contents');
+  assert.ok(VIEWS.some((v) => v.key === 'kits'));
+  const caps = ['circulate', 'edit'];
+  const child = { id: 'a', lifecycle: 'in_use', assignment: { to: 'Sam', kit: 'k' }, kit_of: { id: 'k', out: true } };
+  assert.equal(itemActions(child, caps).checkin, false);
+  assert.equal(itemActions({ id: 'b', lifecycle: 'in_stock', kit_of: { id: 'k', out: true } }, caps).checkout, false);
+  assert.equal(itemActions({ id: 'b', lifecycle: 'in_stock', kit_of: { id: 'k', out: false } }, caps).checkout, true);
+  // Left behind when the kit went out: the child has its own assignment without `kit`.
+  assert.equal(itemActions({ id: 'c', lifecycle: 'in_use', assignment: { to: 'Ann' }, kit_of: { id: 'k', out: true } }, caps).checkin, true);
+  assert.deepEqual(quickActions(child, caps), ['damage']);
+  assert.equal(kitBlockedText({ items: [{ id: 'x', asset_tag: 'AV-1', reason: 'In repair' }, { id: 'y', name: 'Mic', reason: 'checked out to Sam' }] }),
+    'AV-1 (In repair), Mic (checked out to Sam)');
+  assert.equal(kitBlockedText(null), '');
+});
+
+test('kits: the return checklist body and summary', () => {
+  const rows = [{ id: 'a', back: true }, { id: 'b', back: false }, { id: 'c', back: true, damaged: true, note: ' cracked ' }];
+  const stock = [{ item: 's1', label: 'XLR', expected: 4, returned: '3' }];
+  assert.deepEqual(kitReturnBody(rows, stock, { mark: true, restock: 'loc-1' }).body, {
+    missing: ['b'], mark_missing: true, damaged_items: [{ item: 'c', note: 'cracked' }], stock: [{ item: 's1', returned: 3 }], restock_location: 'loc-1',
+  });
+  assert.deepEqual(kitReturnBody(rows, stock, { mark: false }).body.mark_missing, false);
+  assert.deepEqual(kitReturnBody([{ id: 'a', back: true }], [{ item: 's1', expected: 2, returned: '2' }], { restock: 'loc-1' }).body,
+    { stock: [{ item: 's1', returned: 2 }] });
+  assert.match(kitReturnBody([{ id: 'a', label: 'AV-1', back: true, damaged: true, note: '' }], []).error, /AV-1/);
+  assert.match(kitReturnBody([], [{ item: 's1', label: 'XLR', expected: 2, returned: '' }]).error, /XLR/);
+  assert.deepEqual(kitReturnBody([], []).body, {});
+  assert.equal(kitReturnSummary(rows, stock), '2 of 3 back \u00B7 1 XLR short');
 });

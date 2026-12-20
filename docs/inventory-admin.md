@@ -115,6 +115,13 @@ typed tag.
 - **Lamp changes**: give a fixture's *Lamp* field the lamp's stock item (for example HPL-575).
   Logging a lamp change then takes one lamp from stock and resets the lamp hours to 0; voiding
   the record puts the lamp back on the shelf.
+- **Kits**: create an asset in *Kits and cases* (it gets a `KT` tag), then use its **Contents**
+  tab to scan in the assets that live in the case and add fixed stock quantities (for example
+  6 × XLR-10). Checking the kit out takes everything with it; if something is in repair or already
+  out, the dialog names it and a second press leaves it behind. Checking it in opens a checklist:
+  scan or tick what came back, note damage, count the cables. Anything not ticked is marked
+  Missing (untick *Mark … as Missing* to leave it with the borrower), and a cable shortfall can be
+  refilled from the store in the same step. The **Kits** view shows which kits are out or not ready.
 - **History** on each asset lists every change with the old and new value, who and when.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.

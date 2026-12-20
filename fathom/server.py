@@ -1778,7 +1778,8 @@ def r_stock_ledger(req: Request) -> Response:
 @route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkout", role="inv:circulate", summary="Check a single unit out to a person",
        tags=["shelf"], body="ShelfCheckout")
 def r_shelf_checkout(req: Request) -> Response:
-    from .shelf import checkout, item_view
+    from .kits import checkout
+    from .shelf import item_view
 
     checkout(req.params["item"], req.json(), author=req.username)
     return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
@@ -1787,10 +1788,34 @@ def r_shelf_checkout(req: Request) -> Response:
 @route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/checkin", role="inv:circulate", summary="Check a unit back in",
        tags=["shelf"], body="ShelfCheckin")
 def r_shelf_checkin(req: Request) -> Response:
-    from .shelf import checkin, item_view
+    from .kits import checkin
+    from .shelf import item_view
 
     checkin(req.params["item"], req.json(), author=req.username)
     return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
+
+
+@route("GET", "/api/v2/shelf/kits", role="inv:view", summary="Every live kit with its counts, loan and readiness", tags=["shelf"])
+def r_shelf_kits(req: Request) -> Response:
+    from .kits import listing
+
+    return Response.json({"kits": listing()})
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/kit", role="inv:view", summary="A kit's contents with each child's readiness",
+       tags=["shelf"])
+def r_shelf_kit(req: Request) -> Response:
+    from .kits import view
+
+    return Response.json(view(req.params["item"]))
+
+
+@route("PUT", "/api/v2/shelf/items/" + _SHELF_ITEM + "/kit", role="inv:edit", summary="Set a kit's contents ({assets, stock})",
+       tags=["shelf"], body="KitContents")
+def r_shelf_kit_put(req: Request) -> Response:
+    from .kits import set_contents
+
+    return Response.json(set_contents(req.params["item"], req.json(), author=req.username))
 
 
 @route("GET", "/api/v2/shelf/me", role="inv:view", summary="What the caller has checked out (their linked person record or login)",

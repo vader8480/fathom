@@ -152,6 +152,7 @@ SPEC_ROLES = {
     ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
     ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
     ("GET", "/api/v2/shelf/items/{}/maintenance"): "inv:view", ("POST", "/api/v2/shelf/items/{}/maintenance"): "inv:edit",
+    ("GET", "/api/v2/shelf/kits"): "inv:view", ("GET", "/api/v2/shelf/items/{}/kit"): "inv:view", ("PUT", "/api/v2/shelf/items/{}/kit"): "inv:edit",
     # asset register (FR-AIM-08..09, 80)
     ("GET", "/api/v2/shelf/items"): "inv:view", ("GET", "/api/v2/shelf/dashboard"): "inv:view", ("POST", "/api/v2/shelf/items/bulk"): "inv:edit",
     ("POST", "/api/v2/shelf/items/batch"): "inv:edit", ("POST", "/api/v2/shelf/items/{}/clone"): "inv:edit",
