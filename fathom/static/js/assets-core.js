@@ -2,11 +2,12 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | stock | people | catalog | me | scan | import
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | stock | people | catalog | me | scan | import
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'assets', label: 'Assets' },
+  { key: 'kits', label: 'Kits' },
   { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
@@ -15,11 +16,18 @@ export const VIEWS = [
   { key: 'import', label: 'Import', cap: 'edit' },
 ];
 export const DEFAULT_VIEW = 'dashboard';
-export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'maintenance', label: 'Maintenance' }, { key: 'files', label: 'Files' },
-  { key: 'history', label: 'History' }];
+export const ASSET_TABS = [{ key: 'overview', label: 'Overview' }, { key: 'contents', label: 'Contents', kit: true },
+  { key: 'maintenance', label: 'Maintenance' }, { key: 'files', label: 'Files' }, { key: 'history', label: 'History' }];
+
+// The asset page's tabs for this item (Contents only on kits).
+export function assetTabs(item) {
+  const kit = !!(item && item.is_kit);
+  return ASSET_TABS.filter(function (t) { return !t.kit || kit; });
+}
 
 function own(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
 function str(v) { return v === undefined || v === null ? '' : String(v); }
+function list(v) { return Array.isArray(v) ? v : []; }
 function dec(p) { try { return decodeURIComponent(p); } catch (e) { return p; } }
 
 export function parseHash(hash) {
@@ -229,6 +237,7 @@ const ACTIONS = {
   created: 'Added', updated: 'Edited', moved: 'Moved', archived: 'Archived', restored: 'Restored', checked_out: 'Checked out',
   checked_in: 'Checked in', placed: 'Placed in a project', removed: 'Removed from a project', disposal_requested: 'Disposal requested',
   disposal_approved: 'Disposal approved', disposal_rejected: 'Disposal rejected', damage_reported: 'Damage reported', purged: 'Deleted',
+  kit_changed: 'Kit contents changed', kit_returned: 'Kit returned with gaps',
   maintenance_logged: 'Maintenance logged', maintenance_corrected: 'Maintenance corrected', maintenance_voided: 'Maintenance voided',
 };
 
@@ -266,10 +275,11 @@ export function itemActions(item, caps) {
   const lc = str(it.lifecycle) || 'in_stock';
   const pending = !!(it.disposal && it.disposal.state === 'requested');
   const gone = lc === 'disposed' || lc === 'retired' || lc === 'lost';
+  const withKit = !!(it.kit_of && it.kit_of.out && (!it.assignment || it.assignment.kit));
   return {
     edit: has('edit') && live,
-    checkout: has('circulate') && live && single && !it.assignment && !gone && lc !== 'in_repair' && lc !== 'on_order',
-    checkin: has('circulate') && !!it.assignment,
+    checkout: has('circulate') && live && single && !it.assignment && !gone && lc !== 'in_repair' && lc !== 'on_order' && !withKit,
+    checkin: has('circulate') && !!it.assignment && !withKit,
     damage: has('circulate') && live && it.condition !== 'broken',
     repair: has('edit') && live && (lc === 'in_repair' || it.condition === 'broken'),
     dispose: has('edit') && live && !pending && lc !== 'disposed' && !it.assignment,
@@ -697,5 +707,52 @@ export function maintenanceSummary(totals, currency) {
   const parts = [n + (n === 1 ? ' record' : ' records')];
   if (Number(t.downtime_days)) parts.push(t.downtime_days + (t.downtime_days === 1 ? ' day' : ' days') + ' down');
   if (typeof t.cost === 'number' && t.cost) parts.push(money(t.cost, currency));
+  return parts.join(' \u00B7 ');
+}
+
+// Kits (FR-AIM-20..23). "AV-00012 (In repair), AV-00013 (checked out to Sam)" from a 409 kit_not_ready.
+export function kitBlockedText(details) {
+  return list(details && details.items).map(function (b) { return (b.asset_tag || b.name || b.id) + ' (' + b.reason + ')'; }).join(', ');
+}
+
+// The check-in body from the return checklist. rows: [{id, back, damaged, note}]; stock: [{item, expected,
+// returned}]; opts {mark, restock}. Rows not back are missing; {error} when a damaged row has no note or a
+// returned count is not a number.
+export function kitReturnBody(rows, stock, opts) {
+  const o = opts || {};
+  const out = { missing: [], damaged_items: [] };
+  for (let i = 0; i < list(rows).length; i++) {
+    const r = rows[i];
+    if (!r.back) { out.missing.push(r.id); continue; }
+    if (r.damaged) {
+      if (!str(r.note).trim()) return { error: 'Say what is damaged on ' + (r.label || r.id) + '.', item: r.id };
+      out.damaged_items.push({ item: r.id, note: str(r.note).trim() });
+    }
+  }
+  const lines = [];
+  for (let j = 0; j < list(stock).length; j++) {
+    const s = stock[j];
+    const v = str(s.returned).trim();
+    if (!/^\d+(\.\d+)?$/.test(v)) return { error: 'Say how many ' + (s.label || s.item) + ' came back.', item: s.item };
+    lines.push({ item: s.item, returned: Number(v) });
+  }
+  const body = {};
+  if (out.missing.length) { body.missing = out.missing; body.mark_missing = o.mark !== false; }
+  if (out.damaged_items.length) body.damaged_items = out.damaged_items;
+  if (lines.length) body.stock = lines;
+  const short = list(stock).some(function (s) { return Number(str(s.returned).trim()) < Number(s.expected); });
+  if (o.restock && short) body.restock_location = o.restock;
+  return { body: body };
+}
+
+// "3 of 4 back · 1 XLR short"
+export function kitReturnSummary(rows, stock) {
+  const r = list(rows);
+  const back = r.filter(function (x) { return x.back; }).length;
+  const parts = [back + ' of ' + r.length + ' back'];
+  list(stock).forEach(function (s) {
+    const n = Number(s.expected) - Number(str(s.returned).trim() || 0);
+    if (n > 0) parts.push(n + ' ' + (s.label || s.item) + ' short');
+  });
   return parts.join(' \u00B7 ');
 }

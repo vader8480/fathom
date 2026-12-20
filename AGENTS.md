@@ -125,6 +125,13 @@ components) and §6.14 (storage keys).
  lamp through `stock.record` (ledger `ref.maintenance`) inside the same
  lock. UI in `assets-maint.js`; suites `test_maintenance`,
  `test_ui_assets_maint`.
+ Kits (FR-AIM-20..23) are `fathom/kits.py`: `kit_contents` / `kit` are
+ read-only to the item routes and change only through
+ `kits.set_contents`; check-out / check-in of a kit cascade through the
+ `cascade` callback of `shelf.checkout` / `checkin` (same lock, one
+ save), and `shelf.kit_follow` keeps children with their kit on moves and
+ archives. UI in `assets-kits.js` (return checklist `#as-kit-ret` is a
+ D9 exemption); suites `test_kits`, `test_ui_assets_kits`.
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.
@@ -183,7 +190,7 @@ components) and §6.14 (storage keys).
   Exempt (D9): patch-table blocks, the label sheet, SOP Markdown tables,
   inspector editor grids, the documentation-import selection grids, the
   inventory import mapping grid `#as-imp-map`, the picklist editor
-  `#as-pick-values`, picker
+  `#as-pick-values`, the kit return checklist `#as-kit-ret`, picker
  dialogs (including the rack palette list and the device swap port mapping),
   the search list, explorer lists,
   the drag lists `#rk-unracked` / `#fp-unplaced`, the JSON view and viewer

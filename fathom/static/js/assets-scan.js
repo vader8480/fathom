@@ -125,11 +125,13 @@ function itemCard(main, id, ui) {
       sheet.appendChild(h('button', { type: 'button', class: 'as-big ghost', id: 'as-qa-other', onclick: function () { ui.checkoutDialog(it, reload); } }, 'Someone else\u2026'));
       buttons.appendChild(sheet);
     }
-    if (acts.indexOf('checkin') >= 0) {
+    if (acts.indexOf('checkin') >= 0 && it.is_kit) {
+      buttons.appendChild(h('button', { type: 'button', class: 'as-big primary', id: 'as-qa-checkin', onclick: function () { ui.checkinDialog(it, reload); } }, 'Check in the kit\u2026'));
+    } else if (acts.indexOf('checkin') >= 0) {
       buttons.appendChild(h('button', { type: 'button', class: 'as-big primary', id: 'as-qa-checkin', onclick: function () {
         ui.S.api.checkinShelfItem(it.id, {}).then(function () { ui.toast('Checked in', 'ok'); reload(); }, function (e) { ui.toast(ui.errMsg(e), 'err'); });
       } }, 'Check in'));
-      buttons.appendChild(h('button', { type: 'button', class: 'as-big', id: 'as-qa-checkin-damaged', onclick: function () { ui.checkinDialog(it, reload); } }, 'Check in damaged\u2026'));
+      if (!it.is_kit) buttons.appendChild(h('button', { type: 'button', class: 'as-big', id: 'as-qa-checkin-damaged', onclick: function () { ui.checkinDialog(it, reload); } }, 'Check in damaged\u2026'));
     }
     if (acts.indexOf('damage') >= 0) buttons.appendChild(h('button', { type: 'button', class: 'as-big', id: 'as-qa-damage', onclick: function () { ui.damageDialog(it, reload); } }, 'Report damage'));
     const photo = it.photo ? h('img', { class: 'as-qa-photo', alt: '', src: ui.S.api.inventoryFileUrl(it.photo, 'photo') }) : null;
@@ -142,6 +144,8 @@ function itemCard(main, id, ui) {
         h('p', null, [h('span', { class: 'as-chip ' + st.tone, id: 'as-qa-status' }, st.text)]),
         a.to ? h('p', { class: 'as-muted' }, 'With ' + a.to + (a.due ? ', due ' + a.due : '')) : null,
         it.location ? h('p', { class: 'as-muted' }, ui.S.labels.location[it.location] || it.location) : null,
+        it.kit_of ? h('p', { class: 'as-muted', id: 'as-qa-kit' }, ['Part of kit ', h('a', { href: buildHash({ view: 'assets', id: it.kit_of.id, tab: 'contents' }) },
+          it.kit_of.asset_tag || it.kit_of.name), it.kit_of.out ? ' (out with the kit)' : '']) : null,
       ]),
     ]));
     main.appendChild(buttons);

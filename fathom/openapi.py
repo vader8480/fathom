@@ -236,10 +236,22 @@ def _components() -> Dict[str, Any]:
             "user": {"type": "string", "description": "their Fathom username, when they have one"}, "location": {"type": "string"},
             "due": {"type": "string", "description": "YYYY-MM-DD; absent = today + checkout_days, empty = no due date"},
             "note": {"type": "string", "maxLength": 500},
-            "force": {"type": "boolean", "default": False, "description": "check out a unit that is placed in a live project (double-books it)"}}},
+            "force": {"type": "boolean", "default": False, "description": "check out a unit that is placed in a live project (double-books it)"},
+            "leave_behind": {"type": "array", "items": {"type": "string"}, "description": "kit: children that stay behind for this loan"}}},
         "ShelfCheckin": {"type": "object", "properties": {
             "location": {"type": "string"}, "condition": {"type": "string"}, "note": {"type": "string", "maxLength": 500},
-            "damaged": {"type": "boolean", "description": "return it Damaged and In repair; needs a note"}}},
+            "damaged": {"type": "boolean", "description": "return it Damaged and In repair; needs a note"},
+            "missing": {"type": "array", "items": {"type": "string"}, "description": "kit: children that did not come back"},
+            "mark_missing": {"type": "boolean", "default": True, "description": "kit: missing children become Missing (else they stay out)"},
+            "damaged_items": {"type": "array", "items": {"type": "object", "required": ["item", "note"], "properties": {
+                "item": {"type": "string"}, "note": {"type": "string", "maxLength": 500}}}},
+            "stock": {"type": "array", "description": "kit: what came back of each stock line", "items": {"type": "object", "required": ["item", "returned"],
+                "properties": {"item": {"type": "string"}, "returned": {"type": "number", "minimum": 0}}}},
+            "restock_location": {"type": "string", "description": "kit: issue each stock shortfall from here (else it is only noted)"}}},
+        "KitContents": {"type": "object", "properties": {
+            "assets": {"type": "array", "maxItems": 200, "items": {"type": "string"}, "description": "child asset ids (single units, not kits)"},
+            "stock": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["item", "qty"], "properties": {
+                "item": {"type": "string"}, "qty": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000}}}}}},
         "MaintenanceRecord": {"type": "object", "description": "a new record needs type and description; a correction sends supersedes and the changed keys", "properties": {
             "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "default today"},
             "type": {"type": "string", "description": "maintenance_type picklist id"}, "description": {"type": "string", "maxLength": 2000},

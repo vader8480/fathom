@@ -104,6 +104,7 @@ CATEGORIES: Tuple[Tuple[str, str, str, Tuple[Dict[str, Any], ...]], ...] = (
         _f("last_continuity_test_date", "Last continuity test", "date"))),
     ("tool", "Tool / test gear", "other", (
         _f("calibration_due", "Calibration due", "date"),)),
+    ("kit", "Kits and cases", "container", ()),
     ("other", "Other", "other", ()),
     ("consumable", "Consumables", "other", ()),
     ("cable_bulk", "Bulk cable", "other", ()),
@@ -119,7 +120,7 @@ _SEED_PLACE: Dict[str, Tuple[str, str, str]] = {
     "it": ("", "serialized", "IT"), "computer": ("it", "", ""), "server": ("it", "", ""), "mobile": ("it", "", ""), "peripheral": ("it", "", ""),
     "nw": ("", "serialized", "NW"), "network": ("nw", "", ""), "infrastructure": ("nw", "", ""),
     "av": ("", "serialized", "AV"), "audio": ("av", "", ""), "video": ("av", "", ""), "broadcast": ("av", "", ""),
-    "lighting": ("", "serialized", "LX"), "cable": ("", "serialized", "CB"), "tool": ("", "serialized", "TL"), "other": ("", "serialized", "GN"),
+    "lighting": ("", "serialized", "LX"), "cable": ("", "serialized", "CB"), "tool": ("", "serialized", "TL"), "kit": ("", "serialized", "KT"), "other": ("", "serialized", "GN"),
     "consumable": ("", "stock", ""), "cable_bulk": ("consumable", "", ""), "lamp": ("consumable", "", ""), "battery": ("consumable", "", ""),
     "tape": ("consumable", "", ""), "connector": ("consumable", "", ""),
 }
