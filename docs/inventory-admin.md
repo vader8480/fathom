@@ -122,6 +122,13 @@ typed tag.
   scan or tick what came back, note damage, count the cables. Anything not ticked is marked
   Missing (untick *Mark … as Missing* to leave it with the borrower), and a cable shortfall can be
   refilled from the store in the same step. The **Kits** view shows which kits are out or not ready.
+- **Audits**: open **Audits**, pick a location (the rooms inside it are included) and press
+  *Start audit*. Walk the room scanning labels with a handheld scanner or *Use the camera* on a
+  phone; the screen shows what is found, what is not found yet and anything that belongs
+  elsewhere. *Complete audit* stamps everything seen as audited and, if you tick them, moves the
+  strays to this location and marks what was not found as Missing (checked-out items never are).
+  The dashboard's **Not audited recently** tile (Catalog › Settings *Audit every*, 180 days by
+  default) and **End of life in 12 months** tile show what needs attention.
 - **History** on each asset lists every change with the old and new value, who and when.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.

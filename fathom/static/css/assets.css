@@ -201,3 +201,13 @@
 .as-kit-srow span { flex: 1; }
 .as-kit-srow input { width: 80px; }
 @media (pointer: coarse) { .as-kit-back input, .as-kit-row .as-toggle input { width: 24px; height: 24px; } .as-kit-row { min-height: 44px; } }
+
+/* Audits (§6.18) */
+.as-au-progress { margin: 4px 0 12px; font-size: 18px; font-weight: 600; }
+.as-scan-msg.as-au-ok { color: var(--ok); font-weight: 600; }
+.as-scan-msg.as-au-warn { color: var(--warn); font-weight: 600; }
+.as-scan-msg.as-au-muted { color: var(--muted); }
+.as-au-unknown { margin: 0 0 12px; padding-left: 18px; }
+.as-au-unknown code { font-family: var(--mono); }
+.as-au-done { display: flex; flex-direction: column; gap: 10px; max-width: 520px; }
+.as-au-actions { justify-content: flex-start; }

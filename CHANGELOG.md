@@ -25,6 +25,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   one write; items that are not ready are named and can be left behind. Checking a kit in opens a
   return checklist (scan to tick, damaged notes, stock counts): what is not back is marked Missing,
   and a stock shortfall can be refilled from a store location.
+- **Audits** (FR-AIM-60..63): the new **Audits** view starts an audit of a location (and the places
+  inside it); the audit screen takes scans from a handheld scanner, the keyboard or the phone camera
+  and shows what was found, what is still missing and what turned up from elsewhere. Completing it
+  stamps everything seen as audited and can move the strays here and mark what was not found as
+  Missing. New dashboard tiles and list filters: **Not audited recently** (Catalog › Settings
+  *Audit every*, 180 days by default) and **End of life in 12 months**.
 
 ## 0.4.0
 

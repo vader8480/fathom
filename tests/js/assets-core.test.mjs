@@ -9,7 +9,7 @@ import {
   importMapping, importSummary, importDetail, exportUrl, VIEWS,
   slugKey, categoryBody, modelChoices, picklistBody, settingsPatch, tagPreview, PICKLIST_NAMES,
   maintenanceBody, maintenanceSummary, ASSET_TABS,
-  assetTabs, kitBlockedText, kitReturnBody, kitReturnSummary,
+  assetTabs, kitBlockedText, kitReturnBody, kitReturnSummary, auditProgress, auditCompleteBody, AUDIT_RESULTS, tiles as tilesOf,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -59,7 +59,7 @@ test('status chip and filter choices', () => {
   assert.deepEqual(statusOf({ lifecycle: 'disposed' }, labels), { text: 'Disposed', tone: 'muted' });
   assert.deepEqual(statusOf({ disposal: { state: 'requested' } }, labels), { text: 'Disposal requested', tone: 'warn' });
   const opts = statusOptions([{ id: 'in_stock', label: 'Available' }, { id: 'old', label: 'Old', retired: true }]);
-  assert.deepEqual(opts.map((o) => o.value), ['checked_out', 'overdue', 'disposal_requested', 'warranty_expiring', 'in_stock']);
+  assert.deepEqual(opts.map((o) => o.value), ['checked_out', 'overdue', 'disposal_requested', 'warranty_expiring', 'not_audited', 'eol_soon', 'in_stock']);
 });
 
 test('the form hides financial fields without the capability and patches only changes', () => {
@@ -359,4 +359,24 @@ test('kits: the return checklist body and summary', () => {
   assert.match(kitReturnBody([], [{ item: 's1', label: 'XLR', expected: 2, returned: '' }]).error, /XLR/);
   assert.deepEqual(kitReturnBody([], []).body, {});
   assert.equal(kitReturnSummary(rows, stock), '2 of 3 back \u00B7 1 XLR short');
+});
+
+test('audits: routes, progress, the complete body and tiles', () => {
+  assert.deepEqual([parseHash('#/audits/au-0000abcd').view, parseHash('#/audits/au-0000abcd').id], ['audits', 'au-0000abcd']);
+  assert.equal(parseHash('#/audits/it-0000abcd').id, '');
+  assert.equal(buildHash({ view: 'audits', id: 'au-0000abcd' }), '#/audits/au-0000abcd');
+  assert.equal(auditProgress({ expected: 30, found: 12, out: 2, not_found: 16, unexpected: 3, unknown: 0 }),
+    '12 of 30 found \u00B7 2 out \u00B7 16 not found \u00B7 3 unexpected');
+  assert.equal(auditProgress(null), '0 of 0 found');
+  const v = {
+    audit: { location: 'sanctuary' },
+    expected: [{ id: 'a', status: 'found' }, { id: 'b', status: 'not_found' }, { id: 'c', status: 'out' }],
+    unexpected: [{ id: 'x', location: 'office' }, { id: 'y', location: 'sanctuary' }],
+  };
+  assert.deepEqual(auditCompleteBody(v, { move: true, missing: true }), { move: ['x'], mark_missing: ['b'] });
+  assert.deepEqual(auditCompleteBody(v, {}), {});
+  assert.ok(AUDIT_RESULTS.found && AUDIT_RESULTS.unexpected && AUDIT_RESULTS.unknown);
+  const t = tilesOf({ counts: { not_audited: 4, eol_soon: 1 } });
+  assert.equal(t.filter((x) => x.key === 'not_audited')[0].href, '#/assets?f.status=not_audited');
+  assert.equal(t.filter((x) => x.key === 'eol_soon')[0].n, 1);
 });

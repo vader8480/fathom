@@ -19,6 +19,48 @@ function writeJson(key, v) {
   try { window.localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* private mode */ }
 }
 
+// A "Use the camera" button and its video where the browser has BarcodeDetector (else button and video are
+// null). o: {id, onCode(rawText), busy(), onError(text), errMsg}. The same code is ignored for 2 s so a
+// label held in view is read once.
+export function cameraReader(o) {
+  const has = typeof window.BarcodeDetector === 'function' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  if (!has) return { button: null, video: null, stop: function () {} };
+  const video = h('video', { class: 'as-scan-video', id: o.id + '-video', muted: true, playsinline: true, hidden: true });
+  let stream = null;
+  let timer = 0;
+  let last = '';
+  let lastAt = 0;
+  function stop() {
+    if (timer) { clearInterval(timer); timer = 0; }
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    video.hidden = true;
+  }
+  const button = h('button', { type: 'button', id: o.id + '-camera', class: 'as-big', onclick: function () {
+    if (stream) { stop(); return; }
+    let detector;
+    try { detector = new window.BarcodeDetector({ formats: ['qr_code', 'code_128'] }); } catch (e) { o.onError('This browser cannot read barcodes.'); return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function (s) {
+      stream = s;
+      video.srcObject = s;
+      video.hidden = false;
+      return video.play();
+    }).then(function () {
+      timer = setInterval(function () {
+        if (o.busy() || !stream) return;
+        detector.detect(video).then(function (codes) {
+          if (!codes || !codes.length) return;
+          const text = codes[0].rawValue;
+          if (text === last && Date.now() - lastAt < 2000) return;
+          last = text;
+          lastAt = Date.now();
+          o.onCode(text);
+        }, function () { /* next frame */ });
+      }, 300);
+    }, function (e) { stop(); o.onError('The camera did not start: ' + o.errMsg(e)); });
+  } }, 'Use the camera');
+  return { button: button, video: video, stop: stop };
+}
+
 export function viewScan(main, r, ui) {
   if (r.id) return r.id.indexOf('sk-') === 0 ? stockCard(main, r.id, ui) : itemCard(main, r.id, ui);
   const input = h('input', {
@@ -26,16 +68,16 @@ export function viewScan(main, r, ui) {
     enterkeyhint: 'go', placeholder: 'Scan or type a tag, serial or SKU', 'aria-label': 'Tag, serial or SKU',
   });
   const msg = h('p', { class: 'as-scan-msg', id: 'as-scan-msg', role: 'status', 'aria-live': 'polite' });
-  const video = h('video', { class: 'as-scan-video', id: 'as-scan-video', muted: true, playsinline: true, hidden: true });
-  const hasDetector = typeof window.BarcodeDetector === 'function' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-  let stream = null;
-  let timer = 0;
   let busy = false;
-  function stop() {
-    if (timer) { clearInterval(timer); timer = 0; }
-    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
-    video.hidden = true;
-  }
+  const cam = cameraReader({
+    id: 'as-scan', onCode: function (text) { go(text); },
+    busy: function () { return busy; },
+    onError: function (text) { msg.textContent = text; msg.className = 'as-scan-msg err'; },
+    errMsg: ui.errMsg,
+  });
+  const camera = cam.button;
+  const video = cam.video;
+  const stop = cam.stop;
   ui.S.view = { destroy: stop };
   function go(text) {
     const code = codeFromScan(text);
@@ -54,28 +96,12 @@ export function viewScan(main, r, ui) {
     });
   }
   ui.S.offs.push(on(input, 'keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); go(input.value); } }));
-  const camera = hasDetector ? h('button', { type: 'button', id: 'as-scan-camera', class: 'as-big', onclick: function () {
-    if (stream) { stop(); return; }
-    let detector;
-    try { detector = new window.BarcodeDetector({ formats: ['qr_code', 'code_128'] }); } catch (e) { msg.textContent = 'This browser cannot read barcodes.'; return; }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function (s) {
-      stream = s;
-      video.srcObject = s;
-      video.hidden = false;
-      return video.play();
-    }).then(function () {
-      timer = setInterval(function () {
-        if (busy || !stream) return;
-        detector.detect(video).then(function (codes) { if (codes && codes.length) go(codes[0].rawValue); }, function () { /* next frame */ });
-      }, 300);
-    }, function (e) { stop(); msg.textContent = 'The camera did not start: ' + ui.errMsg(e); msg.className = 'as-scan-msg err'; });
-  } }, 'Use the camera') : null;
   main.appendChild(ui.head('Scan', null, null));
   main.appendChild(h('section', { class: 'as-card as-scan' }, [
     input,
     h('button', { type: 'button', id: 'as-scan-go', class: 'as-big primary', onclick: function () { go(input.value); } }, 'Find'),
     camera, video, msg,
-    h('p', { class: 'as-muted as-scan-hint' }, hasDetector
+    h('p', { class: 'as-muted as-scan-hint' }, camera
       ? 'Point the camera at a QR or Code 128 label, use a handheld scanner, or type the code.'
       : 'On a phone, scan the QR label with the Camera app: it opens the item here. A handheld scanner or the keyboard works too.'),
   ]));

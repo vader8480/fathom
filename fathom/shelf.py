@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import ipaddress
+import calendar
 import json
 import os
 import re
@@ -59,10 +60,10 @@ DATE_FIELDS = ("purchase_date", "warranty_until", "in_service_date", "eol_date")
 MONEY_FIELDS = ("cost", "replacement_cost")
 DEPRECIATION_METHODS = ("straight_line", "none")
 # Cleared on clone: what makes a unit this unit, plus its circulation and disposal state.
-IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person", "kit", "kit_contents")
+IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person", "kit", "kit_contents", "audited")
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX_MACS = 8
-READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo", "kit", "kit_contents")
+READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo", "kit", "kit_contents", "audited")
 MAX_HISTORY = 500
 LOCATION_KINDS = ("site", "building", "room", "storage", "rack", "case", "vehicle", "other")
 
@@ -1130,7 +1131,7 @@ def set_locations(raw: Any) -> List[Dict[str, Any]]:
 
 _ORDER = ("id", "name", "category", "kind", "manufacturer", "model", "template", "quantity", "serial", "asset_tag", "hostname", "macs", "ip",
           "lifecycle", "condition", "location", "owner", "assignment", "kit", "kit_contents", "vendor", "cost", "currency", "purchase_date", "warranty_until", "po",
-          "specs", "fields", "notes", "archived", "created", "updated", "by")
+          "specs", "fields", "notes", "audited", "archived", "created", "updated", "by")
 
 
 def _ordered(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1372,9 +1373,38 @@ def _sort_value(it: Dict[str, Any], key: str, tree: Dict[str, Any], locations: D
 WARRANTY_SOON_DAYS = 90
 
 
-def _statuses(it: Dict[str, Any], today: str, cutoff: str) -> set:
+EOL_SOON_DAYS = 365
+GONE = ("retired", "disposed")
+
+
+def audit_before(today: Optional[str] = None) -> str:
+    """Assets last audited before this day (or never) are not audited: today less the ``audit_days`` setting."""
+    return _days_after(today or _today(), -int(inventory_catalog.settings().get("audit_days") or 180))
+
+
+def end_of_life(it: Dict[str, Any]) -> str:
+    """``eol_date``, else the in-service (or purchase) date plus the depreciation life; ``""`` when neither."""
+    if it.get("eol_date"):
+        return str(it["eol_date"])
+    start = str(it.get("in_service_date") or it.get("purchase_date") or "")
+    months = (it.get("depreciation") or {}).get("life_months") if isinstance(it.get("depreciation"), dict) else None
+    if not start or not isinstance(months, int) or isinstance(months, bool) or months <= 0:
+        return ""
+    try:
+        d = datetime.strptime(start, "%Y-%m-%d")
+    except ValueError:
+        return ""
+    y, m = divmod(d.month - 1 + months, 12)
+    year, month = d.year + y, m + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return "%04d-%02d-%02d" % (year, month, day)
+
+
+def _statuses(it: Dict[str, Any], today: str, cutoff: str, audit_cut: str = "") -> set:
     """Every ``f.status`` value the item matches: ``checked_out`` (and ``overdue``) or its lifecycle,
-    plus ``disposal_requested`` and ``warranty_expiring`` (ends within 90 days, not yet ended)."""
+    plus ``disposal_requested``, ``warranty_expiring`` (ends within 90 days, not yet ended), ``not_audited``
+    (a single asset not in a kit, not lost, retired or disposed, last audited before ``audit_cut`` or never)
+    and ``eol_soon`` (``end_of_life`` within 12 months or past, not retired or disposed)."""
     out = set()
     a = it.get("assignment") or {}
     if a:
@@ -1388,6 +1418,13 @@ def _statuses(it: Dict[str, Any], today: str, cutoff: str) -> set:
     w = str(it.get("warranty_until") or "")
     if w and today <= w <= _days_after(today, WARRANTY_SOON_DAYS):
         out.add("warranty_expiring")
+    lc = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
+    if audit_cut and lc not in GONE and lc != "lost" and not it.get("kit") and int(it.get("quantity") or 1) == 1 \
+            and str((it.get("audited") or {}).get("at") or "")[:10] < audit_cut:
+        out.add("not_audited")
+    eol = end_of_life(it)
+    if eol and lc not in GONE and eol <= _days_after(today, EOL_SOON_DAYS):
+        out.add("eol_soon")
     return out
 
 
@@ -1400,8 +1437,9 @@ def dashboard(limit: int = 10) -> Dict[str, Any]:
     data = snapshot()
     today = _today()
     cutoff = overdue_before(today)
+    audit_cut = audit_before(today)
     counts = {"assets": 0, "units": 0, "checked_out": 0, "overdue": 0, "disposal_requested": 0, "warranty_expiring": 0,
-              "damaged": 0, "archived": 0}
+              "not_audited": 0, "eol_soon": 0, "damaged": 0, "archived": 0}
     lifecycles: Dict[str, int] = {}
     overdue: List[Dict[str, Any]] = []
     for it in data["items"]:
@@ -1410,8 +1448,8 @@ def dashboard(limit: int = 10) -> Dict[str, Any]:
             continue
         counts["assets"] += 1
         counts["units"] += max(1, int(it.get("quantity") or 1))
-        st = _statuses(it, today, cutoff)
-        for k in ("checked_out", "overdue", "disposal_requested", "warranty_expiring"):
+        st = _statuses(it, today, cutoff, audit_cut)
+        for k in ("checked_out", "overdue", "disposal_requested", "warranty_expiring", "not_audited", "eol_soon"):
             counts[k] += 1 if k in st else 0
         counts["damaged"] += 1 if it.get("condition") == "broken" else 0
         lc = str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE)
@@ -1428,7 +1466,7 @@ def query(params: Dict[str, str], role_for: Optional[RoleFor], financial: bool =
     """One page of items for the asset list: ``q`` (every word must match the tag, serial, name, model,
     hostname, IP, MAC, spec values, owner, borrower or notes), ``f.<key>`` filters (``a|b`` matches either;
     category and location include their descendants; ``status`` is ``checked_out``, ``overdue``,
-    ``disposal_requested``, ``warranty_expiring`` or a lifecycle), ``archived``
+    ``disposal_requested``, ``warranty_expiring``, ``not_audited``, ``eol_soon`` or a lifecycle), ``archived``
     (``0`` default, ``1`` all, ``only``), ``sort`` (``-key`` descending), ``page`` (1-based), ``size`` (≤ 500).
     Without ``financial`` the cost sort and filters on financial keys (``vendor_id``) are ignored."""
     data = snapshot()
@@ -1470,7 +1508,8 @@ def _query(data: Dict[str, Any], params: Dict[str, str], financial: bool) -> Tup
         wants = set(filters["status"])
         today = _today()
         cutoff = overdue_before(today)
-        rows = [it for it in rows if wants & _statuses(it, today, cutoff)]
+        audit_cut = audit_before(today)
+        rows = [it for it in rows if wants & _statuses(it, today, cutoff, audit_cut)]
     if "lifecycle" in filters:
         rows = [it for it in rows if str(it.get("lifecycle") or asset_types.DEFAULT_LIFECYCLE) in filters["lifecycle"]]
     for key in ("condition", "department", "assigned_person", "vendor_id"):

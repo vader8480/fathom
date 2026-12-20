@@ -16,6 +16,7 @@ import { viewScan, labelsDialog } from './assets-scan.js';
 import { exportButton, viewImport } from './assets-io.js';
 import { maintenanceTab, logRepair } from './assets-maint.js';
 import { viewKits, contentsTab, kitReturnDialog } from './assets-kits.js';
+import { viewAudits } from './assets-audit.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -236,6 +237,7 @@ function onHash() {
   if (r.view === 'assets' && r.id) p = viewAsset(main, r);
   else if (r.view === 'assets') p = viewAssets(main, r);
   else if (r.view === 'kits') p = viewKits(main, stockUi());
+  else if (r.view === 'audits') p = viewAudits(main, r, stockUi());
   else if (r.view === 'stock' && r.id) p = viewStockItem(main, r, stockUi());
   else if (r.view === 'stock') p = viewStock(main, r, stockUi());
   else if (r.view === 'people') p = viewPeople(main);
@@ -1089,11 +1091,12 @@ function settingsForm(main, cat) {
   const currency = h('input', { type: 'text', id: 'as-set-currency', maxlength: 3, value: cur.currency || 'USD', disabled: !admin, autocomplete: 'off', style: 'text-transform: uppercase' });
   const checkout = num('as-set-checkout', cur.checkout_days, 1, 365);
   const grace = num('as-set-grace', cur.overdue_grace_days, 0, 90);
+  const audit = num('as-set-audit', cur.audit_days || 180, 30, 3650);
   const preview = h('span', { class: 'as-muted', id: 'as-set-preview' });
   const msg = h('p', { class: 'as-muted', id: 'as-set-msg', role: 'status' });
   function values() {
     return { pad: pad.value, separator: sep.value, auto: auto.checked, serialize_threshold: threshold.value, currency: currency.value,
-      checkout_days: checkout.value, overdue_grace_days: grace.value };
+      checkout_days: checkout.value, overdue_grace_days: grace.value, audit_days: audit.value };
   }
   function showPreview() { preview.textContent = 'Next tag looks like ' + tagPreview({ pad: Number(pad.value) || tags.pad, separator: sep.value }, 'AV', 42); }
   [pad, sep].forEach(function (el) { S.offs.push(on(el, 'input', showPreview)); S.offs.push(on(el, 'change', showPreview)); });
@@ -1115,10 +1118,11 @@ function settingsForm(main, cat) {
       field('Digits', pad, 'Zero-padded sequence length, 3 to 8.'), field('Separator', sep),
       h('label', { class: 'as-toggle as-wide' }, [auto, h('span', null, 'New assets get the next tag automatically')]), preview,
     ]),
-    h('h2', { class: 'as-h2' }, 'Check-out'),
+    h('h2', { class: 'as-h2' }, 'Check-out and audits'),
     h('div', { class: 'as-form' }, [
       field('Default loan (days)', checkout, 'The due date offered when checking an item out.'),
       field('Overdue grace (days)', grace, 'Days after the due date before a loan counts as overdue.'),
+      field('Audit every (days)', audit, 'Assets not audited for this long count as Not audited.'),
     ]),
     h('h2', { class: 'as-h2' }, 'Money'),
     h('div', { class: 'as-form' }, [

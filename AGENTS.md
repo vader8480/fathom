@@ -132,6 +132,12 @@ components) and §6.14 (storage keys).
  save), and `shelf.kit_follow` keeps children with their kit on moves and
  archives. UI in `assets-kits.js` (return checklist `#as-kit-ret` is a
  D9 exemption); suites `test_kits`, `test_ui_assets_kits`.
+ Audits (FR-AIM-60..63) are `fathom/audits.py`: one JSON file per session
+ under `<data>/inventory/audits/`; `expected` is a snapshot taken at the
+ start, and completion writes the `audited` stamp (read-only to item
+ routes), moves and missing marks in one shelf save. UI in
+ `assets-audit.js` (the camera reader is `assets-scan.cameraReader`);
+ suites `test_audits`, `test_ui_assets_audit`.
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.
