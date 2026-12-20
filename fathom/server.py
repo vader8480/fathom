@@ -1451,12 +1451,17 @@ def r_shelf_dashboard(req: Request) -> Response:
     from .inventory_access import INV_ROLE_LABELS, caps
     from .shelf import dashboard, snapshot
 
+    from .contracts import expiring
     from .people import person_for_username
     from .stock import low_count
     from .users import role_at_least
 
     out = dashboard()
     out["counts"]["low_stock"] = low_count()
+    exp = expiring()
+    out["counts"]["contracts_expiring"] = exp["contracts"]["90"]
+    out["counts"]["licenses_expiring"] = exp["licenses"]["90"]
+    out["expiring"] = exp
     me = person_for_username(req.username) if req.username else None
     out["me"] = {"id": me["id"], "name": me.get("name", "")} if me else None
     out.update({"locations": snapshot()["locations"], "inventory_role": req.inv_role, "inventory_role_label": INV_ROLE_LABELS.get(req.inv_role, req.inv_role),
@@ -1816,6 +1821,119 @@ def r_shelf_kit_put(req: Request) -> Response:
     from .kits import set_contents
 
     return Response.json(set_contents(req.params["item"], req.json(), author=req.username))
+
+
+_CONTRACT = {"contracts": r"(?P<contract>ct-[a-z0-9]{8})", "licenses": r"(?P<license>li-[a-z0-9]{8})"}
+
+
+def _ct_redact(req: "Request", rec: Dict[str, Any]) -> Dict[str, Any]:
+    """Without ``financial``: no cost, renewal cost or vendor; without ``edit``: no licence key."""
+    from .inventory_access import can, redact_item
+
+    out = rec if can(req.inv_role, "financial") else redact_item(rec)
+    if not can(req.inv_role, "edit") and "key" in out:
+        out = {k: v for k, v in out.items() if k != "key"}
+        out["has_key"] = True
+    return out
+
+
+def _ct_list(req: "Request", kind: str) -> Response:
+    from .contracts import listing
+
+    return Response.json({kind: [_ct_redact(req, r) for r in listing(kind, dict(req.query))]})
+
+
+def _ct_view(req: "Request", kind: str) -> Response:
+    from .contracts import view
+    from .shelf import item_history
+
+    rec = req.params[kind[:-1]]
+    out = _ct_redact(req, view(kind, rec))
+    out["history"] = _inv_redact_events(req, item_history(rec, req.role_for))
+    return Response.json(out)
+
+
+@route("GET", "/api/v2/shelf/contracts", role="inv:view", summary="Contracts (?archived=1|only&within=30|60|90&expired=1&asset=)", tags=["shelf"])
+def r_shelf_contracts(req: Request) -> Response:
+    return _ct_list(req, "contracts")
+
+
+@route("POST", "/api/v2/shelf/contracts", role="inv:edit", summary="Add a warranty, support, service or lease contract", tags=["shelf"], body="Contract")
+def r_shelf_contract_create(req: Request) -> Response:
+    from .contracts import create
+
+    return Response.json(_ct_redact(req, create("contracts", req.json(), author=req.username)), 201)
+
+
+@route("GET", "/api/v2/shelf/contracts/" + _CONTRACT["contracts"], role="inv:view", summary="A contract with its assets and history", tags=["shelf"])
+def r_shelf_contract(req: Request) -> Response:
+    return _ct_view(req, "contracts")
+
+
+@route("PATCH", "/api/v2/shelf/contracts/" + _CONTRACT["contracts"], role="inv:edit", summary="Change, link assets to or archive a contract",
+       tags=["shelf"], body="Contract")
+def r_shelf_contract_update(req: Request) -> Response:
+    from .contracts import update
+
+    return Response.json(_ct_redact(req, update("contracts", req.params["contract"], req.json(), author=req.username)))
+
+
+@route("GET", "/api/v2/shelf/licenses", role="inv:view", summary="Licences (?archived=1|only&within=30|60|90&expired=1&asset=)", tags=["shelf"])
+def r_shelf_licenses(req: Request) -> Response:
+    return _ct_list(req, "licenses")
+
+
+@route("POST", "/api/v2/shelf/licenses", role="inv:edit", summary="Add a software licence or subscription", tags=["shelf"], body="License")
+def r_shelf_license_create(req: Request) -> Response:
+    from .contracts import create
+
+    return Response.json(_ct_redact(req, create("licenses", req.json(), author=req.username)), 201)
+
+
+@route("GET", "/api/v2/shelf/licenses/" + _CONTRACT["licenses"], role="inv:view", summary="A licence with its assets and history", tags=["shelf"])
+def r_shelf_license(req: Request) -> Response:
+    return _ct_view(req, "licenses")
+
+
+@route("PATCH", "/api/v2/shelf/licenses/" + _CONTRACT["licenses"], role="inv:edit", summary="Change, link assets to or archive a licence",
+       tags=["shelf"], body="License")
+def r_shelf_license_update(req: Request) -> Response:
+    from .contracts import update
+
+    return Response.json(_ct_redact(req, update("licenses", req.params["license"], req.json(), author=req.username)))
+
+
+@route("GET", "/api/v2/shelf/contracts/" + _CONTRACT["contracts"] + "/files", role="inv:view", summary="Documents on a contract", tags=["shelf"])
+def r_inv_contract_files(req: Request) -> Response:
+    return _inv_files_list(req, "contract", req.params["contract"])
+
+
+@route("POST", "/api/v2/shelf/contracts/" + _CONTRACT["contracts"] + "/files", role="inv:edit", summary="Upload documents to a contract (?kind=)",
+       tags=["shelf"], body="Multipart")
+def r_inv_contract_files_post(req: Request) -> Response:
+    return _inv_files_upload(req, "contract", req.params["contract"])
+
+
+@route("GET", "/api/v2/shelf/licenses/" + _CONTRACT["licenses"] + "/files", role="inv:view", summary="Documents on a licence", tags=["shelf"])
+def r_inv_license_files(req: Request) -> Response:
+    return _inv_files_list(req, "license", req.params["license"])
+
+
+@route("POST", "/api/v2/shelf/licenses/" + _CONTRACT["licenses"] + "/files", role="inv:edit", summary="Upload documents to a licence (?kind=)",
+       tags=["shelf"], body="Multipart")
+def r_inv_license_files_post(req: Request) -> Response:
+    return _inv_files_upload(req, "license", req.params["license"])
+
+
+@route("GET", "/api/v2/shelf/items/" + _SHELF_ITEM + "/coverage", role="inv:view",
+       summary="An asset's coverage: warranty date, contracts and licences naming it", tags=["shelf"])
+def r_shelf_item_coverage(req: Request) -> Response:
+    from .contracts import coverage
+
+    out = coverage(req.params["item"])
+    for kind in ("contracts", "licenses"):
+        out[kind] = [_ct_redact(req, r) for r in out[kind]]
+    return Response.json(out)
 
 
 _AUDIT = r"(?P<audit>au-[a-z0-9]{8})"

@@ -2,13 +2,14 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | audits | stock | people | catalog | me | scan | import
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | audits | contracts | stock | people | catalog | me | scan | import
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'assets', label: 'Assets' },
   { key: 'kits', label: 'Kits' },
   { key: 'audits', label: 'Audits' },
+  { key: 'contracts', label: 'Contracts' },
   { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
@@ -46,6 +47,7 @@ export function parseHash(hash) {
   }
   if (view === 'stock') route.id = /^sk-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'audits') route.id = /^au-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
+  if (view === 'contracts') route.id = /^(ct|li)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'scan') route.id = /^(it|sk)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (qs) {
     new URLSearchParams(qs).forEach(function (v, k) {
@@ -62,7 +64,7 @@ export function buildHash(route) {
     segs.push(encodeURIComponent(r.id));
     if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
   }
-  if ((r.view === 'stock' || r.view === 'scan' || r.view === 'audits') && r.id) segs.push(encodeURIComponent(r.id));
+  if ((r.view === 'stock' || r.view === 'scan' || r.view === 'audits' || r.view === 'contracts') && r.id) segs.push(encodeURIComponent(r.id));
   let s = '#/' + segs.join('/');
   const q = [];
   Object.keys(r.query || {}).forEach(function (k) {
@@ -112,6 +114,8 @@ export const TILES = [
   { key: 'low_stock', label: 'Low stock', view: 'stock', query: { low: '1' }, warn: true },
   { key: 'not_audited', label: 'Not audited recently', query: { 'f.status': 'not_audited' } },
   { key: 'eol_soon', label: 'End of life in 12 months', query: { 'f.status': 'eol_soon' } },
+  { key: 'contracts_expiring', label: 'Contracts ending in 90 days', view: 'contracts', query: { within: '90' } },
+  { key: 'licenses_expiring', label: 'Licences ending in 90 days', view: 'contracts', query: { kind: 'licenses', within: '90' } },
 ];
 
 export function tiles(dash) {
@@ -264,6 +268,7 @@ export function eventLine(ev, labels) {
       parts.push(name + ': ' + (pair[0] == null || pair[0] === '' ? '\u2014' : str(pair[0])) + ' \u2192 ' + (pair[1] == null || pair[1] === '' ? '\u2014' : str(pair[1])));
     });
   }
+  if (e.key_changed) parts.push('licence key changed');
   if (e.note) parts.push('\u201C' + e.note + '\u201D');
   return {
     when: str(e.at).replace('T', ' ').slice(0, 16),
@@ -800,4 +805,115 @@ export function auditCompleteBody(view, opts) {
   if (o.move) body.move = list(v.unexpected).filter(function (r) { return r.location !== loc; }).map(function (r) { return r.id; });
   if (o.missing) body.mark_missing = list(v.expected).filter(function (r) { return r.status === 'not_found'; }).map(function (r) { return r.id; });
   return body;
+}
+
+// ------------------------------------------------------------ contracts and licences (FR-AIM-70..72)
+
+export const CONTRACT_KINDS = [
+  { value: 'warranty', label: 'Warranty' }, { value: 'support', label: 'Support' },
+  { value: 'service', label: 'Service' }, { value: 'lease', label: 'Lease' },
+];
+export const CONTRACT_STATUS = {
+  active: { text: 'Active', tone: 'ok' }, expiring: { text: 'Ending soon', tone: 'out' },
+  expired: { text: 'Expired', tone: 'warn' }, open: { text: 'No end date', tone: 'muted' },
+};
+// The list filter (`within` in the hash) and what each choice asks the server for.
+export const CONTRACT_FILTERS = [
+  { value: '', label: 'Current' }, { value: '30', label: 'Ending in 30 days' }, { value: '60', label: 'Ending in 60 days' },
+  { value: '90', label: 'Ending in 90 days' }, { value: 'expired', label: 'Expired' }, { value: 'archived', label: 'Archived' },
+];
+
+export function recordKind(id) {
+  return /^li-/.test(str(id)) ? 'licenses' : 'contracts';
+}
+
+export function contractsQuery(query) {
+  const w = str(query && query.within);
+  if (w === '30' || w === '60' || w === '90') return { within: w };
+  if (w === 'expired') return { expired: '1' };
+  if (w === 'archived') return { archived: 'only' };
+  return {};
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validDay(v) {
+  if (!DAY_RE.test(v)) return false;
+  const d = new Date(v + 'T00:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+// Form values (strings) → the POST / PATCH body. With `cur`, only changed fields
+// are sent. Returns {body} or {error, field}.
+export function contractBody(kind, form, cur) {
+  const f = form || {};
+  const c = cur || null;
+  const out = {};
+  const lic = kind === 'licenses';
+  const text = lic ? ['name', 'vendor_id', 'vendor', 'product', 'key', 'notes'] : ['kind', 'name', 'provider_id', 'provider', 'number', 'renewal', 'contact', 'notes'];
+  const days = lic ? ['expires'] : ['start', 'end'];
+  const money = lic ? ['renewal_cost'] : ['cost'];
+  for (let i = 0; i < text.length; i++) {
+    const k = text[i];
+    if (own(f, k)) out[k] = str(f[k]).trim();
+  }
+  if (!out.name && (!c || own(out, 'name'))) return { error: 'Give it a name.', field: 'name' };
+  if (!lic && !c && !out.kind) return { error: 'Choose the kind of contract.', field: 'kind' };
+  for (let i = 0; i < days.length; i++) {
+    const k = days[i];
+    if (!own(f, k)) continue;
+    out[k] = str(f[k]).trim();
+    if (out[k] && !validDay(out[k])) return { error: 'Dates are YYYY-MM-DD.', field: k };
+  }
+  if (!lic) {
+    const start = own(out, 'start') ? out.start : str(c && c.start);
+    const end = own(out, 'end') ? out.end : str(c && c.end);
+    if (start && end && end < start) return { error: 'The end date is before the start date.', field: 'end' };
+  }
+  for (let i = 0; i < money.length; i++) {
+    const k = money[i];
+    if (!own(f, k)) continue;
+    const t = str(f[k]).trim();
+    if (!t) { out[k] = null; continue; }
+    const n = Number(t);
+    if (!isFinite(n) || n < 0) return { error: 'Amounts are numbers of 0 or more.', field: k };
+    out[k] = n;
+  }
+  if (lic && own(f, 'seats')) {
+    const t = str(f.seats).trim();
+    if (!t) out.seats = null;
+    else if (!/^\d+$/.test(t)) return { error: 'Seats is a whole number.', field: 'seats' };
+    else out.seats = parseInt(t, 10);
+  }
+  if (!c) {
+    Object.keys(out).forEach(function (k) { if (out[k] === '' || out[k] === null) delete out[k]; });
+    return { body: out };
+  }
+  const patch = {};
+  Object.keys(out).forEach(function (k) {
+    const was = c[k] === undefined || c[k] === null ? '' : c[k];
+    const now = out[k] === null ? '' : out[k];
+    if (String(was) !== String(now)) patch[k] = out[k];
+  });
+  return { body: patch };
+}
+
+// An asset's coverage (GET …/items/<id>/coverage) as rows for its Overview card.
+export function coverageRows(cov) {
+  const c = cov || {};
+  const kinds = labelMapOf(CONTRACT_KINDS);
+  const rows = [];
+  list(c.contracts).forEach(function (r) {
+    rows.push({ id: r.id, name: str(r.name), what: kinds[r.kind] || str(r.kind), ends: str(r.end), status: str(r.status) });
+  });
+  list(c.licenses).forEach(function (r) {
+    rows.push({ id: r.id, name: str(r.name), what: 'Licence', ends: str(r.expires), status: str(r.status) });
+  });
+  return rows;
+}
+
+function labelMapOf(opts) {
+  const out = {};
+  list(opts).forEach(function (o) { out[o.value] = o.label; });
+  return out;
 }

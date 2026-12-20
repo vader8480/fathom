@@ -223,7 +223,8 @@ class Query(unittest.TestCase):
             self.assertEqual(st, 200, b)
             d = jbody(b)
             self.assertEqual(d["counts"], {"assets": 6, "units": 45, "checked_out": 1, "overdue": 1, "disposal_requested": 1, "warranty_expiring": 1,
-                                           "not_audited": 5, "eol_soon": 0, "damaged": 1, "archived": 1, "low_stock": 0})
+                                           "not_audited": 5, "eol_soon": 0, "damaged": 1, "archived": 1, "low_stock": 0,
+                                           "contracts_expiring": 0, "licenses_expiring": 0})
             self.assertEqual(d["lifecycles"].get("in_repair"), 1)
             self.assertEqual([(o["name"], o["to"], o["due"]) for o in d["overdue"]], [("Laptop", "Jordan", "2020-01-01")])
             self.assertEqual((d["inventory_role"], d["projects"], [x["id"] for x in d["locations"]]), ("volunteer", False, ["hq"]))

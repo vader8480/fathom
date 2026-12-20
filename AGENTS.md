@@ -138,6 +138,11 @@ components) and §6.14 (storage keys).
  routes), moves and missing marks in one shelf save. UI in
  `assets-audit.js` (the camera reader is `assets-scan.cameraReader`);
  suites `test_audits`, `test_ui_assets_audit`.
+ Contracts and licences (FR-AIM-70..72) are `fathom/contracts.py`
+ (`<data>/inventory/contracts.json`, `ct-` / `li-` ids); `cost` and
+ `renewal_cost` are financial, and a licence `key` is dropped without
+ `edit` and never logged (`key_changed`). UI in `assets-contracts.js`;
+ suites `test_contracts`, `test_ui_assets_contracts`.
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.

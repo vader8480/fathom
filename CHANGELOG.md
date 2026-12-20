@@ -31,6 +31,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   stamps everything seen as audited and can move the strays here and mark what was not found as
   Missing. New dashboard tiles and list filters: **Not audited recently** (Catalog › Settings
   *Audit every*, 180 days by default) and **End of life in 12 months**.
+- **Contracts and licences** (FR-AIM-70..72): the new **Contracts** view keeps warranty, support,
+  service and lease contracts and software licences, each with its provider, dates, cost, documents,
+  history and the assets it covers (add them by tag or scan). Lists filter to what ends in 30, 60 or
+  90 days or has expired; licences show seats used against seats bought and keep the key visible
+  only to editors (never in history). Each asset's Overview gains a **Coverage** card, and the
+  dashboard gains **Contracts ending in 90 days** and **Licences ending in 90 days** tiles.
 
 ## 0.4.0
 
