@@ -1,0 +1,247 @@
+{
+ "_doc": "Rack location fit rule (SPEC FR-AIM-12): fathom.inventory_racks.fit and assets-core.rackFit must agree.",
+ "cases": [
+  {
+   "name": "empty rack",
+   "units": 42,
+   "placed": [],
+   "cand": {
+    "id": "x",
+    "u": 1,
+    "height": 1,
+    "face": "front"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "top unit fits",
+   "units": 42,
+   "placed": [],
+   "cand": {
+    "id": "x",
+    "u": 41,
+    "height": 2,
+    "face": "front"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "past the top",
+   "units": 42,
+   "placed": [],
+   "cand": {
+    "id": "x",
+    "u": 42,
+    "height": 2,
+    "face": "front"
+   },
+   "ok": false,
+   "reason": "out_of_range",
+   "conflicts": []
+  },
+  {
+   "name": "unit zero",
+   "units": 10,
+   "placed": [],
+   "cand": {
+    "id": "x",
+    "u": 0,
+    "height": 1,
+    "face": "front"
+   },
+   "ok": false,
+   "reason": "out_of_range",
+   "conflicts": []
+  },
+  {
+   "name": "small rack",
+   "units": 6,
+   "placed": [],
+   "cand": {
+    "id": "x",
+    "u": 5,
+    "height": 3,
+    "face": "front"
+   },
+   "ok": false,
+   "reason": "out_of_range",
+   "conflicts": []
+  },
+  {
+   "name": "same face overlap",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 10,
+     "height": 2,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 11,
+    "height": 1,
+    "face": "front"
+   },
+   "ok": false,
+   "reason": "occupied",
+   "conflicts": [
+    "a"
+   ]
+  },
+  {
+   "name": "other face is free",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 10,
+     "height": 2,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 11,
+    "height": 1,
+    "face": "rear"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "adjacent below",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 10,
+     "height": 2,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 8,
+    "height": 2,
+    "face": "front"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "adjacent above",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 10,
+     "height": 2,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 12,
+    "height": 3,
+    "face": "front"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "spans two units",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 10,
+     "height": 1,
+     "face": "front"
+    },
+    {
+     "id": "b",
+     "u": 12,
+     "height": 1,
+     "face": "front"
+    },
+    {
+     "id": "c",
+     "u": 20,
+     "height": 1,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 9,
+    "height": 4,
+    "face": "front"
+   },
+   "ok": false,
+   "reason": "occupied",
+   "conflicts": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "name": "moving itself",
+   "units": 42,
+   "placed": [
+    {
+     "id": "x",
+     "u": 10,
+     "height": 2,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 11,
+    "height": 2,
+    "face": "front"
+   },
+   "ok": true,
+   "reason": "",
+   "conflicts": []
+  },
+  {
+   "name": "rear overlap",
+   "units": 42,
+   "placed": [
+    {
+     "id": "a",
+     "u": 3,
+     "height": 1,
+     "face": "rear"
+    },
+    {
+     "id": "b",
+     "u": 3,
+     "height": 1,
+     "face": "front"
+    }
+   ],
+   "cand": {
+    "id": "x",
+    "u": 3,
+    "height": 1,
+    "face": "rear"
+   },
+   "ok": false,
+   "reason": "occupied",
+   "conflicts": [
+    "a"
+   ]
+  }
+ ]
+}

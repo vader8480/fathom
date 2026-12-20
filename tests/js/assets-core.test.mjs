@@ -1,6 +1,7 @@
 // Asset inventory page core (assets-core.js) and the DataTable remote helpers (SPEC §6.18, §6.13).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   parseHash, buildHash, itemsQuery, tiles, statusOf, statusOptions, formFields, formPatch, fieldValue, eventLine, itemActions, money,
   uploadKinds, fileSize, isImage, txEffects, txLine, lowOnly, qty,
@@ -11,6 +12,7 @@ import {
   maintenanceBody, maintenanceSummary, ASSET_TABS,
   assetTabs, kitBlockedText, kitReturnBody, kitReturnSummary, auditProgress, auditCompleteBody, AUDIT_RESULTS, tiles as tilesOf,
   contractBody, contractsQuery, coverageRows, recordKind, CONTRACT_FILTERS,
+  rackFit, locationTree, locationId, locationEdit, rackLabel, elevationRows,
 } from '../../fathom/static/js/assets-core.js';
 import { remoteView, remoteKey } from '../../fathom/static/js/datatable-core.js';
 
@@ -421,4 +423,40 @@ test('contracts: coverage rows', () => {
   assert.deepEqual(rows.map((r) => [r.id, r.what, r.ends, r.status]), [['ct-1', 'Warranty', '2027-01-01', 'active'], ['li-1', 'Licence', '', 'open']]);
   assert.deepEqual(coverageRows(null), []);
   assert.equal(eventLine({ action: 'updated', key_changed: true }).detail, 'licence key changed');
+});
+
+test('racks: the fit rule matches the shared fixture', () => {
+  const fx = JSON.parse(readFileSync(new URL('../fixtures/inventory_rack_contract.json', import.meta.url), 'utf8'));
+  fx.cases.forEach((c) => {
+    const r = rackFit(c.units, c.placed, c.cand);
+    assert.deepEqual([r.ok, r.reason, r.conflicts], [c.ok, c.reason, c.conflicts], c.name);
+  });
+});
+
+test('locations: tree, ids, edits and routes', () => {
+  const locs = [{ id: 'b', name: 'Booth', parent: 'church' }, { id: 'church', name: 'Church' }, { id: 'a', name: 'Annex' },
+    { id: 'orphan', name: 'Orphan', parent: 'gone' }];
+  assert.deepEqual(locationTree(locs).map((r) => [r.loc.id, r.depth, r.path]),
+    [['a', 0, 'Annex'], ['church', 0, 'Church'], ['b', 1, 'Church \u203A Booth'], ['orphan', 0, 'Orphan']]);
+  assert.equal(locationId('Rack A', ['rack-a']), 'rack-a-2');
+  assert.equal(locationId('!!!', []), 'location');
+  const add = locationEdit(locs, { name: 'Rack A', kind: 'rack', parent: 'b', u_height: '24', numbering: 'top' }, null);
+  assert.deepEqual(add.locations[4], { id: 'rack-a', name: 'Rack A', kind: 'rack', parent: 'b', u_height: 24, numbering: 'top' });
+  assert.equal(add.id, 'rack-a');
+  assert.equal(locationEdit(locs, { name: 'X', kind: 'rack', u_height: '61' }, null).field, 'u_height');
+  assert.equal(locationEdit(locs, { name: '' }, null).field, 'name');
+  assert.equal(locationEdit(locs, { name: 'Church', parent: 'b' }, locs[1]).field, 'parent', 'not inside its own child');
+  const edit = locationEdit(add.locations, { name: 'Rack A', kind: 'storage', parent: 'b', u_height: '24' }, add.locations[4]);
+  assert.equal(edit.locations[4].u_height, undefined, 'rack fields go with the kind');
+  assert.deepEqual(parseHash('#/locations/rack-a'), { view: 'locations', id: 'rack-a', tab: '', query: {} });
+  assert.equal(buildHash({ view: 'locations', id: 'rack-a' }), '#/locations/rack-a');
+});
+
+test('racks: labels and elevation rows', () => {
+  assert.equal(rackLabel(42, 'bottom', 1), 1);
+  assert.equal(rackLabel(42, 'top', 1), 42);
+  const v = { u_height: 6, units: [{ id: 'a', u: 4, height: 2, face: 'front' }, { id: 'b', u: 1, height: 1, face: 'rear' }] };
+  assert.deepEqual(elevationRows(v, 'front').map((r) => [r.u, r.span, r.free]), [[6, 1, true], [5, 2, false], [3, 1, true], [2, 1, true], [1, 1, true]]);
+  assert.deepEqual(elevationRows(v, 'rear').map((r) => r.free), [true, true, true, true, true, false]);
+  assert.equal(elevationRows(Object.assign({ numbering: 'top' }, v), 'front')[0].label, 1);
 });

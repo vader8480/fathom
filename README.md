@@ -342,7 +342,9 @@ shows what changes.
   there; the dashboard shows assets not audited recently and assets
   reaching end of life. Contracts (warranty, support, service, lease) and
   software licences link to the assets they cover, with expiry windows,
-  seat counts, documents and a Coverage card on each asset.
+  seat counts, documents and a Coverage card on each asset. The Locations
+  view edits the location tree, and rack locations draw a front and rear
+  elevation where assets are placed by clicking a free unit.
   Categories form an editable tree (IT, Network and infrastructure, Audio /
   video, Lighting, Cable, Tools, Other, and Consumables tracked as stock),
   each with a tag prefix and a fieldset that its children inherit (text,

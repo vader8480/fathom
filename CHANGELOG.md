@@ -37,6 +37,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   90 days or has expired; licences show seats used against seats bought and keep the key visible
   only to editors (never in history). Each asset's Overview gains a **Coverage** card, and the
   dashboard gains **Contracts ending in 90 days** and **Licences ending in 90 days** tiles.
+- **Locations and racks** (FR-AIM-11..13): the new **Locations** view edits the location tree
+  (sites, buildings, rooms, storage, racks…) without opening a project. A rack location has a
+  height (42U by default) and unit numbering, and its page draws the front and rear elevation:
+  click a free unit to place an asset there, or *Unrack* it. Positions never overlap on a face
+  and are cleared when the asset moves. Asset pages gain **Move** (pick a location and, at a rack,
+  a free position) and show the rack position on the Overview.
 
 ## 0.4.0
 

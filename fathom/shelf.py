@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import asset_types, inventory_catalog, library, people
+from . import asset_types, inventory_catalog, inventory_racks, library, people
 from .access import members_only
 from .inventory_access import FINANCIAL
 from .inventory_store import InventoryError, diff as _diff, events_path, lock, log_event, now as _now, read_cached, shelf_dir
@@ -60,7 +60,7 @@ DATE_FIELDS = ("purchase_date", "warranty_until", "in_service_date", "eol_date")
 MONEY_FIELDS = ("cost", "replacement_cost")
 DEPRECIATION_METHODS = ("straight_line", "none")
 # Cleared on clone: what makes a unit this unit, plus its circulation and disposal state.
-IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person", "kit", "kit_contents", "audited")
+IDENTITY_FIELDS = ("serial", "asset_tag", "hostname", "macs", "ip", "assignment", "disposal", "assigned_person", "kit", "kit_contents", "audited", "rack_u")
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX_MACS = 8
 READ_ONLY = ("id", "created", "updated", "by", "assignment", "disposal", "photo", "kit", "kit_contents", "audited")
@@ -193,7 +193,15 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
         loc = str(raw.get("location") or "")
         if loc and loc not in set(locations):
             raise ShelfError(400, f"unknown location '{loc}'", "bad_ref", {"field": "location"})
+        if loc != (base or {}).get("location", "") and "rack_u" not in raw:
+            out.pop("rack_u", None)
         out["location"] = loc
+    if "rack_u" in raw:
+        ru = inventory_racks.clean_rack_u(raw.get("rack_u"))
+        if ru:
+            out["rack_u"] = ru
+        else:
+            out.pop("rack_u", None)
     for key in DATE_FIELDS:
         if key in raw:
             d = str(raw.get(key) or "")
@@ -248,6 +256,8 @@ def clean_item(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, locat
             out.pop("fields", None)
     if "archived" in raw:
         out["archived"] = raw.get("archived") is True
+        if out["archived"]:
+            out.pop("rack_u", None)
     out.setdefault("kind", "other")
     if "specs" in raw or "category" in raw or "kind" in raw:
         try:
@@ -343,6 +353,7 @@ def clean_locations(raw: Any, items: Iterable[Dict[str, Any]] = ()) -> List[Dict
             if kind not in LOCATION_KINDS:
                 raise ShelfError(400, f"unknown location kind '{kind}'", "bad_enum", {"location": lid})
             ent["kind"] = kind
+        inventory_racks.clean_rack_fields(loc, ent)
         if loc.get("temporary") is True:
             ent["temporary"] = True
         due = str(loc.get("due") or "").strip()
@@ -496,6 +507,7 @@ def _new_items(data: Dict[str, Any], bodies: List[Dict[str, Any]], author: str) 
                 taken.add(str(item["asset_tag"]).lower())
         item["id"] = new_item_id(ids)
         ids.add(item["id"])
+        inventory_racks.check_item(data["items"] + made, data["locations"], item)
         clash = _identity_clash(data["items"] + made, item)
         if clash:
             clash = dict(clash, index=len(made))
@@ -608,6 +620,7 @@ def batch_update(raw: Dict[str, Any], author: str = "") -> Dict[str, Any]:
                 item["asset_tag"] = _next_tag(data, item, tree, taken)
             if cur.get("assignment") and int(item.get("quantity") or 1) != 1:
                 raise ShelfError(409, "check the unit in before turning it into a pool", "checked_out", {"item": iid})
+            inventory_racks.check_item(data["items"], data["locations"], item)
             changes = _diff(cur, item)
             if not changes:
                 continue
@@ -648,6 +661,7 @@ def update_item(item_id: str, raw: Dict[str, Any], author: str = "") -> Dict[str
             raise ShelfError(409, _clash_message(clash), "duplicate_unit", clash)
         if cur.get("assignment") and int(item.get("quantity") or 1) != 1:
             raise ShelfError(409, "check the unit in before turning it into a pool", "checked_out")
+        inventory_racks.check_item(data["items"], data["locations"], item)
         changes = _diff(cur, item)
         if not changes:
             return cur
@@ -756,6 +770,7 @@ def kit_follow(data: Dict[str, Any], changed: Iterable[str], stamp: str, author:
             for c in kids:
                 if (c.get("location") or "") != (it.get("location") or ""):
                     old = c.get("location")
+                    c.pop("rack_u", None)
                     if it.get("location"):
                         c["location"] = it["location"]
                     else:
@@ -1125,12 +1140,13 @@ def set_locations(raw: Any) -> List[Dict[str, Any]]:
     with lock():
         data = load()
         data["locations"] = clean_locations(raw, data["items"])
+        inventory_racks.check_locations(data["locations"], data["items"])
         _save(data)
         return data["locations"]
 
 
 _ORDER = ("id", "name", "category", "kind", "manufacturer", "model", "template", "quantity", "serial", "asset_tag", "hostname", "macs", "ip",
-          "lifecycle", "condition", "location", "owner", "assignment", "kit", "kit_contents", "vendor", "cost", "currency", "purchase_date", "warranty_until", "po",
+          "lifecycle", "condition", "location", "rack_u", "owner", "assignment", "kit", "kit_contents", "vendor", "cost", "currency", "purchase_date", "warranty_until", "po",
           "specs", "fields", "notes", "audited", "archived", "created", "updated", "by")
 
 

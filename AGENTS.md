@@ -143,6 +143,13 @@ components) and §6.14 (storage keys).
  `renewal_cost` are financial, and a licence `key` is dropped without
  `edit` and never logged (`key_changed`). UI in `assets-contracts.js`;
  suites `test_contracts`, `test_ui_assets_contracts`.
+ Rack locations (FR-AIM-11..13) are `fathom/inventory_racks.py` (pure
+ rules; `shelf` calls `check_item` on every item write and
+ `check_locations` on location writes). Its `fit` mirrors
+ `assets-core.rackFit` (`rack-core.fits` on half-depth placements), pinned
+ by `tests/fixtures/inventory_rack_contract.json`. UI in
+ `assets-locations.js`; suites `test_inventory_racks`,
+ `test_ui_assets_locations`.
  Check-out (FR-AIM-30..33) takes a `person` id or `"me"`; overdue is
  always `shelf.overdue_before()` (today less `overdue_grace_days`), never
  a bare `due < today`. API suite `test_checkout`.
