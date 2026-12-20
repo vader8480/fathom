@@ -337,7 +337,10 @@ shows what changes.
   (`<data>/inventory/maintenance.jsonl`); a lamp change takes the linked
   lamp from stock and resets the lamp hours. Kits (the *Kits and cases*
   category) hold assets and fixed stock quantities, go out and come back
-  as one, and are checked in against a return checklist.
+  as one, and are checked in against a return checklist. Audits walk a
+  location with a scanner (or a phone camera) and reconcile what is really
+  there; the dashboard shows assets not audited recently and assets
+  reaching end of life.
   Categories form an editable tree (IT, Network and infrastructure, Audio /
   video, Lighting, Cable, Tools, Other, and Consumables tracked as stock),
   each with a tag prefix and a fieldset that its children inherit (text,

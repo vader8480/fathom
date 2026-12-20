@@ -2,12 +2,13 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | stock | people | catalog | me | scan | import
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | audits | stock | people | catalog | me | scan | import
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'assets', label: 'Assets' },
   { key: 'kits', label: 'Kits' },
+  { key: 'audits', label: 'Audits' },
   { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
@@ -44,6 +45,7 @@ export function parseHash(hash) {
     if (route.id) route.tab = ASSET_TABS.some(function (t) { return t.key === parts[2]; }) ? parts[2] : 'overview';
   }
   if (view === 'stock') route.id = /^sk-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
+  if (view === 'audits') route.id = /^au-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'scan') route.id = /^(it|sk)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (qs) {
     new URLSearchParams(qs).forEach(function (v, k) {
@@ -60,7 +62,7 @@ export function buildHash(route) {
     segs.push(encodeURIComponent(r.id));
     if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
   }
-  if ((r.view === 'stock' || r.view === 'scan') && r.id) segs.push(encodeURIComponent(r.id));
+  if ((r.view === 'stock' || r.view === 'scan' || r.view === 'audits') && r.id) segs.push(encodeURIComponent(r.id));
   let s = '#/' + segs.join('/');
   const q = [];
   Object.keys(r.query || {}).forEach(function (k) {
@@ -108,6 +110,8 @@ export const TILES = [
   { key: 'disposal_requested', label: 'Disposal requests', query: { 'f.status': 'disposal_requested' }, warn: true },
   { key: 'warranty_expiring', label: 'Warranty ends in 90 days', query: { 'f.status': 'warranty_expiring', sort: 'warranty_until' } },
   { key: 'low_stock', label: 'Low stock', view: 'stock', query: { low: '1' }, warn: true },
+  { key: 'not_audited', label: 'Not audited recently', query: { 'f.status': 'not_audited' } },
+  { key: 'eol_soon', label: 'End of life in 12 months', query: { 'f.status': 'eol_soon' } },
 ];
 
 export function tiles(dash) {
@@ -125,6 +129,8 @@ export const STATUS_EXTRA = [
   { id: 'overdue', label: 'Overdue' },
   { id: 'disposal_requested', label: 'Disposal requested' },
   { id: 'warranty_expiring', label: 'Warranty ending' },
+  { id: 'not_audited', label: 'Not audited recently' },
+  { id: 'eol_soon', label: 'End of life soon' },
 ];
 
 // Status filter choices: check-out states first, then the lifecycle picklist.
@@ -237,6 +243,7 @@ const ACTIONS = {
   created: 'Added', updated: 'Edited', moved: 'Moved', archived: 'Archived', restored: 'Restored', checked_out: 'Checked out',
   checked_in: 'Checked in', placed: 'Placed in a project', removed: 'Removed from a project', disposal_requested: 'Disposal requested',
   disposal_approved: 'Disposal approved', disposal_rejected: 'Disposal rejected', damage_reported: 'Damage reported', purged: 'Deleted',
+  audited: 'Audited', marked_missing: 'Marked missing in an audit',
   kit_changed: 'Kit contents changed', kit_returned: 'Kit returned with gaps',
   maintenance_logged: 'Maintenance logged', maintenance_corrected: 'Maintenance corrected', maintenance_voided: 'Maintenance voided',
 };
@@ -643,6 +650,11 @@ export function settingsPatch(cur, form) {
   const grace = intIn(f.overdue_grace_days, 0, 90);
   if (grace === null) return { error: 'Grace days must be 0 to 90.', field: 'overdue_grace_days' };
   if (grace !== c.overdue_grace_days) patch.overdue_grace_days = grace;
+  if (f.audit_days !== undefined) {
+    const audit = intIn(f.audit_days, 30, 3650);
+    if (audit === null) return { error: 'Audit days must be 30 to 3650.', field: 'audit_days' };
+    if (audit !== c.audit_days) patch.audit_days = audit;
+  }
   return { patch: patch };
 }
 
@@ -755,4 +767,37 @@ export function kitReturnSummary(rows, stock) {
     if (n > 0) parts.push(n + ' ' + (s.label || s.item) + ' short');
   });
   return parts.join(' \u00B7 ');
+}
+
+// Audits (FR-AIM-60..63).
+export const AUDIT_RESULTS = {
+  found: { text: 'Found', tone: 'ok' },
+  unexpected: { text: 'Not expected here', tone: 'warn' },
+  in_kit: { text: 'In a kit on the list', tone: 'muted' },
+  duplicate: { text: 'Already scanned', tone: 'muted' },
+  stock: { text: 'A stock item, not an asset', tone: 'muted' },
+  unknown: { text: 'Nothing has this code', tone: 'warn' },
+};
+
+// "12 of 30 found · 2 out · 3 not found · 1 unexpected"
+export function auditProgress(counts) {
+  const c = counts || {};
+  const parts = [(Number(c.found) || 0) + ' of ' + (Number(c.expected) || 0) + ' found'];
+  if (c.out) parts.push(c.out + ' out');
+  if (c.not_found) parts.push(c.not_found + ' not found');
+  if (c.unexpected) parts.push(c.unexpected + ' unexpected');
+  if (c.unknown) parts.push(c.unknown + ' unknown');
+  return parts.join(' \u00B7 ');
+}
+
+// The complete body: move every unexpected asset not already at the location and/or mark every expected
+// asset that is still not found (never ones that are out).
+export function auditCompleteBody(view, opts) {
+  const v = view || {};
+  const o = opts || {};
+  const loc = v.audit && v.audit.location;
+  const body = {};
+  if (o.move) body.move = list(v.unexpected).filter(function (r) { return r.location !== loc; }).map(function (r) { return r.id; });
+  if (o.missing) body.mark_missing = list(v.expected).filter(function (r) { return r.status === 'not_found'; }).map(function (r) { return r.id; });
+  return body;
 }

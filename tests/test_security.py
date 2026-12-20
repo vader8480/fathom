@@ -152,6 +152,9 @@ SPEC_ROLES = {
     ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
     ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
     ("GET", "/api/v2/shelf/items/{}/maintenance"): "inv:view", ("POST", "/api/v2/shelf/items/{}/maintenance"): "inv:edit",
+    ("GET", "/api/v2/shelf/audits"): "inv:view", ("POST", "/api/v2/shelf/audits"): "inv:edit",
+    ("GET", "/api/v2/shelf/audits/{}"): "inv:view", ("POST", "/api/v2/shelf/audits/{}/scan"): "inv:edit",
+    ("POST", "/api/v2/shelf/audits/{}/complete"): "inv:edit", ("POST", "/api/v2/shelf/audits/{}/cancel"): "inv:edit",
     ("GET", "/api/v2/shelf/kits"): "inv:view", ("GET", "/api/v2/shelf/items/{}/kit"): "inv:view", ("PUT", "/api/v2/shelf/items/{}/kit"): "inv:edit",
     # asset register (FR-AIM-08..09, 80)
     ("GET", "/api/v2/shelf/items"): "inv:view", ("GET", "/api/v2/shelf/dashboard"): "inv:view", ("POST", "/api/v2/shelf/items/bulk"): "inv:edit",
@@ -195,6 +198,7 @@ PARAM_HINTS = {"name": "proj", "room": "main", "device": "atem-mini", "rack": "r
                "invite": "inv-000000000000000000000000",  # phase2 P2A
                "sid": "sc-00000000",  # phase3 P3A
                "fmt": "png",  # phase5 P5C
+               "audit": "au-00000000",
                "starter": "church-chapel",  # phase6 P6A
                "fid": "f-00000000",  # gallery folders
                "item": "it-00000000",  # equipment shelf

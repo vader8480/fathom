@@ -248,6 +248,14 @@ def _components() -> Dict[str, Any]:
             "stock": {"type": "array", "description": "kit: what came back of each stock line", "items": {"type": "object", "required": ["item", "returned"],
                 "properties": {"item": {"type": "string"}, "returned": {"type": "number", "minimum": 0}}}},
             "restock_location": {"type": "string", "description": "kit: issue each stock shortfall from here (else it is only noted)"}}},
+        "AuditStart": {"type": "object", "required": ["location"], "properties": {
+            "location": {"type": "string", "description": "a location id; one open audit per location"},
+            "include_children": {"type": "boolean", "description": "default true: the location and every location under it"}}},
+        "AuditScan": {"type": "object", "required": ["code"], "properties": {
+            "code": {"type": "string", "maxLength": 300, "description": "an asset tag, serial, id or /t/ URL"}}},
+        "AuditComplete": {"type": "object", "properties": {
+            "move": {"type": "array", "items": {"type": "string"}, "description": "unexpected assets to move to the audited location"},
+            "mark_missing": {"type": "array", "items": {"type": "string"}, "description": "expected assets not found to mark lost"}}},
         "KitContents": {"type": "object", "properties": {
             "assets": {"type": "array", "maxItems": 200, "items": {"type": "string"}, "description": "child asset ids (single units, not kits)"},
             "stock": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["item", "qty"], "properties": {
@@ -290,7 +298,8 @@ def _components() -> Dict[str, Any]:
                                                       "separator": {"type": "string", "enum": ["-", ".", ""]}, "auto": {"type": "boolean"}}},
             "serialize_threshold": {"type": "number", "minimum": 0}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
             "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365},
-            "overdue_grace_days": {"type": "integer", "minimum": 0, "maximum": 90}}},
+            "overdue_grace_days": {"type": "integer", "minimum": 0, "maximum": 90},
+            "audit_days": {"type": "integer", "minimum": 30, "maximum": 3650}}},
         "Person": {"type": "object", "properties": {
             "name": {"type": "string", "maxLength": 120}, "email": {"type": "string"}, "phone": {"type": "string", "maxLength": 40},
             "department": {"type": "string", "description": "department id (dp-…)"},

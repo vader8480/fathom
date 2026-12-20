@@ -1818,6 +1818,56 @@ def r_shelf_kit_put(req: Request) -> Response:
     return Response.json(set_contents(req.params["item"], req.json(), author=req.username))
 
 
+_AUDIT = r"(?P<audit>au-[a-z0-9]{8})"
+
+
+@route("GET", "/api/v2/shelf/audits", role="inv:view", summary="Audit sessions, open ones first", tags=["shelf"])
+def r_shelf_audits(req: Request) -> Response:
+    from .audits import listing
+
+    return Response.json({"audits": listing()})
+
+
+@route("POST", "/api/v2/shelf/audits", role="inv:edit", summary="Start an audit of a location ({location, include_children})",
+       tags=["shelf"], body="AuditStart")
+def r_shelf_audit_start(req: Request) -> Response:
+    from .audits import start
+
+    return Response.json(start(req.json(), author=req.username), 201)
+
+
+@route("GET", "/api/v2/shelf/audits/" + _AUDIT, role="inv:view", summary="An audit: expected, found, unexpected and unknown",
+       tags=["shelf"])
+def r_shelf_audit(req: Request) -> Response:
+    from .audits import view
+
+    return Response.json(view(req.params["audit"]))
+
+
+@route("POST", "/api/v2/shelf/audits/" + _AUDIT + "/scan", role="inv:edit", summary="Record a scan in an open audit ({code})",
+       tags=["shelf"], body="AuditScan")
+def r_shelf_audit_scan(req: Request) -> Response:
+    from .audits import scan
+
+    return Response.json(scan(req.params["audit"], req.json(), author=req.username))
+
+
+@route("POST", "/api/v2/shelf/audits/" + _AUDIT + "/complete", role="inv:edit",
+       summary="Complete an audit: stamp what was seen, move and mark missing ({move, mark_missing})", tags=["shelf"], body="AuditComplete")
+def r_shelf_audit_complete(req: Request) -> Response:
+    from .audits import complete
+
+    return Response.json(complete(req.params["audit"], req.json(), author=req.username))
+
+
+@route("POST", "/api/v2/shelf/audits/" + _AUDIT + "/cancel", role="inv:edit", summary="Cancel an open audit (the file is kept)",
+       tags=["shelf"])
+def r_shelf_audit_cancel(req: Request) -> Response:
+    from .audits import cancel
+
+    return Response.json(cancel(req.params["audit"], author=req.username))
+
+
 @route("GET", "/api/v2/shelf/me", role="inv:view", summary="What the caller has checked out (their linked person record or login)",
        tags=["shelf"])
 def r_shelf_me(req: Request) -> Response:
@@ -1928,7 +1978,7 @@ def r_picklist(req: Request) -> Response:
     return Response.json({"values": set_picklist(req.params["pick"], req.json(), author=req.username)})
 
 
-@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days, overdue_grace_days)",
+@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days, overdue_grace_days, audit_days)",
        tags=["catalog"], body="InventorySettings")
 def r_inventory_settings(req: Request) -> Response:
     from .inventory_catalog import update_settings
