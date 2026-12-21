@@ -99,7 +99,7 @@ mistyped ones. The ones you are most likely to set:
 | `imagePullSecrets` | `[]` | pull secrets for a private package |
 | `config` | all empty | non-secret `FATHOM_*` settings as environment variables |
 | `secrets.existingSecret`, `secrets.values` | none | credentials as environment variables (existing Secret, or one the chart creates) |
-| `admin.enabled`, `admin.username`, `admin.existingSecret`, `admin.passwordKey`, `admin.password`, `admin.resetPassword` | `true`, `admin`, – , `password`, generated, `false` | first admin user |
+| `admin.enabled`, `admin.username`, `admin.existingSecret`, `admin.passwordKey`, `admin.password`, `admin.resetPassword`, `admin.resetMfa` | `true`, `admin`, – , `password`, generated, `false`, `false` | first admin user |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes`, `.volumeName`, `.subPath`, `.retainOnUninstall` | `true`, `5Gi`, cluster default, – , `[ReadWriteOnce]`, – , – , `true` | the data volume |
 | `service.type`, `service.port`, `service.nodePort` | `ClusterIP`, `8080`, – | Service |
 | `ingress.enabled`, `.className`, `.annotations`, `.hosts`, `.tls` | `false` | Ingress |
@@ -198,6 +198,17 @@ Lost the password? Set `admin.resetPassword=true` for one upgrade: the init
 container then sets the password from the Secret again (and signs that user
 out). Set `admin.enabled=false` to run without a login, or when you manage
 users with `FATHOM_AUTH` or `kubectl exec ... -- fathom user add`.
+
+Lost the phone with the admin's two-step sign-in (MFA) codes and the recovery
+codes? Any of these gets you back in:
+
+- `kubectl -n fathom exec deploy/fathom -- fathom user mfa-reset admin` turns
+  MFA off for that user and signs them out (`fathom user list` shows who has
+  it on). They enrol again at the next sign-in.
+- `admin.resetMfa=true` for one upgrade does the same from the init container.
+- Another admin can use *Reset MFA* under Settings › Users.
+- A `FATHOM_AUTH` login (in the Secret) is never asked for MFA: keep one as the
+  break-glass account.
 
 ## Private image or chart
 

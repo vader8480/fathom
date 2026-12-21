@@ -184,7 +184,36 @@ Restart the server, then under **Catalog › Settings › Email** send a test em
   password). `fathom inventory notify --dry-run -v` prints the same preview on the server, and a
   systemd timer can run `fathom inventory notify` instead of the built-in scheduler.
 
-## 9. Data and backups
+## 9. Two-step sign-in
+
+Admins and managers must use an authenticator app (Microsoft Authenticator, Google Authenticator,
+1Password or similar) as a second step when they sign in. The first time they sign in after this is
+turned on, Fathom shows a QR code to scan, asks for one code from the app, and shows ten
+**recovery codes** to keep somewhere safe; nothing else opens until that is done. After that, every
+sign-in asks for the password and then the 6-digit code. Anyone else can turn it on for
+themselves under the account menu › **Two-step sign-in…**.
+
+- **Who must use it.** **Catalog › Settings › Two-step sign-in** lists the inventory roles that
+  must (admins and managers by default; a server admin counts as an admin).
+- **Lost phone.** Sign in with a recovery code instead of the app code (each works once), then
+  make new codes or ask an admin for a reset.
+- **Reset someone.** **Settings › Users** › *Reset MFA*, or on the server
+  `fathom user mfa-reset <name>`. It removes their app and codes and signs them out; if their role
+  requires it, they set it up again at their next sign-in.
+- **Locked out yourself (Kubernetes).** Reset from inside the pod:
+
+  ```sh
+  kubectl -n <namespace> exec deploy/fathom -- fathom user mfa-reset admin
+  ```
+
+  or upgrade the release once with `--set admin.resetMfa=true` (the init container resets the
+  `admin.username` account), then set it back to `false`. Accounts from `FATHOM_AUTH` never ask
+  for a code, so a break-glass account there always gets in; `FATHOM_MFA_REQUIRED=0` turns the
+  requirement off server-wide without touching anyone's app.
+- **Scripts** that use HTTP Basic auth (`curl -u`) need an account without two-step sign-in
+  (for example a technician that is not required to use it) or a `FATHOM_AUTH` account.
+
+## 10. Data and backups
 
 Inventory data lives in `<FATHOM_DATA>/inventory/`: `shelf.json` (assets and locations),
 `stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history),

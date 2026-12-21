@@ -685,3 +685,32 @@ a.btn.small{padding:2px 9px;font-size:12px;min-height:26px}
 .nt-pref input { margin-top: 3px; }
 .nt-pref.nt-off { opacity: .6; cursor: default; }
 @media (pointer: coarse) { .nt-pref { min-height: 44px; } }
+
+/* Two-step sign-in (mfa-enrol.js; login page, account menu) */
+.mfa-account, .mfa-enrol { display: grid; gap: 12px; min-width: min(380px, 80vw); }
+.mfa-form { display: grid; gap: 10px; }
+.field.mfa-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.mfa-field label { margin: 0; }
+.mfa-form .field input { width: 100%; font-size: 18px; letter-spacing: .12em; font-family: var(--mono, ui-monospace, monospace); }
+.mfa-intro, .mfa-status { margin: 0; }
+.mfa-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.mfa-qr { width: 200px; height: 200px; justify-self: center; background: #fff; border-radius: 8px; padding: 6px; }
+.mfa-key summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.mfa-key code { display: block; margin-top: 6px; font-size: 15px; letter-spacing: .06em; user-select: all; word-break: break-all; }
+.mfa-note { color: var(--muted); font-size: 12px; margin: 0; }
+.mfa-err { color: var(--err); min-height: 18px; font-size: 13px; }
+.mfa-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mfa-codes { margin: 0; padding: 10px 10px 10px 34px; columns: 2; column-gap: 24px; border: 1px solid var(--border); border-radius: 8px; }
+.mfa-codes code { font-size: 15px; user-select: all; }
+.mfa-recovery { display: grid; gap: 10px; }
+.mfa-recovery h3 { margin: 0; font-size: 15px; }
+.mfa-recovery p { margin: 0; }
+.mfa-check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.login .mfa-step { width: min(420px, 100%); }
+.login .mfa-card, .login .mfa-step > form { width: 100%; box-sizing: border-box; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+.login .mfa-card form { width: auto; background: none; border: 0; padding: 0; }
+.login .mfa-enrol { min-width: 0; }
+.login .mfa-check input, .login .mfa-row button { width: auto; min-height: 0; margin: 0; }
+.login .mfa-row button { min-height: 44px; }
+.login .mfa-step .ghost { margin-top: 8px; }
+@media (pointer: coarse) { .mfa-check { min-height: 44px; } }

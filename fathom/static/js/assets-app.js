@@ -9,7 +9,7 @@ import {
   VIEWS, assetTabs, kitBlockedText, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
   RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays, FIELD_TYPES, categoryBody, modelChoices,
-  PICKLIST_NAMES, picklistBody, settingsPatch, tagPreview, coverageRows, CONTRACT_STATUS, rackLabel, RACK_U_DEFAULT,
+  PICKLIST_NAMES, picklistBody, settingsPatch, MFA_ROLES, tagPreview, coverageRows, CONTRACT_STATUS, rackLabel, RACK_U_DEFAULT,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
@@ -21,6 +21,7 @@ import { viewContracts } from './assets-contracts.js';
 import { viewLocations, moveDialog } from './assets-locations.js';
 import { emailCard, notificationsDialog } from './assets-notify.js';
 import { DAMAGE_TO, DAMAGE_TO_LABELS } from './notify-core.js';
+import { sessionState } from './mfa-core.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -1136,12 +1137,19 @@ function settingsForm(main, cat) {
   const reminders = h('input', { type: 'checkbox', id: 'as-set-reminders', disabled: !admin });
   reminders.checked = !!nt.borrower_reminders;
   const damageTo = select(DAMAGE_TO.map(function (k) { return { value: k, label: DAMAGE_TO_LABELS[k] }; }), nt.damage_to || 'managers', { id: 'as-set-damage-to', disabled: !admin });
+  const mfaHad = (cur.mfa || {}).required_roles || [];
+  const mfaBoxes = MFA_ROLES.map(function (r) {
+    const box = h('input', { type: 'checkbox', id: 'as-set-mfa-' + r.value, 'data-mfa-role': r.value, disabled: !admin });
+    box.checked = mfaHad.indexOf(r.value) >= 0;
+    return h('label', { class: 'as-toggle' }, [box, h('span', null, r.label)]);
+  });
   const preview = h('span', { class: 'as-muted', id: 'as-set-preview' });
   const msg = h('p', { class: 'as-muted', id: 'as-set-msg', role: 'status' });
   function values() {
     return { pad: pad.value, separator: sep.value, auto: auto.checked, serialize_threshold: threshold.value, currency: currency.value,
       checkout_days: checkout.value, overdue_grace_days: grace.value, audit_days: audit.value,
-      notify_hour: hour.value, borrower_reminders: reminders.checked, damage_to: damageTo.value };
+      notify_hour: hour.value, borrower_reminders: reminders.checked, damage_to: damageTo.value,
+      mfa_roles: mfaBoxes.map(function (l) { return l.firstChild; }).filter(function (b) { return b.checked; }).map(function (b) { return b.getAttribute('data-mfa-role'); }) };
   }
   function showPreview() { preview.textContent = 'Next tag looks like ' + tagPreview({ pad: Number(pad.value) || tags.pad, separator: sep.value }, 'AV', 42); }
   [pad, sep].forEach(function (el) { S.offs.push(on(el, 'input', showPreview)); S.offs.push(on(el, 'change', showPreview)); });
@@ -1180,6 +1188,9 @@ function settingsForm(main, cat) {
       field('Damage reports go to', damageTo, 'Sent right away to those who have not turned them off.'),
       h('label', { class: 'as-toggle as-wide' }, [reminders, h('span', null, 'Remind borrowers by email once a day while a loan is overdue')]),
     ]),
+    h('h2', { class: 'as-h2' }, 'Two-step sign-in'),
+    h('p', { class: 'as-muted' }, 'These roles must use an authenticator app when signing in; they set it up at their next sign-in. Accounts from FATHOM_AUTH are exempt. Reset a lost phone under Settings \u203a Users or with fathom user mfa-reset.'),
+    h('div', { class: 'as-form', id: 'as-set-mfa' }, mfaBoxes),
     msg, save ? h('div', { class: 'as-imp-actions' }, [save]) : h('p', { class: 'as-muted' }, 'Only inventory admins can change these settings.'),
   ]));
   if (admin) emailCard(main, stockUi());
@@ -1280,8 +1291,8 @@ export function bootAssets() {
   });
   return S.api.session().then(function (s) {
     S.session = s;
-    if (s.auth_enabled && !s.authenticated) {
-      location.href = appRoot() + 'login?next=' + encodeURIComponent(location.pathname + location.hash);
+    if ((s.auth_enabled && !s.authenticated) || sessionState(s) === 'enrol') {
+      location.href = appRoot() + 'login?' + (sessionState(s) === 'enrol' ? 'enrol=1&' : '') + 'next=' + encodeURIComponent(location.pathname + location.hash);
       return null;
     }
     return loadShared().then(function () {

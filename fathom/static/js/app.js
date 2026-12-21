@@ -18,6 +18,8 @@ import {
 import { createDrawer } from './drawer.js';
 import { notifyPatch } from './notify-core.js';
 import { prefsForm } from './notify-prefs.js';
+import { accountPanel, codeStep, enrolPanel } from './mfa-enrol.js';
+import { sessionState } from './mfa-core.js';
 import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
 import { openSearch } from './search.js';
 import { createNotices, mountBell, skeleton, inlineError } from './feedback.js';
@@ -1984,6 +1986,7 @@ function userMenu() {
   items.push({ label: 'Suggest an improvement\u2026', id: 'app-menu-suggest', disabled: !A.ctx, action: function () { $('app-user').focus(); suggestImprovement(); } });
   if (s.auth_enabled && u) {
     items.push({ label: 'Notifications\u2026', id: 'app-menu-notify', action: notificationsDialog });
+    if (s.mfa) items.push({ label: 'Two-step sign-in\u2026', id: 'app-menu-mfa', action: mfaDialog });
     items.push({ label: 'Change password', action: changePasswordDialog });
     items.push({ sep: true });
     items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { return forgetCached(null); }).then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
@@ -2078,6 +2081,16 @@ function notificationsDialog() {
       A.api.updateMyNotify(res.body).then(function () { toast('Notifications saved', 'ok'); }, function (e) { toast(errMsg(e), 'err'); });
     });
   }, function (e) { toast(errMsg(e), 'err'); });
+}
+
+// Two-step sign-in for this account (FR-USER-21).
+function mfaDialog() {
+  const u = A.session && A.session.user;
+  const panel = accountPanel(A.api, { who: u ? u.username : '', onChange: function (on) {
+    if (A.session && A.session.mfa) A.session.mfa.enabled = on;
+    toast(on ? 'Two-step sign-in is on' : 'Two-step sign-in is off', 'ok');
+  } });
+  openDialog({ title: 'Two-step sign-in', body: panel.el, buttons: [{ label: 'Close', value: null, primary: true }] });
 }
 
 function changePasswordDialog() {
@@ -2797,8 +2810,8 @@ export function boot(root, opts) {
     return { auth_enabled: false, authenticated: true, user: null, offline: true, error: errMsg(e) };
   }).then(function (s) {
     A.session = s;
-    if (s.auth_enabled && !s.authenticated && !s.public_view) {
-      location.href = appRoot() + 'login?next=' + encodeURIComponent(location.pathname + location.search + location.hash);
+    if ((s.auth_enabled && !s.authenticated && !s.public_view) || sessionState(s) === 'enrol') {
+      location.href = appRoot() + 'login?' + (sessionState(s) === 'enrol' ? 'enrol=1&' : '') + 'next=' + encodeURIComponent(location.pathname + location.search + location.hash);
       return null;
     }
     if (s.user && s.user.role) A.role = s.user.role;
@@ -2861,8 +2874,39 @@ export function bootLogin() {
   const form = $('login-form');
   const err = $('login-error');
   const next = safeNext(new URLSearchParams(location.search).get('next'));
+  function finish() { clearBounces(); location.replace(next); }
+  function swap(el) {
+    form.hidden = true;
+    const old = $('mfa-step');
+    if (old) old.remove();
+    form.parentNode.appendChild(h('div', { class: 'mfa-step', id: 'mfa-step' }, el));
+  }
+  // Signed in with a role that requires two-step sign-in but not enrolled yet (FR-USER-22).
+  function showEnrol(who) {
+    const panel = enrolPanel(api, { who: who, doneLabel: 'Continue to Fathom', onDone: finish,
+      intro: 'Your role requires two-step sign-in. Set it up now; after this, signing in asks for your password and a code from your phone.' });
+    swap(h('div', { class: 'mfa-card' }, [h('h1', null, 'Fathom'), h('p', null, 'Set up two-step sign-in'), panel.el]));
+  }
+  function showCode(ticket) {
+    const step = codeStep({
+      onSubmit: function (code) {
+        return api.loginMfa(ticket, code).then(function (r) {
+          if (r.via !== 'recovery') { finish(); return; }
+          const left = r.recovery_left;
+          swap(h('div', { class: 'mfa-card', id: 'mfa-used-recovery' }, [h('h1', null, 'Fathom'),
+            h('p', null, 'Signed in with a recovery code. ' + left + ' recovery code' + (left === 1 ? '' : 's') + ' left; make new ones under your account menu \u203a Two-step sign-in.'),
+            h('button', { type: 'button', class: 'primary', id: 'mfa-continue', onclick: finish }, 'Continue')]));
+          $('mfa-continue').focus();
+        });
+      },
+      onBack: function () { location.reload(); },
+    });
+    swap(step.el);
+    step.focus();
+  }
   api.session().then(function (s) {
     if (s.auth_enabled && s.authenticated) {
+      if (sessionState(s) === 'enrol') { showEnrol(s.user ? s.user.username : ''); return; }
       const n = recentBounces();
       if (n < BOUNCE_LIMIT) { noteBounce(n + 1); location.replace(next); return; }
       clearBounces();
@@ -2878,10 +2922,13 @@ export function bootLogin() {
     e.preventDefault();
     err.textContent = '';
     const btn = $('login-submit');
+    const who = $('login-user').value.trim();
     btn.disabled = true;
-    api.login($('login-user').value.trim(), $('login-pass').value).then(function () {
-      clearBounces();
-      location.replace(next);
+    api.login(who, $('login-pass').value).then(function (r) {
+      btn.disabled = false;
+      if (r && r.mfa_required) { showCode(r.ticket); return; }
+      if (r && r.mfa_enrol) { showEnrol(who); return; }
+      finish();
     }, function (ex) {
       btn.disabled = false;
       err.textContent = ex.status === 401 ? 'Wrong username or password.' : ex.status === 429 ? 'Too many attempts. Wait a few minutes and try again.' : errMsg(ex);

@@ -192,7 +192,8 @@ def _components() -> Dict[str, Any]:
         "User": {"type": "object", "properties": {
             "username": {"type": "string"}, "role": {"type": "string", "enum": ["none", "viewer", "editor", "admin"]}, "disabled": {"type": "boolean"},
             "created": {"type": "string"}, "projects": obj, "password": {"type": "string", "writeOnly": True},
-            "inventory_role": _INV_ROLE, "email": {"type": "string", "description": "notification email; empty clears it"}}},
+            "inventory_role": _INV_ROLE, "email": {"type": "string", "description": "notification email; empty clears it"},
+            "mfa": {"type": "boolean", "description": "false resets two-step sign-in (and signs the user out); read: on or off"}}},
         "Login": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}},
         "Scene": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 80}, "note": {"type": "string"},
                                                                      "copy_from": {"type": "string", "description": "scene id (or base) whose data seeds the new scene; default = current state"},
@@ -325,7 +326,13 @@ def _components() -> Dict[str, Any]:
             "audit_days": {"type": "integer", "minimum": 30, "maximum": 3650},
             "notify": {"type": "object", "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23},
                                                         "borrower_reminders": {"type": "boolean"},
-                                                        "damage_to": {"type": "string", "enum": ["managers", "technicians", "none"]}}}}},
+                                                        "damage_to": {"type": "string", "enum": ["managers", "technicians", "none"]}}},
+            "mfa": {"type": "object", "properties": {"required_roles": {"type": "array", "items": {
+                "type": "string", "enum": ["admin", "manager", "technician", "volunteer", "read_only"]},
+                "description": "inventory roles that must use two-step sign-in (global admins count as admin)"}}}}},
+        "MfaCode": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "description": "6-digit code or a recovery code"}}},
+        "MfaLogin": {"type": "object", "required": ["ticket", "code"], "properties": {
+            "ticket": {"type": "string", "description": "from POST /api/v2/session"}, "code": {"type": "string"}}},
         "NotifyPrefs": {"type": "object", "properties": {
             "email": {"type": "string", "description": "where notification email goes; empty clears it"},
             "notify": _NOTIFY}},

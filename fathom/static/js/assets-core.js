@@ -676,8 +676,20 @@ export function settingsPatch(cur, form) {
     if (f.damage_to !== cn.damage_to) nt.damage_to = f.damage_to;
     if (Object.keys(nt).length) patch.notify = nt;
   }
+  if (f.mfa_roles !== undefined) {
+    const want = MFA_ROLES.map(function (r) { return r.value; }).filter(function (r) { return (f.mfa_roles || []).indexOf(r) >= 0; });
+    const had = ((c.mfa || {}).required_roles || []).slice();
+    if (want.join(',') !== MFA_ROLES.map(function (r) { return r.value; }).filter(function (r) { return had.indexOf(r) >= 0; }).join(',')) patch.mfa = { required_roles: want };
+  }
   return { patch: patch };
 }
+
+// Inventory roles that can be made to use two-step sign-in (settings.mfa.required_roles; fathom/mfa.py
+// REQUIRABLE). "admin" covers server admins too.
+export const MFA_ROLES = [
+  { value: 'admin', label: 'Admins (server and inventory)' }, { value: 'manager', label: 'Managers' },
+  { value: 'technician', label: 'Technicians' }, { value: 'volunteer', label: 'Volunteers' }, { value: 'read_only', label: 'Read-only' },
+];
 
 export function tagPreview(tags, prefix, n) {
   const t = tags || {};

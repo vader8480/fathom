@@ -88,7 +88,8 @@
         "existingSecret": { "type": "string" },
         "passwordKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$" },
         "password": { "type": "string", "pattern": "^$|^.{8,}$" },
-        "resetPassword": { "type": "boolean" }
+        "resetPassword": { "type": "boolean" },
+        "resetMfa": { "type": "boolean" }
       }
     },
     "discovery": {

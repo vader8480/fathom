@@ -691,14 +691,20 @@ def r_session_get(req: Request) -> Response:
     from .inventory_access import caps
     from .users import auth_enabled, public_view
 
+    from .mfa import enabled_for, must_enrol, required_for
+
     on = auth_enabled()
-    return Response.json({"auth_enabled": on, "authenticated": req.user is not None,
-                          "user": _user_out(req.user) if req.user else None, "public_view": public_view(),
-                          "inventory": {"role": req.inv_role, "caps": sorted(caps(req.inv_role))}})
+    out = {"auth_enabled": on, "authenticated": req.user is not None,
+           "user": _user_out(req.user) if req.user else None, "public_view": public_view(),
+           "inventory": {"role": req.inv_role, "caps": sorted(caps(req.inv_role))}}
+    if req.user is not None and req.auth_via != "local":
+        out["mfa"] = {"enabled": enabled_for(req.user), "required": required_for(req.user), "enrol": must_enrol(req.user)}
+    return Response.json(out)
 
 
 @route("POST", "/api/v2/session", role="public", summary="Log in (sets the session cookie)", tags=["session"], body="Login")
 def r_session_post(req: Request) -> Response:
+    from .mfa import enabled_for, make_ticket, must_enrol
     from .users import make_session, note_failure, note_success, throttled, verify
 
     body = req.json()
@@ -712,9 +718,86 @@ def r_session_post(req: Request) -> Response:
         note_failure(ip, username)
         raise ApiError(401, "wrong username or password", "bad_credentials")
     note_success(ip, username)
-    resp = Response.json({"user": _user_out(user)})
+    if enabled_for(user):
+        return Response.json({"mfa_required": True, "ticket": make_ticket(user)})
+    resp = Response.json({"user": _user_out(user), "mfa_enrol": must_enrol(user)})
     resp.cookies.append(_cookie(req, make_session(user), 1_209_600))
     return resp
+
+
+@route("POST", "/api/v2/session/mfa", role="public", summary="Second sign-in step: {ticket, code} (code or recovery code); sets the session cookie",
+       tags=["session"], body="MfaLogin")
+def r_session_mfa(req: Request) -> Response:
+    from .mfa import MfaError, check, read_ticket, status
+    from .users import make_session, note_failure, note_success, throttled
+
+    body = req.json()
+    user = read_ticket(str(body.get("ticket") or ""))
+    if user is None:
+        raise ApiError(401, "this sign-in has expired; enter your password again", "bad_ticket")
+    ip = req.remote_addr
+    if throttled(ip, user["username"]):
+        raise ApiError(429, "too many failed logins; try again in a few minutes", "throttled")
+    try:
+        via = check(user["username"], str(body.get("code") or ""))
+    except MfaError as exc:
+        if exc.code == "bad_code":
+            note_failure(ip, user["username"])
+        raise ApiError(exc.status, exc.message, exc.code)
+    note_success(ip, user["username"])
+    resp = Response.json({"user": _user_out(user), "via": via, "recovery_left": status(user)["recovery_left"]})
+    resp.cookies.append(_cookie(req, make_session(user), 1_209_600))
+    return resp
+
+
+def _mfa_call(fn: Callable[[], Any]) -> Any:
+    from .mfa import MfaError
+
+    try:
+        return fn()
+    except MfaError as exc:
+        raise ApiError(exc.status, exc.message, exc.code)
+
+
+@route("GET", "/api/v2/me/mfa", role="any", summary="My two-step sign-in status", tags=["users"])
+def r_me_mfa(req: Request) -> Response:
+    from .mfa import status
+
+    return Response.json(status(req.user))
+
+
+@route("POST", "/api/v2/me/mfa", role="any", summary="Start two-step sign-in enrolment: {secret, uri, qr_svg}", tags=["users"])
+def r_me_mfa_begin(req: Request) -> Response:
+    from .mfa import begin
+
+    return Response.json(_mfa_call(lambda: begin(req.user)))
+
+
+@route("POST", "/api/v2/me/mfa/confirm", role="any", summary="Confirm enrolment with a first code: {enabled, recovery_codes} (shown once)",
+       tags=["users"], body="MfaCode")
+def r_me_mfa_confirm(req: Request) -> Response:
+    from .mfa import confirm
+
+    code = str(req.json().get("code") or "")
+    return Response.json(_mfa_call(lambda: confirm(req.user, code)))
+
+
+@route("POST", "/api/v2/me/mfa/recovery", role="any", summary="New recovery codes after a current code: {recovery_codes}", tags=["users"], body="MfaCode")
+def r_me_mfa_recovery(req: Request) -> Response:
+    from .mfa import new_codes
+
+    code = str(req.json().get("code") or "")
+    return Response.json({"recovery_codes": _mfa_call(lambda: new_codes(req.user, code))})
+
+
+@route("DELETE", "/api/v2/me/mfa", role="any", summary="Turn my two-step sign-in off ({code}); refused while my role requires it",
+       tags=["users"], body="MfaCode")
+def r_me_mfa_off(req: Request) -> Response:
+    from .mfa import status, turn_off
+
+    code = str(req.json().get("code") or "")
+    _mfa_call(lambda: turn_off(req.user, code))
+    return Response.json(status(req.user))
 
 
 @route("DELETE", "/api/v2/session", role="public", summary="Log out", tags=["session"])
@@ -771,6 +854,12 @@ def r_user_patch(req: Request) -> Response:
             U.set_inventory_role(name, body["inventory_role"] or None)
         if "email" in body:
             U.set_email(name, body["email"] or None)
+        if "mfa" in body:
+            if body["mfa"] is not False:
+                raise ApiError(400, "mfa can only be reset (false); users turn it on themselves", "bad_value")
+            from .mfa import reset
+
+            reset(name)
     except U.UserError as exc:
         raise _user_error(exc)
     u = next(x for x in U.list_users() if x["username"] == name)
@@ -6504,6 +6593,8 @@ def r_api_docs(req: Request) -> Response:
 
 
 _MUTATING = ("POST", "PUT", "PATCH", "DELETE")
+# What an account that must enrol in MFA can still reach: the session, its own MFA routes, and public pages.
+_MFA_OPEN = re.compile(r"^/(api/v2/session(/.*)?|api/v2/me/mfa(/.*)?|login|static/.*|healthz|manifest\.webmanifest|sw\.js|favicon\.ico|apple-touch-icon\.png)$")
 _PUBLIC_VIEW_PREFIXES = ("/p/", "/builds/", "/c/")
 
 
@@ -6529,6 +6620,9 @@ def _authenticate(req: Request) -> None:
             note_failure(ip, user)
             raise ApiError(401, "wrong username or password", "auth_required", headers={"WWW-Authenticate": 'Basic realm="Fathom"'})
         note_success(ip, user)
+        if u.get("source") == "users" and u.get("mfa"):
+            raise ApiError(401, "this account uses two-step sign-in, so it cannot sign in with HTTP Basic auth; use an account without it for scripts",
+                           "mfa_required")
         req.user, req.auth_via = u, "basic"
         return
     # A stale duplicate (another Path/Domain scope, an older secret, a second Fathom on the same host) must
@@ -6614,6 +6708,14 @@ def dispatch(req: Request) -> Response:
                 raise ApiError(403, f"needs the {needed} role", "forbidden")
         if req.user is not None and needed.startswith("inv:"):
             _inv_require(req, needed[4:])
+    if req.user is not None and req.auth_via != "local" and needed != "public" and not _MFA_OPEN.match(req.path):
+        from .mfa import must_enrol
+
+        if must_enrol(req.user):
+            if req.method == "GET" and rt.page == "app" and req.wants_html():
+                nxt = quote(req.script_root + req.path, safe="")
+                return Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{req.script_root}/login?enrol=1&next={nxt}"})
+            raise ApiError(403, "turn on two-step sign-in first: your role requires it", "mfa_enrol_required")
     return rt.handler(req)
 
 

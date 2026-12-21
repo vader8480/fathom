@@ -109,6 +109,10 @@ admin:
   # start, which also signs that user out. Use it to recover a lost password,
   # then switch it off again.
   resetPassword: false
+  # true: turn off two-step sign-in (MFA) for that user on every pod start and
+  # sign them out, so a lost phone cannot lock the admin out. They enrol again
+  # at the next sign-in. Use it for one upgrade, then switch it off again.
+  resetMfa: false
 
 # Network discovery (README › Network discovery). In an ordinary pod the
 # passive probes only see the pod network: mDNS / Dante browsing and the ARP

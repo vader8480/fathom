@@ -57,7 +57,8 @@ PICKLISTS: Dict[str, Any] = {
 }
 DEFAULT_SETTINGS: Dict[str, Any] = {"tags": {"pad": 5, "separator": "-", "auto": True}, "serialize_threshold": 250,
                                     "currency": "USD", "checkout_days": 7, "overdue_grace_days": 0, "audit_days": 180,
-                                    "notify": {"hour": 7, "borrower_reminders": False, "damage_to": "managers"}}
+                                    "notify": {"hour": 7, "borrower_reminders": False, "damage_to": "managers"},
+                                    "mfa": {"required_roles": ["admin", "manager"]}}
 RECORD_KINDS = ("manufacturers", "vendors", "departments")
 _RECORD_PREFIX = {"vendors": "vn-", "departments": "dp-"}
 _RECORD_ENTITY = {"manufacturers": "manufacturer", "vendors": "vendor", "departments": "department"}
@@ -405,7 +406,7 @@ def settings() -> Dict[str, Any]:
     stored = _raw().get("settings")
     if isinstance(stored, dict):
         for k, v in stored.items():
-            if k in ("tags", "notify") and isinstance(v, dict):
+            if k in ("tags", "notify", "mfa") and isinstance(v, dict):
                 out[k].update(v)
             elif k in out:
                 out[k] = v
@@ -476,6 +477,17 @@ def update_settings(raw: Any, author: str = "") -> Dict[str, Any]:
                 if to not in ("managers", "technicians", "none"):
                     raise InventoryError(400, "notify.damage_to must be managers, technicians or none", "bad_value", {"field": "notify.damage_to"})
                 new["notify"]["damage_to"] = to
+        if "mfa" in raw:
+            m = raw.get("mfa")
+            if not isinstance(m, dict):
+                raise InventoryError(400, "mfa must be an object", "bad_type", {"field": "mfa"})
+            if "required_roles" in m:
+                rr = m.get("required_roles")
+                allowed = ("admin", "manager", "technician", "volunteer", "read_only")
+                if not isinstance(rr, list) or any(x not in allowed for x in rr):
+                    raise InventoryError(400, "mfa.required_roles must list inventory roles: " + ", ".join(allowed), "bad_value",
+                                         {"field": "mfa.required_roles"})
+                new["mfa"]["required_roles"] = [x for x in allowed if x in rr]
         changes = diff(_flat(cur), _flat(new))
         if changes:
             data["settings"] = new
@@ -485,8 +497,8 @@ def update_settings(raw: Any, author: str = "") -> Dict[str, Any]:
 
 
 def _flat(s: Dict[str, Any]) -> Dict[str, Any]:
-    out = {k: v for k, v in s.items() if k not in ("tags", "notify")}
-    for group in ("tags", "notify"):
+    out = {k: v for k, v in s.items() if k not in ("tags", "notify", "mfa")}
+    for group in ("tags", "notify", "mfa"):
         out.update({f"{group}.{k}": v for k, v in (s.get(group) or {}).items()})
     return out
 

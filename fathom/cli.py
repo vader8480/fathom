@@ -541,6 +541,7 @@ def cmd_user(a: argparse.Namespace) -> None:
                 proj = ", ".join(f"{k}:{v}" for k, v in sorted((u.get("projects") or {}).items()))
                 inv = f" inventory:{u['inventory_role']}" if u.get("inventory_role") else ""
                 inv += f" <{u['email']}>" if u.get("email") else ""
+                inv += " mfa" if u.get("mfa") else ""
                 print(f"{u['username']}\t{u.get('role', '')}{inv}{flags}{chr(9) + proj if proj else ''}")
             return
         if not a.name:
@@ -563,6 +564,13 @@ def cmd_user(a: argparse.Namespace) -> None:
                 _die("user inventory-role <name> <none|volunteer|read_only|technician|manager|admin|default>")
             users.set_inventory_role(a.name, None if role == "default" else role)
             print(f"ok: {a.name} inventory role is now {role}")
+        elif a.action == "mfa-reset":
+            from . import mfa
+
+            had = bool((users.get_user(a.name) or {}).get("mfa"))
+            mfa.reset(a.name)
+            print(f"ok: two-step sign-in {'turned off' if had else 'was not on'} for {a.name}; their sessions are signed out"
+                  + (" (they enrol again at the next sign-in when their role requires it)" if had else ""))
         elif a.action == "email":
             if a.value is None:
                 _die("user email <name> <address|none>")
@@ -1219,7 +1227,7 @@ def main(argv=None) -> None:
     s.set_defaults(func=cmd_migrate)
 
     s = sub.add_parser("user", help="users and roles (FATHOM_DATA/users.json)")
-    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "email", "remove", "disable", "enable"])
+    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "email", "mfa-reset", "remove", "disable", "enable"])
     s.add_argument("name", nargs="?")
     s.add_argument("value", nargs="?", help="role for 'user role <name> <role>' and 'user inventory-role <name> <role>'; address for 'user email <name> <addr|none>'")
     s.add_argument("--role", choices=["none", "viewer", "editor", "admin"])

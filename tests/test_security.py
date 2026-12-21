@@ -171,7 +171,9 @@ SPEC_ROLES = {
     # inventory catalog (FR-AIM-01..04)
     ("GET", "/api/v2/shelf/catalog"): "inv:view", ("POST", "/api/v2/shelf/categories"): "inv:configure",
     ("PATCH", "/api/v2/shelf/categories/{}"): "inv:configure", ("PUT", "/api/v2/shelf/picklists/{}"): "inv:configure",
-    ("PATCH", "/api/v2/shelf/settings"): "inv:configure", ("GET", "/api/v2/me/notify"): "any", ("PATCH", "/api/v2/me/notify"): "any",
+    ("PATCH", "/api/v2/shelf/settings"): "inv:configure", ("POST", "/api/v2/session/mfa"): "public", ("GET", "/api/v2/me/mfa"): "any", ("POST", "/api/v2/me/mfa"): "any",
+    ("POST", "/api/v2/me/mfa/confirm"): "any", ("POST", "/api/v2/me/mfa/recovery"): "any", ("DELETE", "/api/v2/me/mfa"): "any",
+    ("GET", "/api/v2/me/notify"): "any", ("PATCH", "/api/v2/me/notify"): "any",
     ("POST", "/api/v2/shelf/notify/test"): "inv:configure", ("POST", "/api/v2/shelf/notify/run"): "inv:configure",
     ("GET", "/api/v2/shelf/notify/outbox"): "inv:configure", ("POST", "/api/v2/shelf/{}"): "inv:edit",
     ("PATCH", "/api/v2/shelf/{}/{}"): "inv:edit", ("DELETE", "/api/v2/shelf/{}/{}"): "inv:edit",
