@@ -423,6 +423,11 @@ Format: `ID · Priority · Requirement — **AC:** acceptance criterion · Owner
 | FR-USER-22 | P1 | **Login**: with MFA on, a correct password answers `{mfa_required, ticket}` (HMAC-signed with a key derived from the session secret, so never a session; 5 minutes; bound to the user and the session epoch) and no cookie; `POST /api/v2/session/mfa {ticket, code}` takes a TOTP or recovery code and sets the cookie. Wrong codes count toward the FR-USER-10 throttle. **Required roles**: `settings.mfa.required_roles` (inventory roles, default `admin`, `manager`; a server admin counts as `admin`); until such an account enrols, every request except the session, `/api/v2/me/mfa*`, `/login` and static files answers 403 `mfa_enrol_required`, and app pages redirect to `/login?enrol=1&next=…`. `FATHOM_MFA_REQUIRED=0` switches the requirement off server-wide (enrolled accounts keep MFA). | An admin without MFA must enrol before reaching anything else; a second login asks for the code (`test_ui_mfa`). | P2-18 |
 | FR-USER-23 | P1 | HTTP Basic is refused (401 `mfa_required`) for an account with MFA on; scripts use an account without it, or `FATHOM_AUTH`. | `tests/test_mfa.py`. | P2-18 |
 | FR-USER-24 | P1 | **Admin recovery**: *Reset MFA* in Settings › Users (`PATCH /api/v2/users/<n> {mfa: false}`), `fathom user mfa-reset <name>` and the Helm value `admin.resetMfa` remove the secret and recovery codes and bump the session epoch (signed out everywhere); a required role enrols again at the next sign-in. `fathom user list` marks accounts with ` mfa`. | `tests/test_mfa.py` (CLI and PATCH). | P2-18 |
+| FR-USER-25 | P1 | **OIDC sign-in** (Entra ID first) when `FATHOM_OIDC_ISSUER` and `FATHOM_OIDC_CLIENT_ID` are set (`FATHOM_OIDC_CLIENT_SECRET`, `FATHOM_OIDC_SCOPES` default `openid profile email`, `FATHOM_OIDC_USERNAME_CLAIM` default `preferred_username`, `FATHOM_OIDC_LABEL` default "Sign in with Microsoft"): authorization code flow with PKCE (S256), `state`, `nonce` and the verifier in a signed 10-minute HttpOnly cookie `fathom_oidc` (Path `/auth/oidc/`); redirect URI `<FATHOM_PUBLIC_URL or request root>/auth/oidc/callback`. Password sign-in stays. | `tests/test_oidc.py` against a local fake provider. | P2-19 |
+| FR-USER-26 | P1 | Discovery and JWKS over HTTPS only (plain HTTP for loopback issuers), 10 s timeouts, no redirects, cached an hour (JWKS refetched for an unknown `kid`, at most once a minute); the discovery `issuer` must equal the configured one. The id_token must be **RS256** (any other `alg` refused) from an RSA key of 2048 bits or more, verified in the stdlib (PKCS#1 v1.5, SHA-256, constant-time compare), with `iss`, `aud` (and `azp` when several), `exp` / `iat` (±120 s), `nonce` and `sub` checked. | `tests/test_oidc.py` (`Tokens`, tampered tokens). | P2-19 |
+| FR-USER-27 | P1 | **Account match**: the user whose `oidc_sub` equals `sub`, else the single user whose username or email equals the username claim (case-insensitive), which then stores `oidc_sub`. Never creates an account. Refusals redirect to `/login?sso_error=<code>`: `no_account`, `conflict` (that login is linked to another subject, or the name is ambiguous), `disabled`, `state`, `provider`, `token`. | An existing user signs in with the provider and is linked; an unknown user is refused (`test_ui_oidc`). | P2-19 |
+| FR-USER-28 | P1 | An OIDC session (`am: "oidc"` in the signed cookie) is never asked for local two-step sign-in: MFA for these sign-ins is the provider's (Entra conditional access). | `tests/test_oidc.py`. | P2-19 |
+| FR-USER-29 | P1 | Admin: Settings › Users column **SSO** (Linked) and *Unlink SSO* (`PATCH /api/v2/users/<n> {oidc_sub: null}`); CLI `fathom user oidc-unlink <name>`, `fathom oidc check` (settings, redirect URI, discovery and keys; never the secret); `fathom user list` marks linked accounts with ` sso`. The chart treats `FATHOM_OIDC_CLIENT_SECRET` as a secret variable. | `tests/test_oidc.py`. | P2-19 |
 
 ### 3.21 FR-MOB — Mobile, responsive, PWA
 
@@ -1592,6 +1597,11 @@ Pure rules over the shelf's `locations` and `items` (no file of its own). `clean
 
 `code_at(secret, step)` and `match_step(secret, code, last_step, now)` implement RFC 6238 with the stdlib (`hmac`, `base64`); `check(username, code)` accepts a TOTP code (recording `last_step` so a step works once) or spends a recovery code (SHA-256 of the code without its dash), under `users.update_mfa`, which writes `users.json` atomically and can bump the epoch. `begin` / `confirm` / `new_codes` / `turn_off` / `reset` back the routes and the CLI; `status(user)` is the public view (never the secret). Policy: `required_roles()` reads `inventory_catalog.settings()["mfa"]` unless `FATHOM_MFA_REQUIRED` is `0`/`false`/`off`; `required_for(user)` applies to users.json accounts through `inventory_access.role_of`; `must_enrol` = required and not on. Login tickets (`make_ticket` / `read_ticket`) are `base64(json {u, ep, exp}).hmac` with `hmac(secret_key, "fathom-mfa-ticket")`. The dispatcher enforces the enrolment gate after authentication and before the handler (public routes are never gated).
 
+
+### 4.28 OIDC sign-in (`fathom/oidc.py`, FR-USER-25..29)
+
+`config()` reads `FATHOM_OIDC_*` per call; `discovery(issuer)` and the JWKS go through `_fetch` (https or loopback http, no redirects, 1 MB cap) and a one-hour cache (`clear_cache()`). `begin(root_url, next)` returns the authorization URL and the signed state cookie (`hmac(secret_key, "fathom-oidc-state")`); `finish(root_url, query, cookie)` checks the state, posts the code with the PKCE verifier and the client secret (`client_secret_post`) to the token endpoint, verifies the id_token (`verify_id_token`, `rs256_verify`) and links the account through `users.link_oidc(sub, name)` under the users lock. Errors are `OidcError(code, message)`; the callback logs the message to stderr and redirects with only the code. `users.make_session(user, method="oidc")` marks the session; `read_session` returns it as `auth_method`, which `mfa.must_enrol` honours.
+
 ---
 
 ## 5. API contract v2
@@ -2286,6 +2296,16 @@ Positions are written with `PATCH /api/v2/shelf/items/{item}` `{rack_u: {u, face
 | DELETE | `/api/v2/me/mfa` | any | `MfaCode` → status; 409 `mfa_required_by_role`. |
 
 `PATCH /api/v2/users/{username}` takes `mfa: false` (admin reset; `true` is 400 `bad_value`); user rows carry `mfa` (bool). `PATCH /api/v2/shelf/settings` takes `mfa {required_roles}` (a list of `admin`, `manager`, `technician`, `volunteer`, `read_only`). Every other route answers 403 `mfa_enrol_required` to an account that must enrol; Basic auth answers 401 `mfa_required` for an account with MFA on.
+
+
+### 5.32 OIDC sign-in (FR-USER-25..29)
+
+| Method | Path | Role | Notes |
+| --- | --- | --- | --- |
+| GET | `/auth/oidc/login` | public | `?next=<local path>` → 302 to the provider with the state cookie; 404 `oidc_off` when not configured; a provider failure → 302 `/login?sso_error=provider`. |
+| GET | `/auth/oidc/callback` | public | The provider's redirect: 302 to `next` with the session cookie, or to `/login?sso_error=<code>`; clears the state cookie either way. |
+
+`GET /api/v2/session` adds `sso {label, url}` when login is on and OIDC is configured, and `signed_in_with: "oidc"` for such a session. User rows carry `oidc` (linked); `PATCH /api/v2/users/{username}` takes `oidc_sub: null` (anything else is 400 `bad_value`).
 
 ---
 
@@ -3362,6 +3382,11 @@ A slim bar (`#app-scenes`, 36 px; 44 px under `(pointer: coarse)`) under the sub
 ### 6.19 Two-step sign-in (`js/mfa-core.js`, `js/mfa-enrol.js`, prefix `mfa-` in `css/app.css`, FR-USER-20..24)
 
 `mfa-core.js` (pure): `normCode`, `codeKind` (`totp` / `recovery`), `codeProblem`, `groupSecret`, `recoveryText`, `sessionState(session)` (`none` / `enrol` / `on` / `off`), `statusText`, `errorText`. `mfa-enrol.js`: `enrolPanel(api, {who, intro, doneLabel, onDone})` (QR `#mfa-qr` as an SVG data URI, key `#mfa-secret`, code `#mfa-code`, **Turn on** `#mfa-confirm`, error `#mfa-error`), `recoveryView` (`#mfa-codes`, **Copy** `#mfa-copy`, **Download** `#mfa-download`, `#mfa-saved` enables `#mfa-done`), `codeStep` (`#mfa-login-code`, `#mfa-login-submit`, `#mfa-login-error`, *Use another account*), `accountPanel` (`#mfa-status`, `#mfa-on`, `#mfa-new-codes`, `#mfa-off`). The login page (`bootLogin`) swaps the password form for the code step on `mfa_required` and for the enrolment step on `mfa_enrol` or when an already signed-in session reports `mfa.enrol` (no bounce); the project app and the asset page send such a session to `login?enrol=1&next=…`. Account menu **Two-step sign-in…** `#app-menu-mfa` (users.json accounts). Settings › Users: column `mfa` (On / Off) and **Reset MFA** `[data-act=mfa-reset]` (confirm) for accounts with it on. Catalog › Settings: **Two-step sign-in** checkboxes `#as-set-mfa-<role>` (`assets-core.MFA_ROLES`, `settingsPatch` `mfa_roles`). Tests: `tests/js/mfa-core.test.mjs`, `tests/test_ui_mfa.py`.
+
+
+### 6.20 Provider sign-in on the login page (`js/login-core.js`, FR-USER-25..29)
+
+`login-core.js` (pure): `ssoHref(sso, next)` and `ssoErrorText(code)`. When the session reports `sso`, the login page shows `#login-sso` (the label, linking to `/auth/oidc/login?next=…`) above the password fields with "or with your Fathom password"; `?sso_error=<code>` puts the explanation in `#login-error`. Settings › Users: column `sso` (Linked / —) and **Unlink SSO** `[data-act=sso-unlink]` (confirm). Tests: `tests/js/login-core.test.mjs`, `tests/test_ui_oidc.py`.
 
 ---
 

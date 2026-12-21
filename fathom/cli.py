@@ -542,6 +542,7 @@ def cmd_user(a: argparse.Namespace) -> None:
                 inv = f" inventory:{u['inventory_role']}" if u.get("inventory_role") else ""
                 inv += f" <{u['email']}>" if u.get("email") else ""
                 inv += " mfa" if u.get("mfa") else ""
+                inv += " sso" if u.get("oidc") else ""
                 print(f"{u['username']}\t{u.get('role', '')}{inv}{flags}{chr(9) + proj if proj else ''}")
             return
         if not a.name:
@@ -564,6 +565,9 @@ def cmd_user(a: argparse.Namespace) -> None:
                 _die("user inventory-role <name> <none|volunteer|read_only|technician|manager|admin|default>")
             users.set_inventory_role(a.name, None if role == "default" else role)
             print(f"ok: {a.name} inventory role is now {role}")
+        elif a.action == "oidc-unlink":
+            users.unlink_oidc(a.name)
+            print(f"ok: {a.name} is no longer linked to a provider sign-in; the next one matches by username or email")
         elif a.action == "mfa-reset":
             from . import mfa
 
@@ -691,6 +695,26 @@ def cmd_trash(a: argparse.Namespace) -> None:
         _die(str(exc))
     except P.ProjectExists as exc:
         _die(f"{exc} (rename or trash it first)")
+
+
+def cmd_oidc(a: argparse.Namespace) -> None:
+    from . import oidc
+
+    c = oidc.config()
+    if not c:
+        _die("OIDC sign-in is off: set FATHOM_OIDC_ISSUER and FATHOM_OIDC_CLIENT_ID")
+    print(f"issuer: {c['issuer']}")
+    print(f"client id: {c['client_id']}")
+    print(f"client secret: {'set' if c['client_secret'] else 'not set'}")
+    print(f"scopes: {c['scopes']}; username claim: {c['username_claim']}; button: {c['label']}")
+    public = os.environ.get("FATHOM_PUBLIC_URL")
+    print("redirect URI: " + (oidc.redirect_uri(public) if public else "<FATHOM_PUBLIC_URL>/auth/oidc/callback (set FATHOM_PUBLIC_URL)"))
+    try:
+        d = oidc.discovery(c["issuer"])
+        keys = oidc._cached(d["jwks_uri"]).get("keys") or []
+    except oidc.OidcError as exc:
+        _die(exc.message)
+    print(f"ok: discovery and keys ({len(keys)} signing key{'s' if len(keys) != 1 else ''}); authorize at {d['authorization_endpoint']}")
 
 
 def cmd_inventory(a: argparse.Namespace) -> None:
@@ -1227,13 +1251,17 @@ def main(argv=None) -> None:
     s.set_defaults(func=cmd_migrate)
 
     s = sub.add_parser("user", help="users and roles (FATHOM_DATA/users.json)")
-    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "email", "mfa-reset", "remove", "disable", "enable"])
+    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "email", "mfa-reset", "oidc-unlink", "remove", "disable", "enable"])
     s.add_argument("name", nargs="?")
     s.add_argument("value", nargs="?", help="role for 'user role <name> <role>' and 'user inventory-role <name> <role>'; address for 'user email <name> <addr|none>'")
     s.add_argument("--role", choices=["none", "viewer", "editor", "admin"])
     s.add_argument("--inventory-role", choices=list(INV_ROLES), help="add: inventory role (default: from --role)")
     s.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
     s.set_defaults(func=cmd_user)
+
+    s = sub.add_parser("oidc", help="OIDC sign-in (FATHOM_OIDC_*): check the provider settings")
+    s.add_argument("action", choices=["check"])
+    s.set_defaults(func=cmd_oidc)
 
     s = sub.add_parser("invite", help="one-time invite links (FATHOM_DATA/invites.json)")
     s.add_argument("action", choices=["create", "list", "revoke"])

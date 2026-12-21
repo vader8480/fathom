@@ -213,7 +213,37 @@ themselves under the account menu › **Two-step sign-in…**.
 - **Scripts** that use HTTP Basic auth (`curl -u`) need an account without two-step sign-in
   (for example a technician that is not required to use it) or a `FATHOM_AUTH` account.
 
-## 10. Data and backups
+## 10. Sign in with Microsoft
+
+Staff can sign in with their Microsoft 365 account instead of a Fathom password.
+
+1. In the Entra admin center, **App registrations › New registration**: single tenant, platform
+   **Web**, redirect URI `https://<your Fathom address>/auth/oidc/callback`. Under
+   **Certificates & secrets** add a client secret.
+2. On the server set (the secret goes in the Secret in Kubernetes):
+
+   ```bash
+   FATHOM_OIDC_ISSUER=https://login.microsoftonline.com/<tenant id>/v2.0
+   FATHOM_OIDC_CLIENT_ID=<application (client) id>
+   FATHOM_OIDC_CLIENT_SECRET=...
+   FATHOM_PUBLIC_URL=https://fathom.example.org
+   ```
+
+   Restart, then run `fathom oidc check`: it prints the redirect URI to register and checks that
+   Fathom can reach Microsoft.
+3. The login page now shows **Sign in with Microsoft** above the password fields.
+
+- **Who gets in.** Only people who already have a Fathom login. The first sign-in links the
+  Microsoft account to the login whose **username or email** equals their sign-in name (usually
+  their work email); after that the link holds even if the name changes. Anyone else is told to
+  ask an admin. Add people under Settings › Users (set their email) before they try.
+- **Two-step sign-in** for Microsoft sign-ins is Microsoft's (use Entra conditional access);
+  Fathom does not ask for its own code then. Password sign-ins still need Fathom's.
+- **Wrong person linked?** Settings › Users › *Unlink SSO* (or `fathom user oidc-unlink <name>`);
+  the next Microsoft sign-in links again by name.
+- **Microsoft down?** Password sign-in keeps working.
+
+## 11. Data and backups
 
 Inventory data lives in `<FATHOM_DATA>/inventory/`: `shelf.json` (assets and locations),
 `stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history),

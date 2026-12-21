@@ -1399,6 +1399,9 @@ export function mountSettings(el, ctx) {
         { key: 'mfa', header: 'Two-step', filterable: true, value: function (u) { return u.mfa ? 'on' : 'off'; }, cell: function (u) {
           return h('span', { class: u.mfa ? 'adm-mfa-on' : 'muted', 'data-mfa': u.mfa ? 'on' : 'off' }, u.mfa ? 'On' : 'Off');
         } },
+        { key: 'sso', header: 'SSO', filterable: true, value: function (u) { return u.oidc ? 'linked' : ''; }, cell: function (u) {
+          return h('span', { class: u.oidc ? '' : 'muted', 'data-sso': u.oidc ? 'linked' : 'no' }, u.oidc ? 'Linked' : '\u2014');
+        } },
         { key: 'projects', header: 'Projects', value: function (u) { return overridesText(u.projects); }, csv: function (u) { return Object.keys(u.projects || {}).sort().map(function (k) { return k + ': ' + u.projects[k]; }).join('; '); },
           cell: function (u) {
             const keys = Object.keys(u.projects || {}).sort();
@@ -1424,6 +1427,11 @@ export function mountSettings(el, ctx) {
                 detail: 'Their authenticator app and recovery codes stop working and they are signed out everywhere. If their role requires two-step sign-in, they set it up again at the next sign-in.' })
                 .then(function (y) { if (y) update(u, { mfa: false }, 'Could not reset two-step sign-in for ' + u.username, 'Two-step sign-in reset'); });
             } }, 'Reset MFA') : null,
+            u.oidc ? h('button', { type: 'button', class: 'small', 'data-act': 'sso-unlink', 'aria-label': 'Unlink the provider sign-in of ' + u.username, onclick: function () {
+              confirmScope(ctx, { verb: 'Unlink', noun: 'the provider sign-in of ' + u.username, ok: 'Unlink',
+                detail: 'Their next sign-in with the provider links again to the Fathom login whose username or email matches.' })
+                .then(function (y) { if (y) update(u, { oidc_sub: null }, 'Could not unlink ' + u.username, 'Unlinked'); });
+            } }, 'Unlink SSO') : null,
             h('button', { type: 'button', class: 'small', onclick: function () {
               ctx.prompt('New password for ' + u.username + ' (8+ characters)', '', { type: 'password', title: 'Reset password', ok: 'Set password' }).then(function (pw) {
                 if (pw) update(u, { password: pw }, 'Could not reset the password of ' + u.username, 'Password reset', true);

@@ -32,7 +32,7 @@ UI_SECONDS = {
     "test_ui_disc": 28, "test_ui_doc_import": 13, "test_ui_drawer": 3, "test_ui_entity": 10,
     "test_ui_explorer": 12, "test_ui_feedback": 6, "test_ui_files": 8, "test_ui_fp": 41,
     "test_ui_fp_annotations": 32, "test_ui_home": 22, "test_ui_home_gallery": 26, "test_ui_ins": 56,
-    "test_ui_inv": 50, "test_ui_knox_current": 15, "test_ui_ledwall": 14, "test_ui_mfa": 7, "test_ui_model_lookup": 10, "test_ui_pdev": 21,
+    "test_ui_inv": 50, "test_ui_knox_current": 15, "test_ui_ledwall": 14, "test_ui_mfa": 7, "test_ui_model_lookup": 10, "test_ui_oidc": 7, "test_ui_pdev": 21,
     "test_ui_photo_import": 16, "test_ui_proom": 60, "test_ui_pt": 29, "test_ui_pt_knox": 19,
     "test_ui_pv": 36, "test_ui_pv_frames": 36, "test_ui_rack_export": 5, "test_ui_rack_palette": 12,
     "test_ui_rk": 47, "test_ui_rk_elev": 72, "test_ui_rk_landing": 68, "test_ui_rk_page": 35,

@@ -692,6 +692,7 @@ def r_session_get(req: Request) -> Response:
     from .users import auth_enabled, public_view
 
     from .mfa import enabled_for, must_enrol, required_for
+    from .oidc import public_config
 
     on = auth_enabled()
     out = {"auth_enabled": on, "authenticated": req.user is not None,
@@ -699,6 +700,11 @@ def r_session_get(req: Request) -> Response:
            "inventory": {"role": req.inv_role, "caps": sorted(caps(req.inv_role))}}
     if req.user is not None and req.auth_via != "local":
         out["mfa"] = {"enabled": enabled_for(req.user), "required": required_for(req.user), "enrol": must_enrol(req.user)}
+        if req.user.get("auth_method"):
+            out["signed_in_with"] = req.user["auth_method"]
+    sso = public_config()
+    if on and sso:
+        out["sso"] = dict(sso, url=(req.script_root or "") + "/auth/oidc/login")
     return Response.json(out)
 
 
@@ -747,6 +753,62 @@ def r_session_mfa(req: Request) -> Response:
     note_success(ip, user["username"])
     resp = Response.json({"user": _user_out(user), "via": via, "recovery_left": status(user)["recovery_left"]})
     resp.cookies.append(_cookie(req, make_session(user), 1_209_600))
+    return resp
+
+
+def _oidc_cookie(req: Request, value: str, max_age: int) -> str:
+    from .oidc import STATE_COOKIE
+
+    c = f"{STATE_COOKIE}={value}; Path={req.script_root or ''}/auth/oidc/; Max-Age={max_age}; HttpOnly; SameSite=Lax"
+    return c + "; Secure" if req.scheme == "https" else c
+
+
+def _local_next(req: Request, raw: str) -> str:
+    """``raw`` when it is a path on this server, else the app root."""
+    n = str(raw or "")
+    if not n.startswith("/") or n.startswith("//") or "\\" in n or any(ord(ch) < 32 for ch in n):
+        return (req.script_root or "") + "/"
+    return n
+
+
+def _to_login(req: Request, code: str) -> Response:
+    resp = Response(b"", 302, "text/plain; charset=utf-8", {"Location": f"{req.script_root or ''}/login?sso_error={quote(code)}"})
+    resp.cookies.append(_oidc_cookie(req, "", 0))
+    return resp
+
+
+@route("GET", "/auth/oidc/login", role="public", summary="Start OIDC sign-in (redirects to the provider)", tags=["session"])
+def r_oidc_login(req: Request) -> Response:
+    from .oidc import OidcError, STATE_SECONDS, begin
+
+    try:
+        url, state = begin(req.root_url, _local_next(req, req.query.get("next", "")))
+    except OidcError as exc:
+        if exc.code == "off":
+            raise ApiError(404, exc.message, "oidc_off")
+        sys.stderr.write(f"fathom: oidc sign-in could not start ({exc.code}): {exc.message}\n")
+        return _to_login(req, exc.code)
+    resp = Response(b"", 302, "text/plain; charset=utf-8", {"Location": url, "Cache-Control": "no-store"})
+    resp.cookies.append(_oidc_cookie(req, state, STATE_SECONDS))
+    return resp
+
+
+@route("GET", "/auth/oidc/callback", role="public", summary="OIDC redirect target: checks the id_token, links the account, sets the session cookie",
+       tags=["session"])
+def r_oidc_callback(req: Request) -> Response:
+    from .oidc import STATE_COOKIE, OidcError, finish
+    from .users import make_session
+
+    try:
+        user, nxt = finish(req.root_url, req.query, req.cookie(STATE_COOKIE))
+    except OidcError as exc:
+        if exc.code == "off":
+            raise ApiError(404, exc.message, "oidc_off")
+        sys.stderr.write(f"fathom: oidc sign-in refused ({exc.code}): {exc.message}\n")
+        return _to_login(req, exc.code)
+    resp = Response(b"", 302, "text/plain; charset=utf-8", {"Location": _local_next(req, nxt), "Cache-Control": "no-store"})
+    resp.cookies.append(_cookie(req, make_session(user, method="oidc"), 1_209_600))
+    resp.cookies.append(_oidc_cookie(req, "", 0))
     return resp
 
 
@@ -854,6 +916,10 @@ def r_user_patch(req: Request) -> Response:
             U.set_inventory_role(name, body["inventory_role"] or None)
         if "email" in body:
             U.set_email(name, body["email"] or None)
+        if "oidc_sub" in body:
+            if body["oidc_sub"] is not None:
+                raise ApiError(400, "oidc_sub can only be cleared (null); the next provider sign-in links it", "bad_value")
+            U.unlink_oidc(name)
         if "mfa" in body:
             if body["mfa"] is not False:
                 raise ApiError(400, "mfa can only be reset (false); users turn it on themselves", "bad_value")

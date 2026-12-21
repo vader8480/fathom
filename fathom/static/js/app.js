@@ -20,6 +20,7 @@ import { notifyPatch } from './notify-core.js';
 import { prefsForm } from './notify-prefs.js';
 import { accountPanel, codeStep, enrolPanel } from './mfa-enrol.js';
 import { sessionState } from './mfa-core.js';
+import { ssoErrorText, ssoHref } from './login-core.js';
 import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
 import { openSearch } from './search.js';
 import { createNotices, mountBell, skeleton, inlineError } from './feedback.js';
@@ -2917,7 +2918,18 @@ export function bootLogin() {
       err.textContent = '';
       form.insertBefore(h('p', { id: 'login-off', style: { color: 'var(--ok)' } }, ['Sign-in is not required on this server. ', h('a', { href: next }, 'Open Fathom')]), form.querySelector('label'));
     }
+    // Sign-in with the organisation's identity provider (FR-USER-25).
+    if (s.sso) {
+      let path = '';
+      try { const u = new URL(next, location.href); if (u.origin === location.origin) path = u.pathname + u.search + u.hash; } catch (e) { /* keep the root */ }
+      form.insertBefore(h('div', { class: 'login-sso' }, [
+        h('a', { id: 'login-sso', href: ssoHref(s.sso, path) }, s.sso.label),
+        h('span', { class: 'login-or' }, 'or with your Fathom password'),
+      ]), form.querySelector('label'));
+    }
   }, function () { /* server offline: keep the form */ }).then(markRendered, markRendered);
+  const ssoErr = new URLSearchParams(location.search).get('sso_error');
+  if (ssoErr) err.textContent = ssoErrorText(ssoErr);
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     err.textContent = '';
