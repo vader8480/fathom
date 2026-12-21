@@ -540,6 +540,7 @@ def cmd_user(a: argparse.Namespace) -> None:
                 flags = " (disabled)" if u.get("disabled") else ""
                 proj = ", ".join(f"{k}:{v}" for k, v in sorted((u.get("projects") or {}).items()))
                 inv = f" inventory:{u['inventory_role']}" if u.get("inventory_role") else ""
+                inv += f" <{u['email']}>" if u.get("email") else ""
                 print(f"{u['username']}\t{u.get('role', '')}{inv}{flags}{chr(9) + proj if proj else ''}")
             return
         if not a.name:
@@ -562,6 +563,11 @@ def cmd_user(a: argparse.Namespace) -> None:
                 _die("user inventory-role <name> <none|volunteer|read_only|technician|manager|admin|default>")
             users.set_inventory_role(a.name, None if role == "default" else role)
             print(f"ok: {a.name} inventory role is now {role}")
+        elif a.action == "email":
+            if a.value is None:
+                _die("user email <name> <address|none>")
+            users.set_email(a.name, None if a.value in ("", "none") else a.value)
+            print(f"ok: {a.name} email is now {a.value if a.value not in ('', 'none') else 'unset'}")
         elif a.action == "remove":
             users.remove_user(a.name)
             print(f"ok: removed {a.name}")
@@ -683,6 +689,9 @@ def cmd_inventory(a: argparse.Namespace) -> None:
     from . import inventory_seed
     from .inventory_store import InventoryError
 
+    if a.action == "notify":
+        _inventory_notify(a)
+        return
     if not a.demo:
         _die("inventory seed --demo (the only seed so far is the demo campus)")
     try:
@@ -691,6 +700,28 @@ def cmd_inventory(a: argparse.Namespace) -> None:
         _die(str(exc))
     print(f"ok: seeded {n['assets']} assets from {n['models']} models, {n['stock']} stock items, {n['people']} people and "
           f"{n['locations']} locations in {display_path(data_root())}")
+
+
+def _inventory_notify(a: argparse.Namespace) -> None:
+    from . import notify
+
+    if not a.dry_run and not notify.enabled():
+        _die("email is off: set FATHOM_SMTP_HOST (and FATHOM_SMTP_*); --dry-run shows what would be sent")
+    res = notify.run(force=a.force, dry_run=a.dry_run)
+    if not res["ran"]:
+        print(f"ok: nothing to do ({res.get('reason', 'not due')}); --force runs it again today")
+        return
+    for m in res["messages"]:
+        mark = "would send" if a.dry_run else ("sent" if m.get("ok") else f"FAILED ({m.get('error', '')})")
+        print(f"{mark}\t{m['kind']}\t{', '.join(m['to'])}\t{m['subject']}")
+        if a.dry_run and a.verbose:
+            print("    " + m["body"].replace("\n", "\n    "))
+    if not res["messages"]:
+        print("ok: nobody has anything to read today")
+    elif not a.dry_run:
+        print(f"ok: {res['sent']} sent, {res['failed']} failed (see inventory/outbox.jsonl)")
+        if res["failed"]:
+            sys.exit(1)
 
 
 def cmd_codes(a: argparse.Namespace) -> None:
@@ -1188,9 +1219,9 @@ def main(argv=None) -> None:
     s.set_defaults(func=cmd_migrate)
 
     s = sub.add_parser("user", help="users and roles (FATHOM_DATA/users.json)")
-    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "remove", "disable", "enable"])
+    s.add_argument("action", choices=["add", "list", "passwd", "role", "inventory-role", "email", "remove", "disable", "enable"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help="role for 'user role <name> <role>' and 'user inventory-role <name> <role>'")
+    s.add_argument("value", nargs="?", help="role for 'user role <name> <role>' and 'user inventory-role <name> <role>'; address for 'user email <name> <addr|none>'")
     s.add_argument("--role", choices=["none", "viewer", "editor", "admin"])
     s.add_argument("--inventory-role", choices=list(INV_ROLES), help="add: inventory role (default: from --role)")
     s.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
@@ -1225,8 +1256,11 @@ def main(argv=None) -> None:
     s.set_defaults(func=cmd_trash)
 
     s = sub.add_parser("inventory", help="asset inventory tools")
-    s.add_argument("action", choices=["seed"])
+    s.add_argument("action", choices=["seed", "notify"])
     s.add_argument("--demo", action="store_true", help="seed: a church campus with about 100 assets and 15 stock items")
+    s.add_argument("--dry-run", action="store_true", help="notify: list the digest emails without sending or recording them")
+    s.add_argument("--force", action="store_true", help="notify: run even if today's digest already went out")
+    s.add_argument("-v", "--verbose", action="store_true", help="notify --dry-run: print the message bodies too")
     s.set_defaults(func=cmd_inventory)
 
     s = sub.add_parser("codes", help="device short codes (the XXXX-XXXX printed on labels)")

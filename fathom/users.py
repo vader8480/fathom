@@ -27,6 +27,8 @@ from .inventory_access import INV_ROLES
 ROLES: Tuple[str, ...] = ("none", "viewer", "editor", "admin")
 ROLE_RANK = {"none": 0, "viewer": 1, "editor": 2, "admin": 3}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}$")
+NOTIFY_KEYS = ("overdue", "low_stock", "expiring", "damage")
 ITERATIONS = 600_000
 MIN_PASSWORD = 8
 SESSION_MAX_AGE = 1_209_600
@@ -145,6 +147,10 @@ def _public(u: Dict[str, Any]) -> Dict[str, Any]:
     }
     if u.get("inventory_role") in INV_ROLES:
         out["inventory_role"] = u["inventory_role"]
+    if u.get("email"):
+        out["email"] = u["email"]
+    if isinstance(u.get("notify"), dict):
+        out["notify"] = {k: bool(v) for k, v in u["notify"].items() if k in NOTIFY_KEYS}
     return out
 
 
@@ -286,6 +292,39 @@ def set_inventory_role(username: str, role: Optional[str]) -> None:
             u.pop("inventory_role", None)
 
     _update(username, fn)
+
+
+def set_email(username: str, email: Optional[str]) -> None:
+    """Set or clear (``None`` / "") the address notification emails go to (FR-AIM-110)."""
+    addr = str(email or "").strip()
+    if addr and (len(addr) > 254 or not EMAIL_RE.match(addr)):
+        raise UserError(f"'{addr}' is not an email address")
+
+    def fn(u: Dict[str, Any], users: List[Dict[str, Any]]) -> None:
+        if addr:
+            u["email"] = addr
+        else:
+            u.pop("email", None)
+
+    _update(username, fn)
+
+
+def set_notify(username: str, prefs: Any) -> None:
+    """Merge ``{overdue, low_stock, expiring, damage: bool}`` into the user's email preferences."""
+    if not isinstance(prefs, dict) or any(k not in NOTIFY_KEYS or not isinstance(v, bool) for k, v in prefs.items()):
+        raise UserError("notify must be {" + ", ".join(NOTIFY_KEYS) + ": true | false}")
+
+    def fn(u: Dict[str, Any], users: List[Dict[str, Any]]) -> None:
+        cur = dict(u.get("notify") or {}) if isinstance(u.get("notify"), dict) else {}
+        cur.update(prefs)
+        u["notify"] = cur
+
+    _update(username, fn)
+
+
+def mail_accounts() -> List[Dict[str, Any]]:
+    """Enabled users.json accounts with an email: ``{username, role, inventory_role?, email, notify?}``."""
+    return [_public(u) for u in _load() if u.get("email") and not u.get("disabled")]
 
 
 def set_projects(username: str, projects: Optional[Dict[str, str]]) -> None:

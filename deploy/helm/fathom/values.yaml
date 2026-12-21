@@ -80,7 +80,8 @@ config:
 
 # Secret settings. Every key of the Secret becomes an environment variable, so
 # name the keys after the variables: FATHOM_LLM_API_KEY, FATHOM_AUTH,
-# FATHOM_UNIFI_API_KEY, FATHOM_UNIFI_PASSWORD, FATHOM_SNMP_COMMUNITY, ...
+# FATHOM_UNIFI_API_KEY, FATHOM_UNIFI_PASSWORD, FATHOM_SNMP_COMMUNITY,
+# FATHOM_SMTP_PASSWORD, ...
 secrets:
   # A Secret you manage (kubectl create secret generic fathom-env --from-literal=FATHOM_LLM_API_KEY=...).
   existingSecret: ""

@@ -120,6 +120,8 @@ def _ref(name: str) -> Dict[str, Any]:
 
 _INV_ROLE = {"type": ["string", "null"], "enum": ["none", "volunteer", "read_only", "technician", "manager", "admin", None],
              "description": "inventory role (FR-AIM-05); absent or null = the default from the global role"}
+_NOTIFY = {"type": "object", "properties": {k: {"type": "boolean"} for k in ("overdue", "low_stock", "expiring", "damage")},
+           "description": "email preferences (FR-AIM-111); a preference the inventory role cannot use stays off"}
 
 
 def _components() -> Dict[str, Any]:
@@ -190,7 +192,7 @@ def _components() -> Dict[str, Any]:
         "User": {"type": "object", "properties": {
             "username": {"type": "string"}, "role": {"type": "string", "enum": ["none", "viewer", "editor", "admin"]}, "disabled": {"type": "boolean"},
             "created": {"type": "string"}, "projects": obj, "password": {"type": "string", "writeOnly": True},
-            "inventory_role": _INV_ROLE}},
+            "inventory_role": _INV_ROLE, "email": {"type": "string", "description": "notification email; empty clears it"}}},
         "Login": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}},
         "Scene": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 80}, "note": {"type": "string"},
                                                                      "copy_from": {"type": "string", "description": "scene id (or base) whose data seeds the new scene; default = current state"},
@@ -320,7 +322,15 @@ def _components() -> Dict[str, Any]:
             "serialize_threshold": {"type": "number", "minimum": 0}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
             "checkout_days": {"type": "integer", "minimum": 1, "maximum": 365},
             "overdue_grace_days": {"type": "integer", "minimum": 0, "maximum": 90},
-            "audit_days": {"type": "integer", "minimum": 30, "maximum": 3650}}},
+            "audit_days": {"type": "integer", "minimum": 30, "maximum": 3650},
+            "notify": {"type": "object", "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23},
+                                                        "borrower_reminders": {"type": "boolean"},
+                                                        "damage_to": {"type": "string", "enum": ["managers", "technicians", "none"]}}}}},
+        "NotifyPrefs": {"type": "object", "properties": {
+            "email": {"type": "string", "description": "where notification email goes; empty clears it"},
+            "notify": _NOTIFY}},
+        "NotifyTest": {"type": "object", "properties": {"to": {"type": "string", "description": "default: your own email"}}},
+        "NotifyRun": {"type": "object", "properties": {"dry_run": {"type": "boolean", "description": "compose without sending or recording"}}},
         "Person": {"type": "object", "properties": {
             "name": {"type": "string", "maxLength": 120}, "email": {"type": "string"}, "phone": {"type": "string", "maxLength": 40},
             "department": {"type": "string", "description": "department id (dp-…)"},

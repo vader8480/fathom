@@ -56,7 +56,8 @@ PICKLISTS: Dict[str, Any] = {
     "unit_of_measure": ([("each", "Each"), ("box", "Box"), ("roll", "Roll"), ("ft", "Feet"), ("pack", "Pack")], ("each",), True),
 }
 DEFAULT_SETTINGS: Dict[str, Any] = {"tags": {"pad": 5, "separator": "-", "auto": True}, "serialize_threshold": 250,
-                                    "currency": "USD", "checkout_days": 7, "overdue_grace_days": 0, "audit_days": 180}
+                                    "currency": "USD", "checkout_days": 7, "overdue_grace_days": 0, "audit_days": 180,
+                                    "notify": {"hour": 7, "borrower_reminders": False, "damage_to": "managers"}}
 RECORD_KINDS = ("manufacturers", "vendors", "departments")
 _RECORD_PREFIX = {"vendors": "vn-", "departments": "dp-"}
 _RECORD_ENTITY = {"manufacturers": "manufacturer", "vendors": "vendor", "departments": "department"}
@@ -404,8 +405,8 @@ def settings() -> Dict[str, Any]:
     stored = _raw().get("settings")
     if isinstance(stored, dict):
         for k, v in stored.items():
-            if k == "tags" and isinstance(v, dict):
-                out["tags"].update(v)
+            if k in ("tags", "notify") and isinstance(v, dict):
+                out[k].update(v)
             elif k in out:
                 out[k] = v
     return out
@@ -459,6 +460,22 @@ def update_settings(raw: Any, author: str = "") -> Dict[str, Any]:
             if isinstance(d, bool) or not isinstance(d, int) or not 30 <= d <= 3650:
                 raise InventoryError(400, "audit_days must be 30–3650", "bad_value", {"field": "audit_days"})
             new["audit_days"] = d
+        if "notify" in raw:
+            nt = raw.get("notify")
+            if not isinstance(nt, dict):
+                raise InventoryError(400, "notify must be an object", "bad_type", {"field": "notify"})
+            if "hour" in nt:
+                h = nt.get("hour")
+                if isinstance(h, bool) or not isinstance(h, int) or not 0 <= h <= 23:
+                    raise InventoryError(400, "notify.hour must be 0–23", "bad_value", {"field": "notify.hour"})
+                new["notify"]["hour"] = h
+            if "borrower_reminders" in nt:
+                new["notify"]["borrower_reminders"] = nt.get("borrower_reminders") is True
+            if "damage_to" in nt:
+                to = nt.get("damage_to")
+                if to not in ("managers", "technicians", "none"):
+                    raise InventoryError(400, "notify.damage_to must be managers, technicians or none", "bad_value", {"field": "notify.damage_to"})
+                new["notify"]["damage_to"] = to
         changes = diff(_flat(cur), _flat(new))
         if changes:
             data["settings"] = new
@@ -468,8 +485,9 @@ def update_settings(raw: Any, author: str = "") -> Dict[str, Any]:
 
 
 def _flat(s: Dict[str, Any]) -> Dict[str, Any]:
-    out = {k: v for k, v in s.items() if k != "tags"}
-    out.update({f"tags.{k}": v for k, v in (s.get("tags") or {}).items()})
+    out = {k: v for k, v in s.items() if k not in ("tags", "notify")}
+    for group in ("tags", "notify"):
+        out.update({f"{group}.{k}": v for k, v in (s.get(group) or {}).items()})
     return out
 
 

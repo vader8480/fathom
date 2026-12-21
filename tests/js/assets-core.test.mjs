@@ -295,6 +295,13 @@ test('settingsPatch sends only what changed and names the bad field', () => {
   assert.equal(settingsPatch(cur, Object.assign({}, same, { overdue_grace_days: '1.5' })).field, 'overdue_grace_days');
   assert.equal(settingsPatch(cur, Object.assign({}, same, { serialize_threshold: '-1' })).field, 'serialize_threshold');
   assert.equal(settingsPatch(cur, Object.assign({}, same, { separator: '/' })).field, 'separator');
+  const withNt = Object.assign({}, cur, { notify: { hour: 7, borrower_reminders: false, damage_to: 'managers' } });
+  const nt = Object.assign({}, same, { notify_hour: '7', borrower_reminders: false, damage_to: 'managers' });
+  assert.deepEqual(settingsPatch(withNt, nt), { patch: {} });
+  assert.deepEqual(settingsPatch(withNt, Object.assign({}, nt, { notify_hour: '6', borrower_reminders: true, damage_to: 'none' })).patch,
+    { notify: { hour: 6, borrower_reminders: true, damage_to: 'none' } });
+  assert.equal(settingsPatch(withNt, Object.assign({}, nt, { notify_hour: '24' })).field, 'notify_hour');
+  assert.equal(settingsPatch(withNt, Object.assign({}, nt, { damage_to: 'all' })).field, 'damage_to');
 });
 
 test('tagPreview pads and joins like the server', () => {

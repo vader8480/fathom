@@ -1395,6 +1395,7 @@ export function mountSettings(el, ctx) {
           sel.addEventListener('change', function () { update(u, { inventory_role: sel.value || null }, 'Could not change the inventory role of ' + u.username, 'Inventory role updated'); });
           return sel;
         } },
+        { key: 'email', header: 'Email', value: function (u) { return u.email || ''; } },
         { key: 'projects', header: 'Projects', value: function (u) { return overridesText(u.projects); }, csv: function (u) { return Object.keys(u.projects || {}).sort().map(function (k) { return k + ': ' + u.projects[k]; }).join('; '); },
           cell: function (u) {
             const keys = Object.keys(u.projects || {}).sort();
@@ -1410,6 +1411,11 @@ export function mountSettings(el, ctx) {
         actions(function (u) {
           return [
             h('button', { type: 'button', class: 'small', 'data-act': 'access', 'aria-label': 'Access per project for ' + u.username, onclick: function () { openAccess(u); } }, 'Access'),
+            h('button', { type: 'button', class: 'small', 'data-act': 'email', 'aria-label': 'Notification email for ' + u.username, onclick: function () {
+              ctx.prompt('Notification email for ' + u.username + ' (empty clears it)', u.email || '', { type: 'email', title: 'Email', ok: 'Save' }).then(function (v) {
+                if (v !== null && v !== undefined && v.trim() !== (u.email || '')) update(u, { email: v.trim() }, 'Could not set the email of ' + u.username, 'Email saved');
+              });
+            } }, 'Email'),
             h('button', { type: 'button', class: 'small', onclick: function () {
               ctx.prompt('New password for ' + u.username + ' (8+ characters)', '', { type: 'password', title: 'Reset password', ok: 'Set password' }).then(function (pw) {
                 if (pw) update(u, { password: pw }, 'Could not reset the password of ' + u.username, 'Password reset', true);

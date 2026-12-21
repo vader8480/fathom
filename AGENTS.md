@@ -195,6 +195,16 @@ components) and §6.14 (storage keys).
  slug and form shape: `tests/fixtures/model_lookup_contract.json`. Tests:
  `test_model_lookup`, `test_ui_model_lookup`,
  `tests/js/model-lookup-core.test.mjs`.
+- **Email notifications** (SPEC FR-AIM-110..113, §4.26, §5.30): `fathom/notify.py`
+ sends with `smtplib` through `FATHOM_SMTP_*` (no host = off; `FATHOM_SMTP_PASSWORD`
+ is in the chart's `fathom.secretVariables`). `notify.send` never raises and logs
+ every attempt to `<data>/inventory/outbox.jsonl` without bodies or secrets; no email
+ carries a financial field or licence key. The digest runs once a day under an
+ `fcntl` lock with its state in `inventory/notify.json`; the scheduler thread starts
+ from the first request (`FATHOM_NOTIFY_SCHEDULER=0` keeps it off). Frontend:
+ `notify-core.js` (pure), `notify-prefs.js` (`nt-` in `app.css`), `assets-notify.js`.
+ Tests use the localhost SMTP sink `tests/_smtp_sink.py` (`test_notify`,
+ `test_ui_assets_notify`), never a real relay.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,
