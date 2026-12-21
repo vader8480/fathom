@@ -34,6 +34,7 @@
 .as-tile:hover, .as-tile:focus-visible { border-color: var(--accent); outline: none; }
 .as-tile-n { font-size: 24px; font-weight: 700; }
 .as-tile-l { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-tile-s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .as-tile.warn { border-color: var(--warn); }
 .as-tile.warn .as-tile-n { color: var(--warn); }
 

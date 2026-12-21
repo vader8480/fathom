@@ -371,8 +371,10 @@ shows what changes.
   `fathom user inventory-role <name> <role>`.
 - **Admin guide**: [`docs/inventory-admin.md`](docs/inventory-admin.md)
   walks through roles, categories, locations, getting gear in, labels and
-  scanning; `fathom inventory seed --demo` fills an empty inventory with a
-  demo campus to try it on.
+  scanning, email, two-step and Microsoft sign-in, and has a deployment
+  checklist; `fathom inventory seed --demo` fills an empty inventory with a
+  demo campus to try it on (a rack, kits, contracts, maintenance and an
+  audit included).
 - **Sign in with Microsoft**: set `FATHOM_OIDC_ISSUER`
   (`https://login.microsoftonline.com/<tenant>/v2.0`), `FATHOM_OIDC_CLIENT_ID` and
   `FATHOM_OIDC_CLIENT_SECRET` and the login page offers the provider; it links to
@@ -555,7 +557,7 @@ fathom library list [-q Q] [--discipline D] [--kind K] | fathom library show <id
 fathom migrate <project> [--write] · fathom history <project> · fathom restore <project> <rev>
 fathom oidc check
 fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | email <name> <addr|none> | mfa-reset <name> | oidc-unlink <name> | remove <name>
-fathom inventory seed --demo                                     demo inventory (campus locations, people, ~100 assets, stock) in an empty inventory
+fathom inventory seed --demo                                     demo inventory (campus, people, ~100 assets, stock, rack, kits, contracts, maintenance, audit) in an empty inventory
 fathom inventory notify [--dry-run [-v]] [--force]               send today's email digest (once a day; --force again)
 fathom backup create [--include-builds] [--label L] [--out F] | list | restore <file.zip|name> [--yes] [--no-safety]
 fathom vocab [--json] · fathom plugins · fathom validate <project> · fathom list · fathom status · fathom demo · fathom selftest

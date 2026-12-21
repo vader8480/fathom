@@ -51,6 +51,17 @@ test('dashboard tiles carry counts, warnings and list links', () => {
   assert.equal(by.overdue.href, '#/assets?f.status=overdue');
   assert.equal(by.damaged.href, '#/assets?f.condition=broken');
   assert.equal(by.lost.n, 0);
+  assert.equal(by.assets.sub, undefined);
+});
+
+test('contract and licence tiles carry the 30 and 60-day counts', () => {
+  const t = tiles({ counts: { contracts_expiring: 2, licenses_expiring: 1 },
+    expiring: { contracts: { 30: 1, 60: 1, 90: 2 }, licenses: { 30: 1, 60: 1, 90: 1 } } });
+  const by = {};
+  t.forEach((x) => { by[x.key] = x; });
+  assert.equal(by.contracts_expiring.sub, '1 in 30 days \u00B7 1 in 60');
+  assert.equal(by.licenses_expiring.sub, '1 in 30 days \u00B7 1 in 60');
+  assert.equal(tiles({ counts: {} }).filter((x) => x.key === 'contracts_expiring')[0].sub, '');
 });
 
 test('status chip and filter choices', () => {

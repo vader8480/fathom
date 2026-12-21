@@ -65,6 +65,15 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   No email carries a cost or licence key. Inventory admins get an **Email** card with a test email,
   a digest preview, *Send digest now* and the outbox (`<data>/inventory/outbox.jsonl`). New CLI:
   `fathom user email <name> <addr>` and `fathom inventory notify [--dry-run] [--force]`.
+- **Expiry tiles** show the 30- and 60-day counts under the 90-day number ("1 in 30 days · 1 in 60").
+- **Demo data and Phase 2 acceptance**: `fathom inventory seed --demo` now also seeds a 12U booth
+  rack with four units placed, two kits (four wireless handhelds with 6 × XLR 25 ft; a speech kit),
+  a support contract and a licence ending in 25 days plus a lease and a licence further out, a
+  repair, an inspection and a lamp change (one HPL 575 issued from the store), and a completed
+  audit of the youth room. `tests/test_ui_aim_phase2.py` walks the seven Phase 2 acceptance
+  criteria on it (kit out and short return, audit reconciliation, lamp change, expiry tiles and
+  digest, rack overlap, MFA enrolment, OIDC). The admin guide gains a deployment checklist for
+  Microsoft sign-in, the SMTP relay and MFA enrolment.
 
 ## 0.4.0
 

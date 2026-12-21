@@ -170,8 +170,10 @@ components) and §6.14 (storage keys).
  *From a model* in New asset live in `assets-app.js`. Demo data:
  `fathom/inventory_seed.py` (`fathom inventory seed --demo`, empty
  inventory only; `test_inventory_seed`). `test_ui_aim_acceptance` walks the
- nine Phase 1 acceptance criteria on the seed; keep it passing when a
- dialog id or flow changes. The operator guide is `docs/inventory-admin.md`.
+ nine Phase 1 acceptance criteria on the seed and `test_ui_aim_phase2` the
+ seven Phase 2 ones (kits, audit, lamp change, expiry tiles and digest via
+ the SMTP sink, rack overlap, MFA, OIDC via the fake IdP); keep them
+ passing when a dialog id, flow or seed record changes. The operator guide is `docs/inventory-admin.md`.
 - **Documentation import** (SPEC FR-IMP-14..18, §5.10.3, §6.7.5):
  `fathom/doc_import.py` plus `doc-import.js` / `doc-import-core.js` (`di-`),
  entry `#imp-doc` in Imports. Local reading (XLSX, CSV, text, PDF text via
