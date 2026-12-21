@@ -1396,6 +1396,9 @@ export function mountSettings(el, ctx) {
           return sel;
         } },
         { key: 'email', header: 'Email', value: function (u) { return u.email || ''; } },
+        { key: 'mfa', header: 'Two-step', filterable: true, value: function (u) { return u.mfa ? 'on' : 'off'; }, cell: function (u) {
+          return h('span', { class: u.mfa ? 'adm-mfa-on' : 'muted', 'data-mfa': u.mfa ? 'on' : 'off' }, u.mfa ? 'On' : 'Off');
+        } },
         { key: 'projects', header: 'Projects', value: function (u) { return overridesText(u.projects); }, csv: function (u) { return Object.keys(u.projects || {}).sort().map(function (k) { return k + ': ' + u.projects[k]; }).join('; '); },
           cell: function (u) {
             const keys = Object.keys(u.projects || {}).sort();
@@ -1416,6 +1419,11 @@ export function mountSettings(el, ctx) {
                 if (v !== null && v !== undefined && v.trim() !== (u.email || '')) update(u, { email: v.trim() }, 'Could not set the email of ' + u.username, 'Email saved');
               });
             } }, 'Email'),
+            u.mfa ? h('button', { type: 'button', class: 'small', 'data-act': 'mfa-reset', 'aria-label': 'Reset two-step sign-in for ' + u.username, onclick: function () {
+              confirmScope(ctx, { verb: 'Reset', noun: 'two-step sign-in for ' + u.username, danger: true, ok: 'Reset',
+                detail: 'Their authenticator app and recovery codes stop working and they are signed out everywhere. If their role requires two-step sign-in, they set it up again at the next sign-in.' })
+                .then(function (y) { if (y) update(u, { mfa: false }, 'Could not reset two-step sign-in for ' + u.username, 'Two-step sign-in reset'); });
+            } }, 'Reset MFA') : null,
             h('button', { type: 'button', class: 'small', onclick: function () {
               ctx.prompt('New password for ' + u.username + ' (8+ characters)', '', { type: 'password', title: 'Reset password', ok: 'Set password' }).then(function (pw) {
                 if (pw) update(u, { password: pw }, 'Could not reset the password of ' + u.username, 'Password reset', true);

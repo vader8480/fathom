@@ -58,6 +58,9 @@ except ImportError:  # pragma: no cover
 
 __all__ = ["CHROME", "SIZES", "UiServer", "UiPage", "UiCase", "open", "skip_without_chrome"]
 
+# Signed-in suites use admins without MFA; test_ui_mfa turns the role requirement back on.
+os.environ.setdefault("FATHOM_MFA_REQUIRED", "0")
+
 SIZES = {"d": (1280, 900, False), "t": (820, 1180, True), "m": (390, 844, True)}
 
 skip_without_chrome = unittest.skipUnless(CHROME, "Chrome not found (set FATHOM_CHROME): UI test skipped")

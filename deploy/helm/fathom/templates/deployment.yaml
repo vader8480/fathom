@@ -76,6 +76,9 @@ spec:
               else
                 printf '%s\n' "$FATHOM_ADMIN_PASSWORD" | fathom user add "$user" --role admin --password-stdin
               fi
+              if [ "$FATHOM_ADMIN_RESET_MFA" = "true" ]; then
+                fathom user mfa-reset "$user"
+              fi
           env:
             - name: FATHOM_DATA
               value: /data
@@ -83,6 +86,8 @@ spec:
               value: {{ .Values.admin.username | quote }}
             - name: FATHOM_ADMIN_RESET
               value: {{ .Values.admin.resetPassword | quote }}
+            - name: FATHOM_ADMIN_RESET_MFA
+              value: {{ .Values.admin.resetMfa | default false | quote }}
             - name: FATHOM_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:

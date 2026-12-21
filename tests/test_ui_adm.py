@@ -849,7 +849,7 @@ class AdmRoles(UiCase):
                 pg.wait_for("!!document.querySelector('#app-main .adm-settings')")
                 pg.wait_for("document.querySelectorAll('.adm-panel tr.dt-row').length === 4")
                 cols = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel thead th[data-col]'), function (th) { return th.getAttribute('data-col'); })")
-                self.assertEqual(cols, ["username", "role", "inventory_role", "email", "projects", "disabled", "created", "actions"])
+                self.assertEqual(cols, ["username", "role", "inventory_role", "email", "mfa", "projects", "disabled", "created", "actions"])
                 if size == "d":
                     self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=admin1] td[data-col=inventory_role]').textContent"), "Admin")
                     set_value(pg, "select[data-inv-role=sam]", "volunteer", "change")

@@ -43,6 +43,13 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   click a free unit to place an asset there, or *Unrack* it. Positions never overlap on a face
   and are cleared when the asset moves. Asset pages gain **Move** (pick a location and, at a rack,
   a free position) and show the rack position on the Overview.
+- **Two-step sign-in** (FR-USER-20..24): sign-in can ask for a 6-digit code from an authenticator
+  app (TOTP) after the password, with ten single-use recovery codes. Admins and managers must set
+  it up at their next sign-in (Catalog › Settings › **Two-step sign-in** picks the roles); anyone
+  can turn it on under the account menu › **Two-step sign-in…**. Admins reset a lost phone under
+  Settings › Users › *Reset MFA*, with `fathom user mfa-reset <name>` or the Helm value
+  `admin.resetMfa`; `FATHOM_AUTH` accounts are exempt as break-glass and `FATHOM_MFA_REQUIRED=0`
+  lifts the requirement server-wide. HTTP Basic auth is refused for accounts with it on.
 - **Email notifications** (FR-AIM-110..113): with an SMTP relay configured (`FATHOM_SMTP_HOST`,
   `_PORT`, `_TLS`, `_USER`, `_PASSWORD`, `_FROM`; the chart treats `FATHOM_SMTP_PASSWORD` as a
   secret) the server mails a **daily digest** (overdue loans, low stock, contracts and licences at

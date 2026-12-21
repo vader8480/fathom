@@ -43,6 +43,9 @@ OWNERS = {
     "render_html": "W5", "render_svg": "W5", "layout": "W5",
 }
 
+# Suites sign in as admins with HTTP Basic; only test_mfa turns the role requirement for MFA back on.
+os.environ.setdefault("FATHOM_MFA_REQUIRED", "0")
+
 # Env vars that change behavior; cleared for every temp data dir unless given.
 _ISOLATED_ENV = (
     "FATHOM_DATA", "FATHOM_AUTH", "FATHOM_PUBLIC_VIEW", "FATHOM_PUBLIC_URL", "FATHOM_LLM_PROVIDER", "FATHOM_LLM_URL", "FATHOM_LLM_MODEL", "FATHOM_LLM_API",
@@ -129,6 +132,7 @@ def temp_data_dir(**env: Optional[str]) -> Iterator[Path]:
     (tmp / "projects").mkdir()
     (tmp / "builds").mkdir()
     values: Dict[str, Optional[str]] = {k: None for k in _ISOLATED_ENV}
+    values["FATHOM_MFA_REQUIRED"] = "0"
     values.update(env)
     values["FATHOM_DATA"] = str(tmp)
     try:

@@ -151,6 +151,7 @@ def _public(u: Dict[str, Any]) -> Dict[str, Any]:
         out["email"] = u["email"]
     if isinstance(u.get("notify"), dict):
         out["notify"] = {k: bool(v) for k, v in u["notify"].items() if k in NOTIFY_KEYS}
+    out["mfa"] = bool(isinstance(u.get("mfa"), dict) and u["mfa"].get("enabled"))
     return out
 
 
@@ -325,6 +326,32 @@ def set_notify(username: str, prefs: Any) -> None:
 def mail_accounts() -> List[Dict[str, Any]]:
     """Enabled users.json accounts with an email: ``{username, role, inventory_role?, email, notify?}``."""
     return [_public(u) for u in _load() if u.get("email") and not u.get("disabled")]
+
+
+def mfa_record(username: str) -> Optional[Dict[str, Any]]:
+    """The stored ``mfa`` block (secret included; never return it from an API), or None."""
+    for u in _load():
+        if u.get("username") == username:
+            m = u.get("mfa")
+            return dict(m) if isinstance(m, dict) else None
+    raise UserError(f"user '{username}' not found", "not_found")
+
+
+def update_mfa(username: str, fn: Any, sign_out: bool = False) -> Dict[str, Any]:
+    """Replace the ``mfa`` block with ``fn(current or None)`` (None removes it) under the users lock;
+    ``sign_out`` bumps the session epoch so every session of the user ends."""
+
+    def apply(u: Dict[str, Any], users: List[Dict[str, Any]]) -> None:
+        cur = u.get("mfa") if isinstance(u.get("mfa"), dict) else None
+        new = fn(dict(cur) if cur else None)
+        if new:
+            u["mfa"] = new
+        else:
+            u.pop("mfa", None)
+        if sign_out:
+            u["epoch"] = int(u.get("epoch") or 0) + 1
+
+    return _update(username, apply)
 
 
 def set_projects(username: str, projects: Optional[Dict[str, str]]) -> None:

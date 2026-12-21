@@ -164,6 +164,7 @@ set.
 | `FATHOM_DATA` | data directory (`/var/lib/fathom` with the systemd unit, `/data` in the image, `~/.fathom` otherwise) |
 | `FATHOM_HOST`, `FATHOM_PORT` | dev-server bind address (default `127.0.0.1:8080`) |
 | `FATHOM_AUTH` | `user:pass[,user2:pass2]` bootstrap admin logins; with neither this nor users (`fathom user add`) the app is open, as in 0.2 |
+| `FATHOM_MFA_REQUIRED=0` | stop requiring two-step sign-in for the roles in Catalog › Settings (accounts that turned it on keep it) |
 | `FATHOM_PUBLIC_VIEW=1` | keep the viewer (`/p/*`) and build downloads public while the app needs a login |
 | `FATHOM_PUBLIC_URL` | base URL encoded in device QR codes (or `settings.public_url` per project) and asset label QR codes (`/t/<tag>`), e.g. `https://av.example.org` |
 | `FATHOM_MAX_UPLOAD_MB`, `FATHOM_MAX_JSON_MB` | request size caps (default 50 / 20) |
@@ -371,6 +372,13 @@ shows what changes.
   walks through roles, categories, locations, getting gear in, labels and
   scanning; `fathom inventory seed --demo` fills an empty inventory with a
   demo campus to try it on.
+- **Two-step sign-in**: a code from an authenticator app after the
+  password, with single-use recovery codes. Admins and managers must set it
+  up (Catalog › Settings picks the roles); others can turn it on from the
+  account menu. Reset a lost phone under Settings › Users or with
+  `fathom user mfa-reset <name>` (in Kubernetes:
+  `kubectl exec deploy/fathom -- fathom user mfa-reset <name>`).
+  `FATHOM_AUTH` accounts never ask for a code.
 - **Email notifications**: with `FATHOM_SMTP_*` set, each user with an
   email (account menu › *Notifications*) gets a daily digest of overdue
   loans, low stock and contracts or licences ending at 90 / 60 / 30 days,
@@ -539,7 +547,7 @@ fathom plan convert <file> [--out F] [--page N] [--hide L1,L2]
 fathom ask <project> "<question>" [--room R] [--json] [--no-llm]
 fathom library list [-q Q] [--discipline D] [--kind K] | fathom library show <id>
 fathom migrate <project> [--write] · fathom history <project> · fathom restore <project> <rev>
-fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | email <name> <addr|none> | remove <name>
+fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | email <name> <addr|none> | mfa-reset <name> | remove <name>
 fathom inventory seed --demo                                     demo inventory (campus locations, people, ~100 assets, stock) in an empty inventory
 fathom inventory notify [--dry-run [-v]] [--force]               send today's email digest (once a day; --force again)
 fathom backup create [--include-builds] [--label L] [--out F] | list | restore <file.zip|name> [--yes] [--no-safety]
@@ -654,7 +662,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `maintenance.py` (maintenance records and lamp changes), `notify.py` (email digest, damage mail, reminders, outbox), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `inventory_seed.py` (`fathom inventory seed --demo`), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `maintenance.py` (maintenance records and lamp changes), `notify.py` (email digest, damage mail, reminders, outbox), `mfa.py` (two-step sign-in: TOTP, recovery codes, login tickets), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `inventory_seed.py` (`fathom inventory seed --demo`), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack

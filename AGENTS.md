@@ -205,6 +205,15 @@ components) and §6.14 (storage keys).
  `notify-core.js` (pure), `notify-prefs.js` (`nt-` in `app.css`), `assets-notify.js`.
  Tests use the localhost SMTP sink `tests/_smtp_sink.py` (`test_notify`,
  `test_ui_assets_notify`), never a real relay.
+- **Two-step sign-in** (SPEC FR-USER-20..24, §4.27, §5.31, §6.19): `fathom/mfa.py`
+ (RFC 6238 in the stdlib, recovery codes hashed, login tickets signed with a key derived
+ from the session secret) and `users.mfa_record` / `update_mfa`. Required roles come from
+ `settings.mfa.required_roles`; until such an account enrols, the dispatcher answers 403
+ `mfa_enrol_required` (pages redirect to `/login?enrol=1`). `FATHOM_AUTH` accounts are
+ exempt; `fathom user mfa-reset` is the admin recovery. `tests/_helpers.py` and
+ `tests/_ui.py` set `FATHOM_MFA_REQUIRED=0` so suites can sign in as admins with Basic
+ auth; `test_mfa` and `test_ui_mfa` turn it back on. Frontend: `mfa-core.js` (pure),
+ `mfa-enrol.js` (`mfa-` in `app.css`).
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,
