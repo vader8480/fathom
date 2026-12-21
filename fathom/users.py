@@ -152,6 +152,7 @@ def _public(u: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(u.get("notify"), dict):
         out["notify"] = {k: bool(v) for k, v in u["notify"].items() if k in NOTIFY_KEYS}
     out["mfa"] = bool(isinstance(u.get("mfa"), dict) and u["mfa"].get("enabled"))
+    out["oidc"] = bool(u.get("oidc_sub"))
     return out
 
 
@@ -352,6 +353,41 @@ def update_mfa(username: str, fn: Any, sign_out: bool = False) -> Dict[str, Any]
             u["epoch"] = int(u.get("epoch") or 0) + 1
 
     return _update(username, apply)
+
+
+def link_oidc(sub: str, name: str) -> str:
+    """The username signed in by an OIDC subject: the account whose ``oidc_sub`` is ``sub``, else the
+    single account whose username or email equals ``name`` (case-insensitive), which then stores
+    ``oidc_sub``. Never creates an account. Raises UserError ``not_found``, ``conflict`` (that account
+    is linked to another subject, or the name is ambiguous) or ``disabled``."""
+    if not sub:
+        raise UserError("the sign-in has no subject", "not_found")
+    want = name.strip().lower()
+    with _LOCK:
+        users = _load()
+        hit = [u for u in users if u.get("oidc_sub") == sub]
+        if not hit:
+            if not want:
+                raise UserError("the provider sent no username to match", "not_found")
+            hit = [u for u in users if str(u.get("username") or "").lower() == want or str(u.get("email") or "").lower() == want]
+            if not hit:
+                raise UserError(f"no Fathom login matches {name!r}; ask an admin to add you", "not_found")
+            if len(hit) > 1:
+                raise UserError(f"more than one Fathom login matches {name!r}", "conflict")
+            if hit[0].get("oidc_sub"):
+                raise UserError(f"the Fathom login {hit[0]['username']!r} is linked to another sign-in", "conflict")
+        u = hit[0]
+        if u.get("disabled"):
+            raise UserError(f"the Fathom login {u['username']!r} is disabled", "disabled")
+        if u.get("oidc_sub") != sub:
+            u["oidc_sub"] = sub
+            _save(users)
+        return str(u["username"])
+
+
+def unlink_oidc(username: str) -> Dict[str, Any]:
+    """Forget the OIDC subject; the next provider sign-in matches by username or email again."""
+    return _update(username, lambda u, users: u.pop("oidc_sub", None))
 
 
 def set_projects(username: str, projects: Optional[Dict[str, str]]) -> None:
@@ -590,8 +626,11 @@ def _unb64url(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def make_session(user: Dict[str, Any], max_age: int = 1_209_600) -> str:
+def make_session(user: Dict[str, Any], max_age: int = 1_209_600, method: str = "") -> str:
+    """``method`` ("oidc") is how the user signed in, returned by read_session as ``auth_method``."""
     payload = {"u": user["username"], "exp": int(time.time()) + int(max_age), "ep": int(user.get("epoch") or 0)}
+    if method:
+        payload["am"] = method
     body = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = _b64url(hmac.new(secret_key(), body.encode("ascii"), hashlib.sha256).digest())
     return f"{body}.{sig}"
@@ -611,6 +650,8 @@ def read_session(cookie_value: str) -> Optional[Dict[str, Any]]:
             return None
         if int(payload.get("ep") or 0) != int(user.get("epoch") or 0):
             return None
+        if payload.get("am"):
+            user["auth_method"] = str(payload["am"])
         return user
     except Exception:
         return None

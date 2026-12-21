@@ -169,6 +169,29 @@ The server's own scheduler sends the digest (one replica, so no CronJob is
 needed or possible with the ReadWriteOnce volume). Without `FATHOM_SMTP_HOST`
 email stays off.
 
+### Sign in with Microsoft (OIDC)
+
+Register an app in Entra ID (single tenant, a **Web** redirect URI of
+`https://<your host>/auth/oidc/callback`, a client secret), then put the
+provider in `config` and the secret in the Secret:
+
+```yaml
+config:
+  FATHOM_OIDC_ISSUER: https://login.microsoftonline.com/<tenant id>/v2.0
+  FATHOM_OIDC_CLIENT_ID: <application (client) id>
+```
+
+```bash
+kubectl -n fathom create secret generic fathom-env \
+  --from-literal=FATHOM_OIDC_CLIENT_SECRET='...'
+kubectl -n fathom exec deploy/fathom -- fathom oidc check
+```
+
+The redirect URI uses `FATHOM_PUBLIC_URL` (set from the ingress host when
+there is one). Sign-ins link to existing users whose username or email equals
+the account's UPN; nobody is created. Password sign-in keeps working, which is
+the way back in if Entra is down.
+
 ### The first admin user
 
 Until a user exists Fathom asks for no login and treats every visitor as an

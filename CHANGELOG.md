@@ -43,6 +43,12 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   click a free unit to place an asset there, or *Unrack* it. Positions never overlap on a face
   and are cleared when the asset moves. Asset pages gain **Move** (pick a location and, at a rack,
   a free position) and show the rack position on the Overview.
+- **Sign in with Microsoft (OIDC)** (FR-USER-25..29): with `FATHOM_OIDC_ISSUER`,
+  `FATHOM_OIDC_CLIENT_ID` and `FATHOM_OIDC_CLIENT_SECRET` set (an Entra ID app registration), the
+  login page offers a provider button. The code flow uses PKCE, and the id_token is checked (RS256
+  only) without new dependencies. Sign-ins link to existing logins by username or email and never
+  create accounts; Settings › Users shows and unlinks them, and `fathom oidc check` tests the
+  settings. Two-step sign-in for these sign-ins is left to Entra; password sign-in stays.
 - **Two-step sign-in** (FR-USER-20..24): sign-in can ask for a 6-digit code from an authenticator
   app (TOTP) after the password, with ten single-use recovery codes. Admins and managers must set
   it up at their next sign-in (Catalog › Settings › **Two-step sign-in** picks the roles); anyone

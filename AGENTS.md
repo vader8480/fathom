@@ -214,6 +214,12 @@ components) and §6.14 (storage keys).
  `tests/_ui.py` set `FATHOM_MFA_REQUIRED=0` so suites can sign in as admins with Basic
  auth; `test_mfa` and `test_ui_mfa` turn it back on. Frontend: `mfa-core.js` (pure),
  `mfa-enrol.js` (`mfa-` in `app.css`).
+- **OIDC sign-in** (SPEC FR-USER-25..29, §4.28, §5.32, §6.20): `fathom/oidc.py` (code
+ flow + PKCE, discovery / JWKS over https with a cache, RS256 verified in the stdlib) and
+ `users.link_oidc` / `unlink_oidc`; routes `/auth/oidc/login` and `/auth/oidc/callback`.
+ Accounts are only linked, never created; an OIDC session (`auth_method: "oidc"`) skips
+ the local MFA gate. Tests use the local fake provider `tests/_fake_idp.py` (fixed test
+ RSA key; `test_oidc`, `test_ui_oidc`), never a real tenant; call `oidc.clear_cache()`.
 - **DOM helpers:** `h(tag, attrs, children)`, `esc(s)` and `on(target, type,
   fn)` → `off()` from `dom.js`.
 - **Routes:** `#/<project>/<room>/<view>[/<seg4>[/<seg5>[/<seg6>]]][?<query>]`,

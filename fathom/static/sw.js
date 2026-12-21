@@ -38,7 +38,7 @@ const PRECACHE = [
   'static/css/rack-toolbar.css', 'static/css/rack-palette.css', 'static/css/rack-export.css', 'static/css/page-rack.css',
   'static/js/speech.js', 'static/js/assistant-core.js', 'static/css/assistant.css',
   'static/js/swap-ui.js', 'static/js/swap-core.js', 'static/css/swap.css',
-  'static/js/notify-core.js', 'static/js/notify-prefs.js', 'static/js/mfa-core.js', 'static/js/mfa-enrol.js',
+  'static/js/notify-core.js', 'static/js/notify-prefs.js', 'static/js/mfa-core.js', 'static/js/mfa-enrol.js', 'static/js/login-core.js',
   'static/js/photo-import.js', 'static/js/photo-import-core.js', 'static/css/photo-import.css',
   'static/js/shelf.js', 'static/js/shelf-core.js', 'static/js/shelf-place.js', 'static/css/shelf.css',
   'static/js/doc-import.js', 'static/js/doc-import-core.js', 'static/css/doc-import.css',

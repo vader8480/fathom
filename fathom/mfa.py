@@ -135,6 +135,9 @@ def required_for(user: Optional[Dict[str, Any]]) -> bool:
 
 
 def must_enrol(user: Optional[Dict[str, Any]]) -> bool:
+    """Required and not on; never for an OIDC sign-in, whose second factor is the provider's job."""
+    if user and user.get("auth_method") == "oidc":
+        return False
     return required_for(user) and not enabled_for(user)
 
 
