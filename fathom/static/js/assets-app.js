@@ -307,6 +307,7 @@ function viewDashboard(main) {
     const grid = h('div', { class: 'as-tiles', id: 'as-tiles' }, tiles(d).map(function (t) {
       return h('a', { class: 'as-tile' + (t.warn ? ' warn' : ''), href: t.href, 'data-k': t.key }, [
         h('span', { class: 'as-tile-n' }, String(t.n)), h('span', { class: 'as-tile-l' }, t.label),
+        t.sub ? h('span', { class: 'as-tile-s' }, t.sub) : null,
       ]);
     }));
     const actions = [];

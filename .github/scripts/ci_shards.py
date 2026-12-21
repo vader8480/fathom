@@ -28,7 +28,7 @@ DEFAULT_UI_SECONDS = 30
 
 # Seconds per module on ubuntu-latest (CI run 49887366571); refresh when shards drift apart.
 UI_SECONDS = {
-    "test_ui_acceptance": 107, "test_ui_adm": 136, "test_ui_aim_acceptance": 20, "test_ui_assets": 20, "test_ui_assets_audit": 6, "test_ui_assets_contracts": 6, "test_ui_assets_locations": 6, "test_ui_assets_kits": 6, "test_ui_assets_maint": 6, "test_ui_assets_notify": 6, "test_ui_assistant": 36, "test_ui_datatable": 13,
+    "test_ui_acceptance": 107, "test_ui_adm": 136, "test_ui_aim_acceptance": 20, "test_ui_aim_phase2": 20, "test_ui_assets": 20, "test_ui_assets_audit": 6, "test_ui_assets_contracts": 6, "test_ui_assets_locations": 6, "test_ui_assets_kits": 6, "test_ui_assets_maint": 6, "test_ui_assets_notify": 6, "test_ui_assistant": 36, "test_ui_datatable": 13,
     "test_ui_disc": 28, "test_ui_doc_import": 13, "test_ui_drawer": 3, "test_ui_entity": 10,
     "test_ui_explorer": 12, "test_ui_feedback": 6, "test_ui_files": 8, "test_ui_fp": 41,
     "test_ui_fp_annotations": 32, "test_ui_home": 22, "test_ui_home_gallery": 26, "test_ui_ins": 56,

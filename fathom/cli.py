@@ -732,6 +732,8 @@ def cmd_inventory(a: argparse.Namespace) -> None:
         _die(str(exc))
     print(f"ok: seeded {n['assets']} assets from {n['models']} models, {n['stock']} stock items, {n['people']} people and "
           f"{n['locations']} locations in {display_path(data_root())}")
+    print(f"    plus {n['kits']} kits, a rack, {n['contracts']} contracts, {n['licenses']} licences, "
+          f"{n['maintenance']} maintenance records and {n['audits']} completed audit")
 
 
 def _inventory_notify(a: argparse.Namespace) -> None:

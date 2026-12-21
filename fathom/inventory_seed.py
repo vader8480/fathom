@@ -3,7 +3,10 @@
 Fills an empty inventory with locations, departments, vendors, people, about 100 assets made from two
 dozen models (most from the built-in library, so they inherit manufacturer, model and specs) and 15 stock
 items with opening levels, plus a few loans (one overdue), a unit in repair, a warranty that ends soon and
-stock below its reorder point, so every dashboard tile has something to open. Everything goes through the same
+stock below its reorder point, so every dashboard tile has something to open. Phase 2 adds a booth rack
+with units placed in it, two kits (mics with XLR cables), a support contract and a licence that end in
+25 days plus a licence and a lease further out, maintenance records (a repair, an inspection and a lamp
+change that took an HPL 575 from the store) and a completed audit of the youth room. Everything goes through the same
 store functions as the API, so tags come from the category prefixes and every record has its history.
 Serials and dates are fixed (dates relative to today), so two seeds look alike.
 """
@@ -12,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any, Dict, List
 
-from . import inventory_catalog, people, shelf, stock
+from . import audits, contracts, inventory_catalog, kits, maintenance, people, shelf, stock
 from .inventory_store import InventoryError
 
 LOCATIONS = [
@@ -25,6 +28,7 @@ LOCATIONS = [
     {"id": "office", "name": "Church office", "parent": "main", "kind": "room"},
     {"id": "youth", "name": "Youth room", "parent": "ccc", "kind": "room"},
     {"id": "van", "name": "AV van", "parent": "ccc", "kind": "vehicle"},
+    {"id": "rk-booth", "name": "Booth rack", "parent": "booth", "kind": "rack", "u_height": 12},
 ]
 
 DEPARTMENTS = ["Worship", "Youth", "Facilities", "IT", "Office"]
@@ -49,6 +53,7 @@ MODELS: List[Any] = [
     ("audio", 1, "youth", {"template": "behringer-x32-rack", "vendor": "Sweetwater", "cost": 1999}),
     ("audio", 1, "worship", {"template": "yamaha-rio1608-d", "vendor": "Full Compass", "cost": 5200}),
     ("audio", 2, "booth", {"template": "shure-p10t", "vendor": "Full Compass", "cost": 2799}),
+    ("audio", 1, "booth", {"template": "powersoft-x8", "vendor": "Full Compass", "cost": 6200}),
     ("video", 3, "worship", {"template": "panasonic-aw-ue150", "vendor": "B&H Photo", "cost": 10995}),
     ("video", 2, "booth", {"template": "blackmagic-atem-mini-pro", "vendor": "B&H Photo", "cost": 295}),
     ("video", 2, "worship", {"template": "epson-eb-pu2010", "vendor": "B&H Photo", "cost": 6999}),
@@ -57,6 +62,8 @@ MODELS: List[Any] = [
     ("lighting", 12, "worship", {"template": "etc-source-four-lustr-x8", "vendor": "Full Compass", "cost": 3150}),
     ("lighting", 6, "worship", {"template": "chauvet-maverick-storm-2-profile", "vendor": "Full Compass", "cost": 4499}),
     ("lighting", 1, "booth", {"template": "etc-ion-xe-20", "vendor": "Full Compass", "cost": 11950}),
+    ("lighting", 4, "worship", {"manufacturer": "ETC", "model": "Source Four 575W", "name": "Source Four ellipsoidal", "vendor": "Full Compass",
+                                "cost": 389, "specs": {"lamp_hours_rated": 300}}),
     ("network", 3, "it-closet", {"template": "ubiquiti-usw-pro-24-poe", "vendor": "CDW", "cost": 699}),
     ("network", 6, "main", {"template": "generic-wifi-ap", "manufacturer": "Ubiquiti", "model": "U6 Pro", "vendor": "CDW", "cost": 159}),
     ("computer", 6, "office", {"manufacturer": "Apple", "model": "MacBook Air 13 M2", "name": "MacBook Air", "vendor": "CDW", "cost": 1099,
@@ -145,4 +152,45 @@ def seed_demo() -> Dict[str, int]:
         row = stock.create_item({"sku": sku, "description": desc, "category": cat, "uom": uom, "default_location": loc,
                                  "reorder": {"point": point, "qty": qty}, "vendor_id": vendors[vendor]}, AUTHOR)
         stock.record(row["id"], {"type": "receive", "qty": on_hand, "to": loc, "reason": "Opening count"}, AUTHOR)
-    return {"locations": len(LOCATIONS), "people": len(folks), "models": len(MODELS), "assets": len(made), "stock": len(STOCK)}
+    extra = _phase2(by_model, {s["sku"]: s["id"] for s in stock.list_items()}, iso)
+    return dict({"locations": len(LOCATIONS), "people": len(folks), "models": len(MODELS), "assets": len(made), "stock": len(STOCK)}, **extra)
+
+
+def _phase2(by_model: Dict[str, List[Dict[str, Any]]], sku: Dict[str, str], iso: Any) -> Dict[str, int]:
+    """Racks, kits, contracts and licences, maintenance and an audit on top of the Phase 1 demo."""
+    for u, rx in zip((11, 10), by_model["shure-ulxd4q"]):
+        shelf.update_item(rx["id"], {"location": "rk-booth", "rack_u": {"u": u, "face": "front"}}, AUTHOR)
+    shelf.update_item(by_model["blackmagic-web-presenter-hd"][0]["id"], {"location": "rk-booth", "rack_u": {"u": 8, "face": "front"}}, AUTHOR)
+    shelf.update_item(by_model["powersoft-x8"][0]["id"], {"location": "rk-booth", "rack_u": {"u": 1, "face": "front"}}, AUTHOR)
+
+    handhelds = by_model["shure-ulxd2-sm58"]
+    kit_a = shelf.create_item({"name": "Wireless mic kit A", "category": "kit", "location": "av-store", "notes": "Four handhelds and cables"}, AUTHOR)
+    kits.set_contents(kit_a["id"], {"assets": [it["id"] for it in handhelds[2:6]], "stock": [{"item": sku["XLR-25"], "qty": 6}]}, AUTHOR)
+    kit_b = shelf.create_item({"name": "Speech kit", "category": "kit", "location": "av-store"}, AUTHOR)
+    kits.set_contents(kit_b["id"], {"assets": [it["id"] for it in by_model["shure-sm58"][:2]], "stock": [{"item": sku["XLR-10"], "qty": 2}]}, AUTHOR)
+
+    sq6 = by_model["allen-heath-sq-6"][0]
+    contracts.create("contracts", {"kind": "support", "name": "Console support (SQ-6)", "end": iso(25), "cost": 480, "assets": [sq6["id"]]}, AUTHOR)
+    contracts.create("contracts", {"kind": "lease", "name": "Projector lease", "end": iso(400), "cost": 2400,
+                                   "assets": [it["id"] for it in by_model["epson-eb-pu2010"]]}, AUTHOR)
+    macs = by_model["MacBook Air 13 M2"]
+    contracts.create("licenses", {"name": "ProPresenter", "seats": 3, "key": "DEMO-PP7-0000", "expires": iso(25),
+                                  "assets": [it["id"] for it in macs[:3]]}, AUTHOR)
+    contracts.create("licenses", {"name": "Dante Virtual Soundcard", "seats": 2, "expires": iso(300), "assets": [macs[3]["id"]]}, AUTHOR)
+
+    for n, fx in enumerate(by_model["Source Four 575W"]):
+        shelf.update_item(fx["id"], {"specs": {"lamp_type": sku["HPL-575"], "lamp_hours": 120 + 40 * n, "lamp_hours_rated": 300}}, AUTHOR)
+    lamp_fx = by_model["Source Four 575W"][-1]
+    maintenance.add(lamp_fx["id"], {"type": "lamp_change", "date": iso(-10), "description": "Replaced HPL 575 after it failed in rehearsal",
+                                    "lamp": {"location": "av-store"}}, AUTHOR)
+    proj = by_model["epson-eb-pu2010"][1]
+    maintenance.add(proj["id"], {"type": "repair", "date": iso(-3), "description": "Sent out for fan noise", "vendor": "B&H Photo", "cost": 185,
+                                 "downtime_days": 5}, AUTHOR)
+    maintenance.add(by_model["allen-heath-sq-6"][0]["id"], {"type": "inspection", "date": iso(-30), "description": "Firmware check and fader clean"}, AUTHOR)
+
+    au = audits.start({"location": "youth"}, AUTHOR)
+    for row in au["expected"]:
+        if row["status"] == "not_found":
+            audits.scan(au["audit"]["id"], {"code": row["asset_tag"]}, AUTHOR)
+    audits.complete(au["audit"]["id"], {}, AUTHOR)
+    return {"kits": 2, "contracts": 2, "licenses": 2, "maintenance": 3, "audits": 1}

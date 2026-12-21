@@ -11,13 +11,25 @@ On a fresh data directory:
 fathom inventory seed --demo
 ```
 
-This adds a church campus: nine locations, five departments, four vendors, six people, about 100
+This adds a church campus: ten locations (one is a 12U rack in the FOH booth), five departments, four vendors, six people, about 100
 assets made from two dozen models (wireless mics, speakers, consoles, PTZ cameras, projectors,
 moving lights, switches, laptops, iPads) and 15 stock items (XLR and Cat6 cables, HPL 575 lamps,
 gaff tape, AA and 9V batteries) with opening counts. A few items are checked out (one overdue),
 one projector is in repair, a camera's warranty ends soon and two stock items are below their
-reorder point, so every dashboard tile has something in it. The seed refuses to run when the
-inventory already has assets or stock; use a scratch `FATHOM_DATA` to try it.
+reorder point, so every dashboard tile has something in it. It also has something for each Phase 2
+screen:
+
+- **Locations › Booth rack**: two wireless receivers, a streaming encoder and a 2U amplifier in
+  the elevation.
+- **Kits**: *Wireless mic kit A* (four handhelds and 6 × XLR 25 ft) and a *Speech kit*.
+- **Contracts**: a console support contract and a ProPresenter licence that end in 25 days (they
+  show in the dashboard's expiry tiles and the next digest), a projector lease and a second licence.
+- **Maintenance**: a projector repair, a console inspection and a lamp change on a Source Four
+  that took one HPL 575 from the AV store.
+- **Audits**: a completed audit of the youth room.
+
+The seed refuses to run when the inventory already has assets or stock; use a scratch
+`FATHOM_DATA` to try it.
 
 ## 2. Accounts and roles
 
@@ -243,7 +255,29 @@ Staff can sign in with their Microsoft 365 account instead of a Fathom password.
   the next Microsoft sign-in links again by name.
 - **Microsoft down?** Password sign-in keeps working.
 
-## 11. Data and backups
+## 11. Deployment checklist
+
+What to have ready before going live on the server (or the Helm chart; secrets go in the chart's
+Secret, see `deploy/helm/fathom/README.md`):
+
+1. **Microsoft sign-in (Entra).** An app registration for the server (§10): tenant id, client
+   id and a client secret, with the redirect URI `<public URL>/auth/oidc/callback`. Set
+   `FATHOM_OIDC_ISSUER`, `FATHOM_OIDC_CLIENT_ID`, `FATHOM_OIDC_CLIENT_SECRET` and
+   `FATHOM_PUBLIC_URL`, restart and run `fathom oidc check`. Each staff member's Fathom username
+   or email must equal the name they sign in to Microsoft with (their UPN, usually the work
+   email).
+2. **SMTP relay** (§8). Host, port, TLS mode, sender address and credentials (Microsoft 365
+   SMTP AUTH on `smtp.office365.com:587`, or a relay connector): `FATHOM_SMTP_HOST`, `_PORT`,
+   `_TLS`, `_USER`, `_PASSWORD`, `_FROM`. Send a test email from **Catalog › Settings**, then set
+   each user's email under Settings › Users.
+3. **Two-step sign-in** (§9). Tell admins and inventory managers that their next password
+   sign-in asks them to scan a QR code with an authenticator app and save ten recovery codes.
+   Keep a `FATHOM_AUTH` break-glass account, and know the reset
+   (`kubectl exec deploy/fathom -- fathom user mfa-reset <name>` or `admin.resetMfa=true`).
+   Microsoft sign-ins use Entra's own MFA (conditional access) instead. Scripts that use Basic
+   auth need an account that is not required to use it.
+
+## 12. Data and backups
 
 Inventory data lives in `<FATHOM_DATA>/inventory/`: `shelf.json` (assets and locations),
 `stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history),

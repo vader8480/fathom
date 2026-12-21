@@ -118,9 +118,15 @@ export const TILES = [
   { key: 'low_stock', label: 'Low stock', view: 'stock', query: { low: '1' }, warn: true },
   { key: 'not_audited', label: 'Not audited recently', query: { 'f.status': 'not_audited' } },
   { key: 'eol_soon', label: 'End of life in 12 months', query: { 'f.status': 'eol_soon' } },
-  { key: 'contracts_expiring', label: 'Contracts ending in 90 days', view: 'contracts', query: { within: '90' } },
-  { key: 'licenses_expiring', label: 'Licences ending in 90 days', view: 'contracts', query: { kind: 'licenses', within: '90' } },
+  { key: 'contracts_expiring', label: 'Contracts ending in 90 days', view: 'contracts', query: { within: '90' }, windows: 'contracts' },
+  { key: 'licenses_expiring', label: 'Licences ending in 90 days', view: 'contracts', query: { kind: 'licenses', within: '90' }, windows: 'licenses' },
 ];
+
+// "1 in 30 days · 2 in 60" under a 90-day expiry tile, from the dashboard's ``expiring`` windows.
+export function windowsLine(w) {
+  if (!w) return '';
+  return (Number(w['30']) || 0) + ' in 30 days \u00B7 ' + (Number(w['60']) || 0) + ' in 60';
+}
 
 export function tiles(dash) {
   const d = dash || {};
@@ -128,7 +134,9 @@ export function tiles(dash) {
   const lcs = d.lifecycles || {};
   return TILES.map(function (t) {
     const n = Number(t.lifecycle ? lcs[t.key] : counts[t.key]) || 0;
-    return { key: t.key, label: t.label, n: n, warn: !!t.warn && n > 0, href: buildHash({ view: t.view || 'assets', query: t.query }) };
+    const out = { key: t.key, label: t.label, n: n, warn: !!t.warn && n > 0, href: buildHash({ view: t.view || 'assets', query: t.query }) };
+    if (t.windows) out.sub = windowsLine((d.expiring || {})[t.windows]);
+    return out;
   });
 }
 
