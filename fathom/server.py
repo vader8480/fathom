@@ -769,6 +769,8 @@ def r_user_patch(req: Request) -> Response:
             U.set_projects(name, body["projects"])
         if "inventory_role" in body:
             U.set_inventory_role(name, body["inventory_role"] or None)
+        if "email" in body:
+            U.set_email(name, body["email"] or None)
     except U.UserError as exc:
         raise _user_error(exc)
     u = next(x for x in U.list_users() if x["username"] == name)
@@ -1541,9 +1543,12 @@ def r_shelf_dispose_decision(req: Request) -> Response:
 @route("POST", "/api/v2/shelf/items/" + _SHELF_ITEM + "/damage", role="inv:circulate",
        summary="Report damage: condition Damaged, lifecycle In repair ({note})", tags=["shelf"])
 def r_shelf_damage(req: Request) -> Response:
+    from .notify import damage_async
     from .shelf import item_view, report_damage
 
-    report_damage(req.params["item"], req.json(), author=req.username)
+    body = req.json()
+    item = report_damage(req.params["item"], body, author=req.username)
+    damage_async(item, str((body or {}).get("note") or "").strip()[:500], req.username)
     return Response.json(_inv_redact(req, item_view(req.params["item"], req.role_for)))
 
 
@@ -2106,12 +2111,85 @@ def r_picklist(req: Request) -> Response:
     return Response.json({"values": set_picklist(req.params["pick"], req.json(), author=req.username)})
 
 
-@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days, overdue_grace_days, audit_days)",
+@route("PATCH", "/api/v2/shelf/settings", role="inv:configure", summary="Inventory settings (tags, serialize_threshold, currency, checkout_days, overdue_grace_days, audit_days, notify)",
        tags=["catalog"], body="InventorySettings")
 def r_inventory_settings(req: Request) -> Response:
     from .inventory_catalog import update_settings
 
     return Response.json(update_settings(req.json(), author=req.username))
+
+
+# ---- email notifications (FR-AIM-110..113, §4.26, §5.30)
+
+
+def _me_notify(req: Request) -> Dict[str, Any]:
+    from . import notify
+    from .inventory_access import role_of
+    from .users import get_user
+
+    u = get_user(req.username) if req.user and req.user.get("source") == "users" else None
+    out: Dict[str, Any] = {"email_enabled": notify.enabled(), "account": u is not None, "allowed": notify.allowed(req.inv_role)}
+    if u is not None:
+        out.update({"email": u.get("email") or "", "notify": notify.prefs_for(u), "allowed": notify.allowed(role_of(u))})
+    return out
+
+
+@route("GET", "/api/v2/me/notify", role="any", summary="My notification email and preferences", tags=["users"])
+def r_me_notify(req: Request) -> Response:
+    return Response.json(_me_notify(req))
+
+
+@route("PATCH", "/api/v2/me/notify", role="any", summary="Set my notification email and preferences ({email, notify})", tags=["users"], body="NotifyPrefs")
+def r_me_notify_patch(req: Request) -> Response:
+    from . import users as U
+
+    if not req.user or req.user.get("source") != "users":
+        raise ApiError(403, "only users.json accounts can set a notification email", code="no_account")
+    body = req.json()
+    try:
+        if "email" in body:
+            U.set_email(req.username, body.get("email") or None)
+        if "notify" in body:
+            U.set_notify(req.username, body.get("notify"))
+    except U.UserError as exc:
+        raise _user_error(exc)
+    return Response.json(_me_notify(req))
+
+
+@route("POST", "/api/v2/shelf/notify/test", role="inv:configure", summary="Send a test email ({to}; default your own email)", tags=["shelf"], body="NotifyTest")
+def r_notify_test(req: Request) -> Response:
+    from . import notify
+    from .users import EMAIL_RE, get_user
+
+    body = req.json()
+    to = str(body.get("to") or "").strip() or str((get_user(req.username) or {}).get("email") or "")
+    if not to:
+        raise ApiError(400, "no address: give {to} or set your own email under Notifications", code="no_address")
+    if not EMAIL_RE.match(to) or len(to) > 254:
+        raise ApiError(400, f"'{to}' is not an email address", code="bad_value")
+    if not notify.enabled():
+        raise ApiError(409, "email is off: set FATHOM_SMTP_HOST on the server", code="email_off")
+    return Response.json(notify.send_test(to))
+
+
+@route("POST", "/api/v2/shelf/notify/run", role="inv:configure", summary="Run the daily digest now ({dry_run})", tags=["shelf"], body="NotifyRun")
+def r_notify_run(req: Request) -> Response:
+    from . import notify
+
+    body = req.json()
+    dry = body.get("dry_run") is True
+    if not dry and not notify.enabled():
+        raise ApiError(409, "email is off: set FATHOM_SMTP_HOST on the server", code="email_off")
+    return Response.json(notify.run(force=True, dry_run=dry))
+
+
+@route("GET", "/api/v2/shelf/notify/outbox", role="inv:configure", summary="Email configuration (no secrets), digest state and recent sends", tags=["shelf"])
+def r_notify_outbox(req: Request) -> Response:
+    from . import notify
+
+    st = notify.load_state()
+    return Response.json({"config": notify.public_config(), "settings": notify.settings(), "last_digest": st.get("last_digest") or "",
+                          "entries": notify.outbox(min(int(req.query["limit"]), 1000) if str(req.query.get("limit") or "").isdigit() else 100)})
 
 
 @route("POST", "/api/v2/shelf/" + _RECORD_KIND, role="inv:edit", summary="Add a manufacturer, vendor or department", tags=["catalog"], body="CatalogRecord")
@@ -6642,12 +6720,27 @@ def _file_chunks(fh: Any) -> Any:
         fh.close()
 
 
+_BACKGROUND = False
+
+
+def _start_background() -> None:
+    """Start the email digest scheduler once per process (gunicorn workers each try; a file lock keeps it to one run a day)."""
+    global _BACKGROUND
+    if _BACKGROUND:
+        return
+    _BACKGROUND = True
+    from .notify import start_scheduler
+
+    start_scheduler()
+
+
 def app(environ: Dict[str, Any], start_response: Callable) -> List[bytes]:
     """WSGI entry point."""
     req = Request(environ)
     try:
         ensure_data_dirs()
         _sync_generation()
+        _start_background()
         resp = dispatch(req)
         if resp.file is not None:
             try:

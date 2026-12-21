@@ -673,3 +673,15 @@ a.btn.small{padding:2px 9px;font-size:12px;min-height:26px}
   .pt-table .lbl input{color:#000;border:0}
   .pt-patch,.pt-x{display:none}
 }
+
+/* Notifications form (notify-prefs.js; account menu and My items) */
+.nt-form { display: grid; gap: 12px; min-width: min(420px, 80vw); }
+.nt-form .field input { width: 100%; }
+.nt-form small { display: block; color: var(--muted); font-size: 12px; }
+.nt-note { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--panel-2, rgba(127,127,127,.12)); font-size: 13px; }
+.nt-prefs { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.nt-prefs legend { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+.nt-pref { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.nt-pref input { margin-top: 3px; }
+.nt-pref.nt-off { opacity: .6; cursor: default; }
+@media (pointer: coarse) { .nt-pref { min-height: 44px; } }

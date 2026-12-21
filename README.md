@@ -180,6 +180,7 @@ set.
 | `FATHOM_SNMP_HOSTS`, `FATHOM_SNMP_VERSION`, `FATHOM_SNMP_COMMUNITY`, `FATHOM_SNMP_USER`, `FATHOM_SNMP_AUTH_PROTOCOL`, `FATHOM_SNMP_AUTH_KEY`, `FATHOM_SNMP_PRIV_PROTOCOL`, `FATHOM_SNMP_PRIV_KEY` | server-wide defaults for the opt-in SNMP probe (switch list and read-only credentials); never turns the probe on by themselves |
 | `FATHOM_YAMAHA_HOSTS`, `FATHOM_VIDEOHUB_HOSTS`, `FATHOM_QSYS_HOSTS`, `FATHOM_QSYS_USER`, `FATHOM_QSYS_PASSWORD` | server-wide host lists (and QRC login) for the opt-in console / router probes |
 | `FATHOM_DDM_URL`, `FATHOM_DDM_API_KEY`, `FATHOM_DDM_VERIFY_TLS` | server-wide defaults for the opt-in Dante Domain Manager probe |
+| `FATHOM_SMTP_HOST`, `FATHOM_SMTP_PORT`, `FATHOM_SMTP_TLS`, `FATHOM_SMTP_USER`, `FATHOM_SMTP_PASSWORD`, `FATHOM_SMTP_FROM` | SMTP relay for inventory email (daily digest, damage reports, borrower reminders); `TLS` is `starttls` (default, port 587), `ssl` (465) or `none`; without a host email is off |
 | `FATHOM_DISCOVERY_FIXTURES` | directory of recorded probe payloads to replay instead of touching the network (tests, demos) |
 
 Put it behind your reverse proxy with TLS for anything beyond a trusted LAN.
@@ -370,6 +371,12 @@ shows what changes.
   walks through roles, categories, locations, getting gear in, labels and
   scanning; `fathom inventory seed --demo` fills an empty inventory with a
   demo campus to try it on.
+- **Email notifications**: with `FATHOM_SMTP_*` set, each user with an
+  email (account menu › *Notifications*) gets a daily digest of overdue
+  loans, low stock and contracts or licences ending at 90 / 60 / 30 days,
+  plus damage reports as they happen; borrower reminders are optional.
+  Catalog › Settings sets the hour, sends a test email and shows the outbox;
+  `fathom inventory notify --dry-run` previews the digest.
 - **Asset register**: every new single unit gets the next tag of its
   category's prefix (`AV-00012`; sequences never reuse a tag). Create from
   a model to inherit its category and specs, add up to 500 units at once
@@ -532,8 +539,9 @@ fathom plan convert <file> [--out F] [--page N] [--hide L1,L2]
 fathom ask <project> "<question>" [--room R] [--json] [--no-llm]
 fathom library list [-q Q] [--discipline D] [--kind K] | fathom library show <id>
 fathom migrate <project> [--write] · fathom history <project> · fathom restore <project> <rev>
-fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | remove <name>
+fathom user add <name> [--role none|viewer|editor|admin] [--inventory-role R] [--password-stdin] | list | passwd <name> | role <name> <role> | inventory-role <name> <role|default> | email <name> <addr|none> | remove <name>
 fathom inventory seed --demo                                     demo inventory (campus locations, people, ~100 assets, stock) in an empty inventory
+fathom inventory notify [--dry-run [-v]] [--force]               send today's email digest (once a day; --force again)
 fathom backup create [--include-builds] [--label L] [--out F] | list | restore <file.zip|name> [--yes] [--no-safety]
 fathom vocab [--json] · fathom plugins · fathom validate <project> · fathom list · fathom status · fathom demo · fathom selftest
 fathom discovery doctor [--seconds 35] [--interface IF] [--json]   CAP_NET_RAW, interfaces / VLANs, foreign LLDP heard?
@@ -646,7 +654,7 @@ allocations across projects), `asset_types.py` (built-in category tree and spec
 validation), `inventory_catalog.py` (editable catalog: categories, fieldsets,
 picklists, settings, records), `inventory_store.py` (inventory lock, event log,
 cached reads), `inventory_access.py` (inventory roles, capabilities, financial
-redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `maintenance.py` (maintenance records and lamp changes), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `inventory_seed.py` (`fathom inventory seed --demo`), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
+redaction), `people.py` (borrowers and assignees), `inventory_files.py` (documents and photos on inventory records), `stock.py` (stock items and their ledger), `maintenance.py` (maintenance records and lamp changes), `notify.py` (email digest, damage mail, reminders, outbox), `asset_labels.py` with `pdf.py` and `code128.py` (asset and stock labels, scan codes), `inventory_io.py` with `xlsx.py` (inventory import and export), `inventory_seed.py` (`fathom inventory seed --demo`), `floorplan.py` (DXF / Draw.io / PDF / SVG), `cables.py`, `network.py`,
 `bom.py`, `ledwall.py` (LED wall validation), `qr.py`, `racks.py` (occupancy, collisions, accessories and
 shelves, totals, annotations, validation, rack SVG with images),
 `rack_templates.py` (starter rack templates), `render_rack.py` (public rack

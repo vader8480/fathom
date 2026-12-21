@@ -145,6 +145,30 @@ or let the chart create it with `--set-string secrets.values.FATHOM_LLM_API_KEY=
 per-project discovery credentials can also be set in the app, where they are
 saved on the data volume.
 
+### Email notifications
+
+The asset inventory mails a daily digest, damage reports and (optionally)
+borrower reminders through an SMTP relay. Put the relay in `config` and its
+password in the Secret:
+
+```yaml
+config:
+  FATHOM_SMTP_HOST: smtp.office365.com
+  FATHOM_SMTP_PORT: "587"
+  FATHOM_SMTP_TLS: starttls      # or ssl (port 465) or none
+  FATHOM_SMTP_USER: fathom@example.org
+  FATHOM_SMTP_FROM: fathom@example.org
+```
+
+```bash
+kubectl -n fathom create secret generic fathom-env \
+  --from-literal=FATHOM_SMTP_PASSWORD='...'
+```
+
+The server's own scheduler sends the digest (one replica, so no CronJob is
+needed or possible with the ReadWriteOnce volume). Without `FATHOM_SMTP_HOST`
+email stays off.
+
 ### The first admin user
 
 Until a user exists Fathom asks for no login and treats every visitor as an

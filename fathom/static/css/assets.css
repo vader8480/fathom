@@ -232,3 +232,10 @@
 .as-rack-empty { min-height: 26px; }
 @media (max-width: 699px) { .as-rack-faces { grid-template-columns: minmax(0, 1fr); } }
 @media (pointer: coarse) { .as-rack-free, .as-rack-empty, .as-rack-row { min-height: 44px; } }
+
+/* Email card and digest preview (assets-notify.js) */
+.as-h3 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); }
+#as-email-status code { font-size: 12px; }
+.as-email-preview { display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+.as-email-msg summary { cursor: pointer; }
+.as-email-msg pre { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: rgba(127,127,127,.1); }

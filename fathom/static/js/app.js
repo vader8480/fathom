@@ -16,6 +16,8 @@ import {
   selToString, selFromString, navMemory, legacyHash, movedRoute,
 } from './router-core.js';
 import { createDrawer } from './drawer.js';
+import { notifyPatch } from './notify-core.js';
+import { prefsForm } from './notify-prefs.js';
 import { parseDrawer, selectionOpensDrawer } from './drawer-core.js';
 import { openSearch } from './search.js';
 import { createNotices, mountBell, skeleton, inlineError } from './feedback.js';
@@ -1981,6 +1983,7 @@ function userMenu() {
   if (A.store && !baseReadOnly() && !A.travel && !A.locked) items.push({ label: 'Lock editing', id: 'app-menu-lock', action: function () { setLocked(true); } });
   items.push({ label: 'Suggest an improvement\u2026', id: 'app-menu-suggest', disabled: !A.ctx, action: function () { $('app-user').focus(); suggestImprovement(); } });
   if (s.auth_enabled && u) {
+    items.push({ label: 'Notifications\u2026', id: 'app-menu-notify', action: notificationsDialog });
     items.push({ label: 'Change password', action: changePasswordDialog });
     items.push({ sep: true });
     items.push({ label: 'Log out', action: function () { A.api.logout().then(function () { return forgetCached(null); }).then(function () { location.href = appRoot() + 'login'; }, function (e) { toast(errMsg(e), 'err'); }); } });
@@ -2057,6 +2060,24 @@ function suggestImprovement() {
   return Promise.all([importModule('./improve-ui.js')]).then(function (r) {
     return r[0].openImproveDialog(ctx, { about: about, name: u ? u.username : '', url: location.href });
   }).catch(function (e) { toast(errMsg(e), 'err'); });
+}
+
+// Email preferences for the inventory digests and damage reports (FR-AIM-111).
+function notificationsDialog() {
+  A.api.myNotify().then(function (me) {
+    if (!me.account) { toast('Only accounts in the user list can receive email.', 'warn'); return; }
+    const form = prefsForm(me);
+    openDialog({
+      title: 'Notifications', body: form.el,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }],
+    }).then(function (v) {
+      if (v !== 'ok') return;
+      const res = notifyPatch(me, form.values());
+      if (res.error) { toast(res.error, 'err'); return; }
+      if (!Object.keys(res.body).length) return;
+      A.api.updateMyNotify(res.body).then(function () { toast('Notifications saved', 'ok'); }, function (e) { toast(errMsg(e), 'err'); });
+    });
+  }, function (e) { toast(errMsg(e), 'err'); });
 }
 
 function changePasswordDialog() {

@@ -43,6 +43,15 @@ Notable changes to Fathom. Versions follow `fathom.__version__`; unreleased work
   click a free unit to place an asset there, or *Unrack* it. Positions never overlap on a face
   and are cleared when the asset moves. Asset pages gain **Move** (pick a location and, at a rack,
   a free position) and show the rack position on the Overview.
+- **Email notifications** (FR-AIM-110..113): with an SMTP relay configured (`FATHOM_SMTP_HOST`,
+  `_PORT`, `_TLS`, `_USER`, `_PASSWORD`, `_FROM`; the chart treats `FATHOM_SMTP_PASSWORD` as a
+  secret) the server mails a **daily digest** (overdue loans, low stock, contracts and licences at
+  90, 60 and 30 days, each mark once) at the hour set in Catalog › Settings, **damage reports**
+  right away, and optional **borrower reminders** once a day. Each user sets an email and what they
+  receive under **Notifications** (account menu, or My items); defaults follow the inventory role.
+  No email carries a cost or licence key. Inventory admins get an **Email** card with a test email,
+  a digest preview, *Send digest now* and the outbox (`<data>/inventory/outbox.jsonl`). New CLI:
+  `fathom user email <name> <addr>` and `fathom inventory notify [--dry-run] [--force]`.
 
 ## 0.4.0
 

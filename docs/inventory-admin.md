@@ -148,9 +148,45 @@ typed tag.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.
 
-## 8. Data and backups
+## 8. Email
+
+Fathom can email people about what needs attention. It needs an SMTP relay (for Microsoft 365,
+`smtp.office365.com`, port 587, a mailbox with SMTP AUTH enabled). Set on the server:
+
+```bash
+FATHOM_SMTP_HOST=smtp.office365.com
+FATHOM_SMTP_PORT=587
+FATHOM_SMTP_TLS=starttls          # ssl for port 465, none for a local relay
+FATHOM_SMTP_USER=fathom@example.org
+FATHOM_SMTP_PASSWORD=...          # a secret: in the Helm chart, put it in the Secret
+FATHOM_SMTP_FROM=fathom@example.org
+FATHOM_PUBLIC_URL=https://fathom.example.org   # so emails link back to the asset
+```
+
+Restart the server, then under **Catalog › Settings › Email** send a test email. Then:
+
+- **Who gets what.** Each person sets their email under **Notifications** (the account menu in
+  the project app, or **My items**); an admin can also set it under Settings › Users or with
+  `fathom user email <name> <address>`. Technicians and up get low stock and contracts ending by
+  default; managers and admins also get overdue loans and damage reports. Volunteers get nothing
+  but their own reminders. Anyone can turn a kind off.
+- **Daily digest.** Once a day at the hour in **Catalog › Settings › Notifications** (server
+  time, 07:00 by default): overdue loans, low stock, and contracts and licences 90, 60 and 30 days
+  before they end (each only once per step). People with nothing to read get no email. Emails
+  never show costs or licence keys.
+- **Damage reports** go out as soon as someone reports damage, to managers by default (or
+  technicians, or nobody).
+- **Borrower reminders** (off by default): a borrower with an email gets one reminder a day while
+  something is overdue. The email comes from their People record, or from their login if it is
+  linked.
+- **Check it.** *Preview digest* shows what each person would get today; *Send digest now*
+  sends it again; the **Outbox** lists every email sent or failed (failures say why, never the
+  password). `fathom inventory notify --dry-run -v` prints the same preview on the server, and a
+  systemd timer can run `fathom inventory notify` instead of the built-in scheduler.
+
+## 9. Data and backups
 
 Inventory data lives in `<FATHOM_DATA>/inventory/`: `shelf.json` (assets and locations),
-`stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history)
-and `files/` (photos and documents). Uploaded import files are kept for a day in
+`stock.json` and `stock-ledger.jsonl`, `people.json`, `catalog.json`, `events.jsonl` (history),
+`notify.json` and `outbox.jsonl` (email state and log) and `files/` (photos and documents). Uploaded import files are kept for a day in
 `inventory/.imports/`. **Settings › Backups** (or `fathom backup create`) includes all of it.

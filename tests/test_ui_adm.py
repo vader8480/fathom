@@ -849,7 +849,7 @@ class AdmRoles(UiCase):
                 pg.wait_for("!!document.querySelector('#app-main .adm-settings')")
                 pg.wait_for("document.querySelectorAll('.adm-panel tr.dt-row').length === 4")
                 cols = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel thead th[data-col]'), function (th) { return th.getAttribute('data-col'); })")
-                self.assertEqual(cols, ["username", "role", "inventory_role", "projects", "disabled", "created", "actions"])
+                self.assertEqual(cols, ["username", "role", "inventory_role", "email", "projects", "disabled", "created", "actions"])
                 if size == "d":
                     self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=admin1] td[data-col=inventory_role]').textContent"), "Admin")
                     set_value(pg, "select[data-inv-role=sam]", "volunteer", "change")
@@ -860,7 +860,7 @@ class AdmRoles(UiCase):
                 self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=sam] td[data-col=projects]').textContent"), "1 override")
                 self.assertEqual(pg.js("document.querySelector('.adm-panel tr.dt-row[data-user=admin1] td[data-col=projects]').textContent"), "\u2014")
                 acts = pg.js("Array.prototype.map.call(document.querySelectorAll('.adm-panel tr.dt-row[data-user=sam] .adm-acts button'), function (b) { return b.textContent; })")
-                self.assertEqual(acts, ["Access", "Reset password", "Remove"])
+                self.assertEqual(acts, ["Access", "Email", "Reset password", "Remove"])
                 if size == "m":
                     self.assertTrue(pg.js("!!document.querySelector('.adm-panel .dt-root.dt-cards')"), "cards at sm")
                 pg.click(".adm-panel tr.dt-row[data-user=sam] button[data-act=access]")

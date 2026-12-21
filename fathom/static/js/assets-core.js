@@ -665,6 +665,17 @@ export function settingsPatch(cur, form) {
     if (audit === null) return { error: 'Audit days must be 30 to 3650.', field: 'audit_days' };
     if (audit !== c.audit_days) patch.audit_days = audit;
   }
+  if (f.notify_hour !== undefined) {
+    const cn = c.notify || {};
+    const nt = {};
+    const hour = intIn(f.notify_hour, 0, 23);
+    if (hour === null) return { error: 'The digest hour must be 0 to 23.', field: 'notify_hour' };
+    if (hour !== cn.hour) nt.hour = hour;
+    if (!!f.borrower_reminders !== !!cn.borrower_reminders) nt.borrower_reminders = !!f.borrower_reminders;
+    if (['managers', 'technicians', 'none'].indexOf(f.damage_to) < 0) return { error: 'Pick who gets damage reports.', field: 'damage_to' };
+    if (f.damage_to !== cn.damage_to) nt.damage_to = f.damage_to;
+    if (Object.keys(nt).length) patch.notify = nt;
+  }
   return { patch: patch };
 }
 

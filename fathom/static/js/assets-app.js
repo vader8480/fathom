@@ -19,6 +19,8 @@ import { viewKits, contentsTab, kitReturnDialog } from './assets-kits.js';
 import { viewAudits } from './assets-audit.js';
 import { viewContracts } from './assets-contracts.js';
 import { viewLocations, moveDialog } from './assets-locations.js';
+import { emailCard, notificationsDialog } from './assets-notify.js';
+import { DAMAGE_TO, DAMAGE_TO_LABELS } from './notify-core.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -947,7 +949,8 @@ function personDialog(p, done) {
 function viewMine(main) {
   return S.api.shelfMe().then(function (res) {
     const who = res.person ? res.person.name : (res.username || '');
-    main.appendChild(head('My items', who ? 'Checked out to ' + who + '.' : null, null));
+    const prefs = h('button', { type: 'button', id: 'as-mine-notify', onclick: function () { notificationsDialog(stockUi()); } }, 'Notifications');
+    main.appendChild(head('My items', who ? 'Checked out to ' + who + '.' : null, S.session && S.session.auth_enabled && S.session.user ? [prefs] : null));
     if (!res.person) {
       main.appendChild(h('p', { class: 'as-muted', id: 'as-mine-unlinked' }, 'Your login is not linked to a person on the People list, so only loans that name your login show here. ' +
         (can('edit') ? 'Link it on the People page.' : 'Ask an inventory manager to link it.')));
@@ -1126,11 +1129,19 @@ function settingsForm(main, cat) {
   const checkout = num('as-set-checkout', cur.checkout_days, 1, 365);
   const grace = num('as-set-grace', cur.overdue_grace_days, 0, 90);
   const audit = num('as-set-audit', cur.audit_days || 180, 30, 3650);
+  const nt = cur.notify || {};
+  const hours = [];
+  for (let i = 0; i < 24; i++) hours.push({ value: String(i), label: (i < 10 ? '0' : '') + i + ':00' });
+  const hour = select(hours, nt.hour === undefined ? 7 : nt.hour, { id: 'as-set-hour', disabled: !admin });
+  const reminders = h('input', { type: 'checkbox', id: 'as-set-reminders', disabled: !admin });
+  reminders.checked = !!nt.borrower_reminders;
+  const damageTo = select(DAMAGE_TO.map(function (k) { return { value: k, label: DAMAGE_TO_LABELS[k] }; }), nt.damage_to || 'managers', { id: 'as-set-damage-to', disabled: !admin });
   const preview = h('span', { class: 'as-muted', id: 'as-set-preview' });
   const msg = h('p', { class: 'as-muted', id: 'as-set-msg', role: 'status' });
   function values() {
     return { pad: pad.value, separator: sep.value, auto: auto.checked, serialize_threshold: threshold.value, currency: currency.value,
-      checkout_days: checkout.value, overdue_grace_days: grace.value, audit_days: audit.value };
+      checkout_days: checkout.value, overdue_grace_days: grace.value, audit_days: audit.value,
+      notify_hour: hour.value, borrower_reminders: reminders.checked, damage_to: damageTo.value };
   }
   function showPreview() { preview.textContent = 'Next tag looks like ' + tagPreview({ pad: Number(pad.value) || tags.pad, separator: sep.value }, 'AV', 42); }
   [pad, sep].forEach(function (el) { S.offs.push(on(el, 'input', showPreview)); S.offs.push(on(el, 'change', showPreview)); });
@@ -1163,8 +1174,15 @@ function settingsForm(main, cat) {
       field('Currency', currency, 'A 3-letter code such as USD.'),
       field('Track individually from', threshold, 'Guidance shown when adding models: items costing at least this much are usually tracked as assets rather than stock.'),
     ]),
+    h('h2', { class: 'as-h2' }, 'Notifications'),
+    h('div', { class: 'as-form' }, [
+      field('Daily digest at', hour, 'Server time. Overdue loans, low stock and contracts or licences ending, to each person who asked for them.'),
+      field('Damage reports go to', damageTo, 'Sent right away to those who have not turned them off.'),
+      h('label', { class: 'as-toggle as-wide' }, [reminders, h('span', null, 'Remind borrowers by email once a day while a loan is overdue')]),
+    ]),
     msg, save ? h('div', { class: 'as-imp-actions' }, [save]) : h('p', { class: 'as-muted' }, 'Only inventory admins can change these settings.'),
   ]));
+  if (admin) emailCard(main, stockUi());
 }
 
 function recordDialog(kind) {
