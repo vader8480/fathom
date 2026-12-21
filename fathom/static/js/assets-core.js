@@ -2,7 +2,9 @@
 // DataTable state → GET /api/v2/shelf/items parameters, dashboard tiles, labels
 // and the edit form's patch. No DOM; imports in Node.
 //
-//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | audits | contracts | stock | people | catalog | me | scan | import
+//   #/<view>[/<id>[/<tab>]][?<query>]    view: dashboard | assets | kits | audits | contracts | locations | stock | people | catalog | me | scan | import
+
+import { fits as rackCoreFits } from './rack-core.js';
 
 export const VIEWS = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -10,6 +12,7 @@ export const VIEWS = [
   { key: 'kits', label: 'Kits' },
   { key: 'audits', label: 'Audits' },
   { key: 'contracts', label: 'Contracts' },
+  { key: 'locations', label: 'Locations' },
   { key: 'stock', label: 'Stock' },
   { key: 'people', label: 'People' },
   { key: 'catalog', label: 'Catalog' },
@@ -48,6 +51,7 @@ export function parseHash(hash) {
   if (view === 'stock') route.id = /^sk-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'audits') route.id = /^au-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'contracts') route.id = /^(ct|li)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
+  if (view === 'locations') route.id = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(parts[1] || '') ? parts[1] : '';
   if (view === 'scan') route.id = /^(it|sk)-[a-z0-9]{8}$/.test(parts[1] || '') ? parts[1] : '';
   if (qs) {
     new URLSearchParams(qs).forEach(function (v, k) {
@@ -64,7 +68,7 @@ export function buildHash(route) {
     segs.push(encodeURIComponent(r.id));
     if (r.tab && r.tab !== 'overview') segs.push(encodeURIComponent(r.tab));
   }
-  if ((r.view === 'stock' || r.view === 'scan' || r.view === 'audits' || r.view === 'contracts') && r.id) segs.push(encodeURIComponent(r.id));
+  if ((r.view === 'stock' || r.view === 'scan' || r.view === 'audits' || r.view === 'contracts' || r.view === 'locations') && r.id) segs.push(encodeURIComponent(r.id));
   let s = '#/' + segs.join('/');
   const q = [];
   Object.keys(r.query || {}).forEach(function (k) {
@@ -290,6 +294,7 @@ export function itemActions(item, caps) {
   const withKit = !!(it.kit_of && it.kit_of.out && (!it.assignment || it.assignment.kit));
   return {
     edit: has('edit') && live,
+    move: has('edit') && live && !it.kit,
     checkout: has('circulate') && live && single && !it.assignment && !gone && lc !== 'in_repair' && lc !== 'on_order' && !withKit,
     checkin: has('circulate') && !!it.assignment && !withKit,
     damage: has('circulate') && live && it.condition !== 'broken',
@@ -916,4 +921,125 @@ function labelMapOf(opts) {
   const out = {};
   list(opts).forEach(function (o) { out[o.value] = o.label; });
   return out;
+}
+
+// ------------------------------------------------------------ locations and racks (FR-AIM-11..13)
+
+export const LOCATION_KINDS = [
+  { value: 'site', label: 'Site' }, { value: 'building', label: 'Building' }, { value: 'room', label: 'Room' },
+  { value: 'storage', label: 'Storage' }, { value: 'rack', label: 'Rack' }, { value: 'case', label: 'Case' },
+  { value: 'vehicle', label: 'Vehicle' }, { value: 'other', label: 'Other' },
+];
+export const RACK_U_DEFAULT = 42;
+
+// The fit rule of fathom/inventory_racks.fit, on rack-core's: placements {id, u, height, face}, faces
+// independent (half depth). -> {ok, reason ('' | out_of_range | occupied), conflicts}.
+export function rackFit(units, placed, cand) {
+  const doc = {
+    racks: [{ id: 'loc', units: units }],
+    devices: list(placed).map(function (p) { return { id: p.id, rack: { id: 'loc', u: p.u, height: p.height, face: p.face, depth: 'half' } }; }),
+  };
+  return rackCoreFits(doc, 'loc', cand.id, cand.u, { height: cand.height, face: cand.face, depth: 'half' });
+}
+
+// The location list as a tree in display order: [{loc, depth, path}] (children under their parent, by name).
+export function locationTree(locations) {
+  const locs = list(locations);
+  const ids = {};
+  locs.forEach(function (l) { ids[l.id] = true; });
+  const kids = {};
+  locs.forEach(function (l) {
+    const p = l.parent && ids[l.parent] ? l.parent : '';
+    (kids[p] = kids[p] || []).push(l);
+  });
+  Object.keys(kids).forEach(function (k) { kids[k].sort(function (a, b) { return str(a.name).localeCompare(str(b.name)); }); });
+  const out = [];
+  const seen = {};
+  function walk(p, depth, prefix) {
+    list(kids[p]).forEach(function (l) {
+      if (seen[l.id]) return;
+      seen[l.id] = true;
+      const path = prefix ? prefix + ' \u203A ' + l.name : str(l.name);
+      out.push({ loc: l, depth: depth, path: path });
+      walk(l.id, depth + 1, path);
+    });
+  }
+  walk('', 0, '');
+  return out;
+}
+
+// A location id from a name, unique among `taken`.
+export function locationId(name, taken) {
+  const used = {};
+  list(taken).forEach(function (t) { used[String(t).toLowerCase()] = true; });
+  let base = str(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'location';
+  if (!/^[a-z0-9]/.test(base)) base = 'loc-' + base;
+  let id = base;
+  for (let n = 2; used[id]; n++) id = base + '-' + n;
+  return id;
+}
+
+// Form values → the whole new location list (`cur` = the location being edited, or null to add).
+// Returns {locations} or {error, field}.
+export function locationEdit(locations, form, cur) {
+  const f = form || {};
+  const locs = list(locations);
+  const name = str(f.name).trim();
+  if (!name) return { error: 'Give the location a name.', field: 'name' };
+  const kind = str(f.kind) || 'other';
+  const ent = cur ? Object.assign({}, cur) : { id: locationId(name, locs.map(function (l) { return l.id; })) };
+  ent.name = name;
+  ent.kind = kind;
+  const parent = str(f.parent);
+  if (parent) {
+    let p = parent;
+    for (let hops = 0; p && hops <= locs.length; hops++) {
+      if (p === ent.id) return { error: 'A location cannot sit inside itself.', field: 'parent' };
+      const pl = locs.filter(function (l) { return l.id === p; })[0];
+      p = pl ? pl.parent : '';
+    }
+    ent.parent = parent;
+  } else delete ent.parent;
+  ['u_height', 'numbering', 'project_rack'].forEach(function (k) { delete ent[k]; });
+  if (kind === 'rack') {
+    const t = str(f.u_height).trim();
+    if (t) {
+      if (!/^\d+$/.test(t) || +t < 1 || +t > 60) return { error: 'Rack height is 1 to 60 U.', field: 'u_height' };
+      ent.u_height = parseInt(t, 10);
+    }
+    if (f.numbering === 'top') ent.numbering = 'top';
+  }
+  const notes = str(f.notes).trim();
+  if (notes) ent.notes = notes; else delete ent.notes;
+  const out = cur ? locs.map(function (l) { return l.id === cur.id ? ent : l; }) : locs.concat([ent]);
+  return { locations: out, id: ent.id };
+}
+
+// The label of unit `u` (counted from the bottom) under the rack's numbering.
+export function rackLabel(units, numbering, u) {
+  return numbering === 'top' ? units - u + 1 : u;
+}
+
+// Rows top to bottom for one face of the elevation: [{u, label, unit?, span, free}] where a unit fills
+// `span` rows starting at its top unit and the rows it covers below are skipped.
+export function elevationRows(view, face) {
+  const v = view || {};
+  const units = Number(v.u_height) || RACK_U_DEFAULT;
+  const at = {};
+  list(v.units).filter(function (x) { return x.face === face; }).forEach(function (x) {
+    const top = x.u + x.height - 1;
+    if (!at[top]) at[top] = x;
+  });
+  const rows = [];
+  let skip = 0;
+  for (let u = units; u >= 1; u--) {
+    if (skip > 0) { skip--; continue; }
+    const x = at[u];
+    if (x) {
+      const span = Math.min(x.height, u);
+      rows.push({ u: u, label: rackLabel(units, v.numbering, u), unit: x, span: span, free: false });
+      skip = span - 1;
+    } else rows.push({ u: u, label: rackLabel(units, v.numbering, u), span: 1, free: true });
+  }
+  return rows;
 }

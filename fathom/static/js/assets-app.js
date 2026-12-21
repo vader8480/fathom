@@ -9,7 +9,7 @@ import {
   VIEWS, assetTabs, kitBlockedText, parseHash, buildHash, itemsQuery, tiles, statusOptions, labelMap, statusOf, money,
   formFields, formPatch, eventLine, itemActions, isOverdue, FILE_KINDS, FILE_ACCEPT, uploadKinds, fileSize, isImage,
   RECENT_PEOPLE_KEY, addRecent, checkoutBody, addDays, FIELD_TYPES, categoryBody, modelChoices,
-  PICKLIST_NAMES, picklistBody, settingsPatch, tagPreview, coverageRows, CONTRACT_STATUS,
+  PICKLIST_NAMES, picklistBody, settingsPatch, tagPreview, coverageRows, CONTRACT_STATUS, rackLabel, RACK_U_DEFAULT,
 } from './assets-core.js';
 import { viewStock, viewStockItem } from './assets-stock.js';
 import { viewScan, labelsDialog } from './assets-scan.js';
@@ -18,6 +18,7 @@ import { maintenanceTab, logRepair } from './assets-maint.js';
 import { viewKits, contentsTab, kitReturnDialog } from './assets-kits.js';
 import { viewAudits } from './assets-audit.js';
 import { viewContracts } from './assets-contracts.js';
+import { viewLocations, moveDialog } from './assets-locations.js';
 
 const THEME_KEY = 'fathom.ui.theme';
 const NOUN = { one: 'asset', many: 'assets' };
@@ -240,6 +241,7 @@ function onHash() {
   else if (r.view === 'kits') p = viewKits(main, stockUi());
   else if (r.view === 'audits') p = viewAudits(main, r, stockUi());
   else if (r.view === 'contracts') p = viewContracts(main, r, stockUi());
+  else if (r.view === 'locations') p = viewLocations(main, r, stockUi());
   else if (r.view === 'stock' && r.id) p = viewStockItem(main, r, stockUi());
   else if (r.view === 'stock') p = viewStock(main, r, stockUi());
   else if (r.view === 'people') p = viewPeople(main);
@@ -264,7 +266,7 @@ function stockUi() {
   return {
     S: S, can: can, head: head, navigate: navigate, onHash: onHash, toast: toast, errMsg: errMsg, dl: dl, dialog: dialog, field: field,
     select: select, blank: blank, locationOptions: locationOptions, picklist: picklist, recordOptions: recordOptions, money: money, recordLabel: recordLabel,
-    filesPanel: filesPanel,
+    filesPanel: filesPanel, refreshLabels: refreshLabels, appRoot: appRoot,
     labels: function (items, stock) { labelsDialog(items, stock, stockUi()); },
     exportButton: function (entity, noun, getQuery) { return exportButton(entity, noun, getQuery, stockUi()); },
   };
@@ -540,6 +542,7 @@ function viewAsset(main, r) {
     if (acts.checkout) btn('as-checkout', 'Check out', function () { checkoutDialog(it, reload); }, 'primary');
     if (acts.checkin) btn('as-checkin', 'Check in', function () { checkinDialog(it, reload); }, 'primary');
     if (acts.edit) btn('as-edit', 'Edit', function () { editAsset(it, reload); });
+    if (acts.move) btn('as-move', 'Move', function () { moveDialog(it, stockUi(), reload); });
     if (acts.damage) btn('as-damage', 'Report damage', function () { damageDialog(it, reload); });
     if (acts.repair) btn('as-log-repair', 'Log repair', function () { logRepair(it, stockUi(), reload); });
     if (acts.decide) btn('as-decide', 'Decide disposal', function () { decideDialog(it, reload); });
@@ -606,7 +609,7 @@ function overviewTab(body, it) {
     h('section', { class: 'as-card' }, [h('h2', { class: 'as-h2' }, 'Details'), dl([
       ['Category', S.labels.category[it.category] || it.category, 'category'],
       ['Serial', it.serial, 'serial'], ['Quantity', (Number(it.quantity) || 1) > 1 ? String(it.quantity) : '', 'quantity'],
-      ['Location', it.location_path, 'location'], ['Department', S.labels.department[it.department] || it.department, 'department'],
+      ['Location', it.location_path, 'location'], ['Rack position', rackPosition(it), 'rack_u'], ['Department', S.labels.department[it.department] || it.department, 'department'],
       ['Condition', S.labels.condition[it.condition] || it.condition, 'condition'], ['Owner', it.owner, 'owner'],
       ['Hostname', it.hostname], ['IP', it.ip], ['MAC', list(it.macs).join(', ')],
       ['Notes', it.notes, 'notes'],
@@ -646,6 +649,14 @@ function overviewTab(body, it) {
     }).concat(it.allocation.hidden ? [h('li', { class: 'as-muted' }, it.allocation.hidden + ' in projects you cannot see')] : []))]));
   }
   coverageCard(body, it);
+}
+
+function rackPosition(it) {
+  const ru = it.rack_u;
+  if (!ru) return '';
+  const loc = list(S.dash && S.dash.locations).filter(function (l) { return l.id === it.location; })[0] || {};
+  const units = loc.u_height || RACK_U_DEFAULT;
+  return 'U' + rackLabel(units, loc.numbering, ru.u) + (ru.face === 'rear' ? ', rear' : ', front');
 }
 
 // Contracts and licences naming this asset (FR-AIM-71); hidden when there are none.

@@ -2057,6 +2057,16 @@ def r_shelf_locations(req: Request) -> Response:
         return Response.json({"locations": set_locations(body)})
 
 
+@route("GET", r"/api/v2/shelf/locations/(?P<loc>[A-Za-z0-9][A-Za-z0-9._-]{0,63})/rack", role="inv:view",
+       summary="A rack location's elevation: placed units by U and face, and the assets there not yet placed", tags=["shelf"])
+def r_shelf_location_rack(req: Request) -> Response:
+    from .inventory_racks import view
+    from .shelf import snapshot
+
+    snap = snapshot()
+    return Response.json(view(snap["locations"], snap["items"], req.params["loc"]))
+
+
 # ---- inventory catalog (FR-AIM-01..04): category tree + fieldsets, picklists, settings, records
 
 _CATEGORY = r"(?P<cat>[a-z][a-z0-9_]{1,31})"

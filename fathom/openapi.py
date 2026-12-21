@@ -203,7 +203,11 @@ def _components() -> Dict[str, Any]:
             "template": {"type": "string", "description": "library / catalog template id used when the item is placed"},
             "quantity": {"type": "integer", "minimum": 1, "description": "units in a pool; 1 when serial or asset_tag is set"},
             "serial": {"type": "string"}, "asset_tag": {"type": "string"}, "condition": {"type": "string"},
-            "location": {"type": "string", "description": "shelf location id"}, "vendor": {"type": "string"}, "cost": {"type": "number", "minimum": 0},
+            "location": {"type": "string", "description": "shelf location id"},
+            "rack_u": {"type": ["object", "null"], "description": "at a rack location: lowest unit (from the bottom), face, optional height",
+                       "properties": {"u": {"type": "integer", "minimum": 1, "maximum": 60}, "face": {"type": "string", "enum": ["front", "rear"]},
+                                      "height": {"type": "integer", "minimum": 1, "maximum": 60}}},
+            "vendor": {"type": "string"}, "cost": {"type": "number", "minimum": 0},
             "currency": {"type": "string"}, "purchase_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "fields": obj,
             "notes": {"type": "string"}, "archived": {"type": "boolean"},
             "category": {"type": "string", "description": "asset category id (GET /api/v2/shelf `categories`); inferred from kind when absent"},
@@ -290,7 +294,11 @@ def _components() -> Dict[str, Any]:
         "ShelfLocations": {"type": "object", "required": ["locations"], "properties": {"locations": {"type": "array", "items": {
             "type": "object", "required": ["id", "name"], "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "kind": {"type": "string"},
-                "temporary": {"type": "boolean"}, "due": {"type": "string"}, "notes": {"type": "string"}}}}}},
+                "temporary": {"type": "boolean"}, "due": {"type": "string"}, "notes": {"type": "string"},
+                "u_height": {"type": "integer", "minimum": 1, "maximum": 60, "description": "kind rack only; default 42"},
+                "numbering": {"type": "string", "enum": ["bottom", "top"], "description": "kind rack only"},
+                "project_rack": {"type": "object", "properties": {"project": {"type": "string"}, "rack": {"type": "string"}},
+                                 "description": "kind rack only: link to a project's rack"}}}}}},
         "Category": {"type": "object", "properties": {
             "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$", "description": "create only; fixed afterwards"},
             "label": {"type": "string", "maxLength": 60}, "parent": {"type": "string", "description": "parent category id; empty = top level"},

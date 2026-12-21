@@ -277,6 +277,7 @@ export function createApi(opts) {
     setShelfPhoto: function (id, att) { return send('PUT', 'api/v2/shelf/items/' + enc(id) + '/photo', { att: att || null }); },
     inventoryFileUrl: function (att, name) { return url('api/v2/shelf/files/' + enc(att) + '/' + enc(name || 'file')); },
     createCatalogRecord: function (kind, body) { return send('POST', 'api/v2/shelf/' + enc(kind), body); },
+    shelfRack: function (loc) { return get('api/v2/shelf/locations/' + enc(loc) + '/rack'); },
     setShelfLocations: function (locations) { return send('PUT', 'api/v2/shelf/locations', { locations: locations }); },
     placeFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/place', body); },
     unassignFromShelf: function (name, body) { return send('POST', proj(name) + '/shelf/unassign', body); },

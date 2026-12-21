@@ -137,6 +137,13 @@ typed tag.
   Licence keys are shown only to people who can edit the inventory and never appear in history;
   costs need financial access. Each asset's Overview lists the contracts and licences that cover
   it. Records are archived, not deleted.
+- **Locations and racks**: open **Locations** to add, rename or move locations (*New location*,
+  then *Edit* on a location's page). A location can only be deleted once its assets, stock and
+  the locations inside it have moved. Set the kind to *Rack* to give it a height and unit
+  numbering; its page then shows the front and rear of the rack. Click a free unit to place an
+  asset that is already at the rack (or scan one from elsewhere), and *Unrack* to take it out.
+  An asset's *Move* button moves it and, at a rack, picks a free position for its height (from
+  its library model, 1U otherwise). Moving an asset out of a rack frees its units.
 - **History** on each asset lists every change with the old and new value, who and when.
 - **Export** the asset list (with its current filters), stock or people as Excel or CSV for
   audits and insurance. People without financial access get no cost columns.

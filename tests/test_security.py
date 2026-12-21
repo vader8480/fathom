@@ -147,7 +147,7 @@ SPEC_ROLES = {
     # equipment shelf (FR-SHELF); inv:<cap> = inventory capability (FR-AIM-05)
     ("GET", "/api/v2/shelf"): "inv:view", ("POST", "/api/v2/shelf/items"): "inv:edit", ("GET", "/api/v2/shelf/items/{}"): "inv:view",
     ("PATCH", "/api/v2/shelf/items/{}"): "inv:edit", ("DELETE", "/api/v2/shelf/items/{}"): "inv:configure",
-    ("PUT", "/api/v2/shelf/locations"): "inv:edit", ("POST", "/api/v2/projects/{}/shelf/place"): "editor",
+    ("PUT", "/api/v2/shelf/locations"): "inv:edit", ("GET", "/api/v2/shelf/locations/{}/rack"): "inv:view", ("POST", "/api/v2/projects/{}/shelf/place"): "editor",
     ("POST", "/api/v2/projects/{}/shelf/unassign"): "editor", ("GET", "/shelf/{}"): "inv:view",
     ("POST", "/api/v2/shelf/items/{}/checkout"): "inv:circulate", ("POST", "/api/v2/shelf/items/{}/checkin"): "inv:circulate",
     ("GET", "/api/v2/shelf/items/{}/history"): "inv:view",
